@@ -1,0 +1,56 @@
+{
+  "fixtureId": "flexible-meter-and-unbounded-bars",
+  "linkedAC": ["AC-9", "AC-10", "AC-12", "AC-16"],
+  "description": "Golden Fixture #6: Non-dyadic meters (5/10, 8/10) with key '7' beat-unit entry, invalid meter rejections, and >= 300-measure unbounded score round-trip.",
+  "nonDyadicCases": [
+    {
+      "id": "meter-5_10-beat-entry",
+      "timeSignature": { "beats": 5, "beatType": 10 },
+      "tempoBpm": 120,
+      "keyboardScript": ["7", "C", "D", "E", "F", "G"],
+      "expectedBarDuration": { "num": 1, "den": 2 },
+      "expectedEventCount": 5,
+      "expectedEventDuration": { "num": 1, "den": 10 },
+      "expectedPlayback": {
+        "totalDurationSec": 1.0,
+        "startSecs": [0.0, 0.2, 0.4, 0.6, 0.8],
+        "durationSecEach": 0.2
+      },
+      "expectedMeiAttributes": { "meterCount": "5", "meterUnit": "10" }
+    },
+    {
+      "id": "meter-8_10-beat-entry",
+      "timeSignature": { "beats": 8, "beatType": 10 },
+      "tempoBpm": 120,
+      "keyboardScript": ["7", "C", "D", "E", "F", "G", "A", "B", "C"],
+      "expectedBarDuration": { "num": 4, "den": 5 },
+      "expectedEventCount": 8,
+      "expectedEventDuration": { "num": 1, "den": 10 },
+      "expectedPlayback": {
+        "totalDurationSec": 1.6,
+        "startSecs": [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4],
+        "durationSecEach": 0.2
+      },
+      "expectedMeiAttributes": { "meterCount": "8", "meterUnit": "10" }
+    }
+  ],
+  "invalidMeters": [
+    { "beats": 0, "beatType": 4 },
+    { "beats": 4, "beatType": 0 },
+    { "beats": -1, "beatType": 4 },
+    { "beats": 4, "beatType": -2 }
+  ],
+  "unboundedScoreCase": {
+    "id": "300-measures-roundtrip-and-multipage",
+    "targetMeasureCount": 300,
+    "timeSignature": { "beats": 4, "beatType": 4 },
+    "editMeasureIndex": 299,
+    "editNote": { "step": "C", "alter": 0, "octave": 5, "duration": { "num": 1, "den": 4 } },
+    "expectedInvariants": {
+      "measureCount": 300,
+      "jsonRoundTripByteIdentical": true,
+      "engraverPageCountMin": 2,
+      "hitMapCoverageRatio": 1.0
+    }
+  }
+}

@@ -1,0 +1,44 @@
+:root {
+  /* Surfaces */
+  --jiwa-bg-desk: #f4f5f7;
+  --jiwa-bg-paper: #ffffff;
+  --jiwa-bg-chrome: #ffffff;
+  --jiwa-bg-subtle: #f8fafc;
+  --jiwa-border-subtle: #e2e8f0;
+  --jiwa-border-strong: #cbd5e1;
+
+  /* Ink & Hierarchy */
+  --jiwa-ink-primary: #0f172a;    /* 17.4:1 on #fff */
+  --jiwa-ink-secondary: #334155;  /* 10.7:1 on #fff */
+  --jiwa-ink-muted: #475569;      /* 7.5:1 on #fff (WCAG AA >= 4.5:1) */
+
+  /* Semantic Accents */
+  --jiwa-accent-entry: #0f766e;       /* Deep Teal: 5.4:1 on #fff */
+  --jiwa-accent-entry-tint: #ccfbf1;
+  --jiwa-accent-nav: #0369a1;         /* Deep Sky: 5.9:1 on #fff */
+  --jiwa-accent-nav-tint: rgba(2, 132, 199, 0.14);
+  --jiwa-accent-warn: #b45309;        /* Deep Amber: 5.0:1 on #fff */
+  --jiwa-accent-warn-bg: #fffbeb;
+  --jiwa-accent-error: #b91c1c;       /* Deep Red: 6.4:1 on #fff */
+  --jiwa-accent-error-bg: #fef2f2;
+
+  /* Typography (Zero External Fonts) */
+  --jiwa-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --jiwa-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Spacing & Layout */
+  --jiwa-topbar-h: 48px;
+  --jiwa-statusbar-h: 32px;
+  --jiwa-sheet-max-w: 920px;
+  --jiwa-radius-sm: 4px;
+  --jiwa-radius-md: 6px;
+  --jiwa-radius-lg: 10px;
+
+  /* Elevation & Z-Index */
+  --jiwa-shadow-sheet: 0 2px 12px rgba(15, 23, 42, 0.08);
+  --jiwa-shadow-popover: 0 8px 24px rgba(15, 23, 42, 0.14);
+  --jiwa-z-overlay: 10;
+  --jiwa-z-chrome: 20;
+  --jiwa-z-popover: 30;
+  --jiwa-z-modal: 40;
+}

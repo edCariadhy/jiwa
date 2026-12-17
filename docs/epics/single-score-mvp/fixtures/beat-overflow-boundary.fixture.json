@@ -1,0 +1,102 @@
+{
+  "fixtureId": "beat-overflow-boundary",
+  "linkedAC": ["AC-4", "AC-8"],
+  "description": "Golden Fixture #4: Typed ErrBarOverflow rejections with zero AST mutation and zero undo stack growth.",
+  "cases": [
+    {
+      "id": "put-event-overflow-at-beat-4",
+      "setup": {
+        "timeSignature": { "beats": 4, "beatType": 4 },
+        "existingNotes": [
+          { "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 }, "pitch": { "step": "C", "alter": 0, "octave": 4 } },
+          { "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 }, "pitch": { "step": "D", "alter": 0, "octave": 4 } },
+          { "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 }, "pitch": { "step": "E", "alter": 0, "octave": 4 } }
+        ]
+      },
+      "rejectedCommand": {
+        "type": "PutEvent",
+        "measureIndex": 0,
+        "offset": { "num": 3, "den": 4 },
+        "duration": { "num": 1, "den": 2 },
+        "pitch": { "step": "F", "alter": 0, "octave": 4 }
+      },
+      "expectedError": {
+        "code": "ErrBarOverflow",
+        "offset": { "num": 3, "den": 4 },
+        "attemptedDuration": { "num": 1, "den": 2 },
+        "remainingCapacity": { "num": 1, "den": 4 }
+      },
+      "invariants": {
+        "astByteIdentical": true,
+        "undoDepthDelta": 0
+      }
+    },
+    {
+      "id": "set-event-duration-overflow",
+      "setup": {
+        "timeSignature": { "beats": 4, "beatType": 4 },
+        "existingNotes": [
+          { "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 }, "pitch": { "step": "C", "alter": 0, "octave": 4 } },
+          { "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 }, "pitch": { "step": "D", "alter": 0, "octave": 4 } }
+        ]
+      },
+      "rejectedCommand": {
+        "type": "SetEventDuration",
+        "targetNoteIndex": 1,
+        "duration": { "num": 1, "den": 1 }
+      },
+      "expectedError": {
+        "code": "ErrBarOverflow",
+        "offset": { "num": 1, "den": 4 },
+        "attemptedDuration": { "num": 1, "den": 1 },
+        "remainingCapacity": { "num": 3, "den": 4 }
+      },
+      "invariants": {
+        "astByteIdentical": true,
+        "undoDepthDelta": 0
+      }
+    },
+    {
+      "id": "shrink-time-signature-over-existing-notes",
+      "setup": {
+        "timeSignature": { "beats": 4, "beatType": 4 },
+        "existingNotes": [
+          { "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 }, "pitch": { "step": "G", "alter": 0, "octave": 4 } }
+        ]
+      },
+      "rejectedCommand": {
+        "type": "SetTimeSignature",
+        "beats": 3,
+        "beatType": 4
+      },
+      "expectedError": {
+        "code": "ErrBarOverflow"
+      },
+      "invariants": {
+        "astByteIdentical": true,
+        "undoDepthDelta": 0
+      }
+    },
+    {
+      "id": "shrink-pickup-duration-over-existing-notes",
+      "setup": {
+        "timeSignature": { "beats": 3, "beatType": 4 },
+        "pickupDuration": { "num": 1, "den": 2 },
+        "existingNotes": [
+          { "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 }, "pitch": { "step": "G", "alter": 0, "octave": 4 } }
+        ]
+      },
+      "rejectedCommand": {
+        "type": "SetPickupDuration",
+        "pickupDuration": { "num": 1, "den": 4 }
+      },
+      "expectedError": {
+        "code": "ErrBarOverflow"
+      },
+      "invariants": {
+        "astByteIdentical": true,
+        "undoDepthDelta": 0
+      }
+    }
+  ]
+}

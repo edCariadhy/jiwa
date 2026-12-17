@@ -1,0 +1,137 @@
+import type { WasmCommandBridge, WasmMethod, WasmRuntimeConfig, WasmRuntimeLoader } from "./types";
+
+interface GoRuntimeInstance {
+  importObject: WebAssembly.Imports;
+  run(instance: WebAssembly.Instance): Promise<void>;
+}
+
+interface GoConstructor {
+  new (): GoRuntimeInstance;
+}
+
+type RawGlobalBridge = Record<WasmMethod, (arg?: string) => string>;
+
+function getGlobalScope(): Record<string, unknown> {
+  return globalThis as unknown as Record<string, unknown>;
+}
+
+class GlobalWasmCommandBridge implements WasmCommandBridge {
+  private disposed = false;
+
+  public isReady(): boolean {
+    if (this.disposed) return false;
+    return Boolean(getGlobalScope()["__jiwaCore"]);
+  }
+
+  public call(method: WasmMethod, arg?: string): string {
+    if (this.disposed) {
+      throw new Error("WasmCommandBridge has been disposed");
+    }
+    const raw = getGlobalScope()["__jiwaCore"] as RawGlobalBridge | undefined;
+    if (!raw || typeof raw[method] !== "function") {
+      throw new Error(`__jiwaCore.${method} is unavailable`);
+    }
+    return raw[method](arg);
+  }
+
+  public release(): void {
+    if (this.disposed) return;
+    const raw = getGlobalScope()["__jiwaCore"] as RawGlobalBridge | undefined;
+    if (raw && typeof raw.dispose === "function") {
+      raw.dispose();
+    }
+    this.disposed = true;
+  }
+}
+
+export class BrowserWasmLoader implements WasmRuntimeLoader {
+  private readonly wasmUrl: string;
+  private readonly wasmExecUrl: string;
+  private bridge: WasmCommandBridge | null = null;
+  private loadPromise: Promise<WasmCommandBridge> | null = null;
+
+  public constructor(config: WasmRuntimeConfig = {}) {
+    this.wasmUrl = config.wasmUrl ?? "/jiwa-core.wasm";
+    this.wasmExecUrl = config.wasmExecUrl ?? "/wasm_exec.js";
+  }
+
+  public async load(): Promise<WasmCommandBridge> {
+    if (this.bridge?.isReady()) {
+      return this.bridge;
+    }
+    if (!this.loadPromise) {
+      this.loadPromise = this.bootRuntime().finally(() => {
+        this.loadPromise = null;
+      });
+    }
+    return this.loadPromise;
+  }
+
+  public dispose(): void {
+    if (this.bridge) {
+      this.bridge.release();
+      this.bridge = null;
+    }
+  }
+
+  private async bootRuntime(): Promise<WasmCommandBridge> {
+    await this.ensureWasmExecLoaded();
+    const GoCtor = getGlobalScope()["Go"] as GoConstructor | undefined;
+    if (!GoCtor) {
+      throw new Error("Go WASM runtime (wasm_exec.js) did not register globalThis.Go");
+    }
+
+    const go = new GoCtor();
+    const response = await fetch(this.wasmUrl);
+    if (!response.ok) {
+      throw new Error(`Failed to fetch ${this.wasmUrl}: HTTP ${response.status}`);
+    }
+
+    let instantiated: WebAssembly.WebAssemblyInstantiatedSource;
+    if (typeof WebAssembly.instantiateStreaming === "function") {
+      try {
+        instantiated = await WebAssembly.instantiateStreaming(response.clone(), go.importObject);
+      } catch {
+        const bytes = await response.arrayBuffer();
+        instantiated = await WebAssembly.instantiate(bytes, go.importObject);
+      }
+    } else {
+      const bytes = await response.arrayBuffer();
+      instantiated = await WebAssembly.instantiate(bytes, go.importObject);
+    }
+
+    void go.run(instantiated.instance);
+    await this.awaitGlobalBridgeReady();
+
+    const bridge = new GlobalWasmCommandBridge();
+    this.bridge = bridge;
+    return bridge;
+  }
+
+  private async ensureWasmExecLoaded(): Promise<void> {
+    if (typeof getGlobalScope()["Go"] === "function") {
+      return;
+    }
+    if (typeof document === "undefined") {
+      throw new Error("Cannot load wasm_exec.js outside browser DOM without preloaded globalThis.Go");
+    }
+    await new Promise<void>((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = this.wasmExecUrl;
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error(`Failed to load ${this.wasmExecUrl}`));
+      document.head.appendChild(script);
+    });
+  }
+
+  private async awaitGlobalBridgeReady(): Promise<void> {
+    const deadline = Date.now() + 5000;
+    while (!getGlobalScope()["__jiwaCore"]) {
+      if (Date.now() > deadline) {
+        throw new Error("Timed out waiting for globalThis.__jiwaCore registration");
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, 1));
+    }
+  }
+}

@@ -10,13 +10,13 @@
 
 ## Epic 2 — `satb-choir`
 
-- **Goal:** Multi-part choral and ensemble arranging.
-- **Capabilities:** Multi-part vertical synchronization (SATB choir + optional piano), per-part Mute/Solo playback, dotted durations, ties, slurs, lyrics, and basic MusicXML import/export.
+- **Goal:** Multi-part choral and ensemble arranging with full musical expression.
+- **Capabilities:** Multi-part vertical synchronization (SATB choir + optional piano), multi-voice engraving, different clefs (treble, bass, alto/tenor), dynamics, MIDI variation (velocity/instrument/humanization), per-part Mute/Solo playback, dotted durations, ties, slurs, lyrics, and basic MusicXML import/export.
 
 ## Epic 3 — `agentic-audition`
 
 - **Goal:** Auditionable AI-assisted composition and arrangement.
-- **Capabilities:** Token-efficient symbolic score projection for LLMs, Command-patch tool API over `pkg/core`, translucent ghost/shadow note overlay for proposed edits, and A/B audio audition (Play Original vs. Play Proposed) before accepting changes.
+- **Capabilities:** Token-efficient symbolic score projection for LLMs, Command-patch tool API over `pkg/core`, dual integration paths (**local agent:** `Editor <-> Rex <-> MCP <-> Score-Core`; **native LLM:** `Score-Core -> LLM Gateway` via an adapter outside pure `pkg/core`), translucent ghost/shadow note overlay for proposed edits, and A/B audio audition (Play Original vs. Play Proposed) before accepting changes.
 
 ## Epic 4 — `notasi-angka` (Optional)
 

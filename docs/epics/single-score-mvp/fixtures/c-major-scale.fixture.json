@@ -1,0 +1,55 @@
+{
+  "fixtureId": "c-major-scale",
+  "linkedAC": ["AC-1", "AC-5", "AC-10", "AC-13"],
+  "description": "Golden Fixture #1: 8 quarter notes C4..C5 across two 4/4 bars in C Major at 120 BPM.",
+  "setup": {
+    "title": "C Major Scale",
+    "keySignature": { "fifths": 0, "mode": "major" },
+    "timeSignature": { "beats": 4, "beatType": 4 },
+    "pickupDuration": null,
+    "tempo": { "beatUnit": { "num": 1, "den": 4 }, "bpm": 120 },
+    "initialMeasures": 2
+  },
+  "keyboardScript": ["C", "D", "E", "F", "G", "A", "B", "C"],
+  "expectedScoreSummary": {
+    "measureCount": 2,
+    "totalDurationBeat": { "num": 2, "den": 1 },
+    "measures": [
+      {
+        "index": 0,
+        "displayBarNumber": 1,
+        "effectiveCapacity": { "num": 1, "den": 1 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 4 }, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 }, "midi": 60 },
+          { "kind": "note", "pitch": { "step": "D", "alter": 0, "octave": 4 }, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 62 },
+          { "kind": "note", "pitch": { "step": "E", "alter": 0, "octave": 4 }, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 }, "midi": 64 },
+          { "kind": "note", "pitch": { "step": "F", "alter": 0, "octave": 4 }, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 65 }
+        ]
+      },
+      {
+        "index": 1,
+        "displayBarNumber": 2,
+        "effectiveCapacity": { "num": 1, "den": 1 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 }, "midi": 67 },
+          { "kind": "note", "pitch": { "step": "A", "alter": 0, "octave": 4 }, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 69 },
+          { "kind": "note", "pitch": { "step": "B", "alter": 0, "octave": 4 }, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 }, "midi": 71 },
+          { "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 5 }, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 72 }
+        ]
+      }
+    ]
+  },
+  "expectedPlaybackPlan": {
+    "totalDurationSec": 4.0,
+    "events": [
+      { "isRest": false, "midiPitch": 60, "velocity": 90, "startBeat": { "num": 0, "den": 1 }, "durationBeat": { "num": 1, "den": 4 }, "startSec": 0.0, "durationSec": 0.5 },
+      { "isRest": false, "midiPitch": 62, "velocity": 90, "startBeat": { "num": 1, "den": 4 }, "durationBeat": { "num": 1, "den": 4 }, "startSec": 0.5, "durationSec": 0.5 },
+      { "isRest": false, "midiPitch": 64, "velocity": 90, "startBeat": { "num": 1, "den": 2 }, "durationBeat": { "num": 1, "den": 4 }, "startSec": 1.0, "durationSec": 0.5 },
+      { "isRest": false, "midiPitch": 65, "velocity": 90, "startBeat": { "num": 3, "den": 4 }, "durationBeat": { "num": 1, "den": 4 }, "startSec": 1.5, "durationSec": 0.5 },
+      { "isRest": false, "midiPitch": 67, "velocity": 90, "startBeat": { "num": 1, "den": 1 }, "durationBeat": { "num": 1, "den": 4 }, "startSec": 2.0, "durationSec": 0.5 },
+      { "isRest": false, "midiPitch": 69, "velocity": 90, "startBeat": { "num": 5, "den": 4 }, "durationBeat": { "num": 1, "den": 4 }, "startSec": 2.5, "durationSec": 0.5 },
+      { "isRest": false, "midiPitch": 71, "velocity": 90, "startBeat": { "num": 3, "den": 2 }, "durationBeat": { "num": 1, "den": 4 }, "startSec": 3.0, "durationSec": 0.5 },
+      { "isRest": false, "midiPitch": 72, "velocity": 90, "startBeat": { "num": 7, "den": 4 }, "durationBeat": { "num": 1, "den": 4 }, "startSec": 3.5, "durationSec": 0.5 }
+    ]
+  }
+}

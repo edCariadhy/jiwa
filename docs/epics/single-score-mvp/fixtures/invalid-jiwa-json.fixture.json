@@ -1,0 +1,63 @@
+{
+  "fixtureId": "invalid-jiwa-json",
+  "linkedAC": ["AC-12", "AC-16"],
+  "description": "Negative validation vectors for .jiwa.json v1.0 import: every vector must reject cleanly without mutating active score state.",
+  "vectors": [
+    {
+      "id": "malformed_json",
+      "rawInput": "{not valid json",
+      "expectedReject": true
+    },
+    {
+      "id": "missing_schema_version",
+      "description": "Valid score structure with schemaVersion field omitted",
+      "mutation": "delete schemaVersion",
+      "expectedReject": true
+    },
+    {
+      "id": "unsupported_major_version",
+      "mutation": "set schemaVersion = '2.0'",
+      "expectedReject": true
+    },
+    {
+      "id": "zero_denominator_fraction",
+      "mutation": "set event[0].duration = { num: 1, den: 0 }",
+      "expectedReject": true
+    },
+    {
+      "id": "negative_denominator_fraction",
+      "mutation": "set event[0].duration = { num: 1, den: -4 }",
+      "expectedReject": true
+    },
+    {
+      "id": "invalid_time_signature_zero_beats",
+      "mutation": "set timeSignature = { beats: 0, beatType: 4 }",
+      "expectedReject": true
+    },
+    {
+      "id": "invalid_time_signature_zero_beattype",
+      "mutation": "set timeSignature = { beats: 4, beatType: 0 }",
+      "expectedReject": true
+    },
+    {
+      "id": "duplicate_event_ids",
+      "mutation": "set event[1].id = event[0].id",
+      "expectedReject": true
+    },
+    {
+      "id": "broken_bar_capacity_sum",
+      "mutation": "in 4/4 measure, truncate events so sum(duration) == 3/4",
+      "expectedReject": true
+    },
+    {
+      "id": "out_of_range_tempo",
+      "mutation": "set tempo.bpm = 300",
+      "expectedReject": true
+    },
+    {
+      "id": "out_of_range_pitch_octave",
+      "mutation": "set note[0].pitch.octave = 8",
+      "expectedReject": true
+    }
+  ]
+}

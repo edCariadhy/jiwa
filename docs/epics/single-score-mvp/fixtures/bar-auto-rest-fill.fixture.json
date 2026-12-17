@@ -1,0 +1,138 @@
+{
+  "fixtureId": "bar-auto-rest-fill",
+  "linkedAC": ["AC-3", "AC-5", "AC-16"],
+  "description": "Golden Fixture #3: Beat-aligned auto-rest decomposition across dyadic, odd, non-dyadic, and pickup meters plus delete ID preservation.",
+  "cases": [
+    {
+      "id": "4_4-empty-and-quarter-at-0",
+      "timeSignature": { "beats": 4, "beatType": 4 },
+      "pickupDuration": null,
+      "emptyBarExpected": [
+        { "kind": "rest", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 1 } }
+      ],
+      "action": { "type": "PutEvent", "offset": { "num": 0, "den": 1 }, "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 4 } },
+      "expectedEvents": [
+        { "kind": "note", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 2 } }
+      ]
+    },
+    {
+      "id": "3_4-empty-and-quarter-at-0",
+      "timeSignature": { "beats": 3, "beatType": 4 },
+      "pickupDuration": null,
+      "emptyBarExpected": [
+        { "kind": "rest", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } }
+      ],
+      "action": { "type": "PutEvent", "offset": { "num": 0, "den": 1 }, "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 4 } },
+      "expectedEvents": [
+        { "kind": "note", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } }
+      ]
+    },
+    {
+      "id": "2_4-empty-and-quarter-at-0",
+      "timeSignature": { "beats": 2, "beatType": 4 },
+      "pickupDuration": null,
+      "emptyBarExpected": [
+        { "kind": "rest", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } }
+      ],
+      "action": { "type": "PutEvent", "offset": { "num": 0, "den": 1 }, "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 4 } },
+      "expectedEvents": [
+        { "kind": "note", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+      ]
+    },
+    {
+      "id": "6_8-empty-and-eighth-at-0",
+      "timeSignature": { "beats": 6, "beatType": 8 },
+      "pickupDuration": null,
+      "emptyBarExpected": [
+        { "kind": "rest", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } }
+      ],
+      "action": { "type": "PutEvent", "offset": { "num": 0, "den": 1 }, "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 8 } },
+      "expectedEvents": [
+        { "kind": "note", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 8 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 8 }, "duration": { "num": 1, "den": 8 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } }
+      ]
+    },
+    {
+      "id": "7_8-empty-and-eighth-at-0",
+      "timeSignature": { "beats": 7, "beatType": 8 },
+      "pickupDuration": null,
+      "emptyBarExpected": [
+        { "kind": "rest", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+        { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 8 } }
+      ],
+      "action": { "type": "PutEvent", "offset": { "num": 0, "den": 1 }, "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 8 } },
+      "expectedEvents": [
+        { "kind": "note", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 8 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 8 }, "duration": { "num": 1, "den": 8 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+        { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 8 } }
+      ]
+    },
+    {
+      "id": "5_10-non-dyadic-invariant",
+      "timeSignature": { "beats": 5, "beatType": 10 },
+      "pickupDuration": null,
+      "emptyBarExpected": [
+        { "kind": "rest", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } }
+      ],
+      "action": { "type": "PutEvent", "offset": { "num": 0, "den": 1 }, "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 10 } },
+      "expectedInvariants": {
+        "firstEvent": { "kind": "note", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 10 } },
+        "sumDuration": { "num": 1, "den": 2 },
+        "allRemainingArePositiveReducedRests": true
+      }
+    },
+    {
+      "id": "8_10-non-dyadic-invariant",
+      "timeSignature": { "beats": 8, "beatType": 10 },
+      "pickupDuration": null,
+      "emptyBarExpected": [
+        { "kind": "rest", "offset": { "num": 0, "den": 1 }, "duration": { "num": 4, "den": 5 } }
+      ],
+      "action": { "type": "PutEvent", "offset": { "num": 0, "den": 1 }, "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 10 } },
+      "expectedInvariants": {
+        "firstEvent": { "kind": "note", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 10 } },
+        "sumDuration": { "num": 4, "den": 5 },
+        "allRemainingArePositiveReducedRests": true
+      }
+    },
+    {
+      "id": "pickup-1_4-in-3_4",
+      "timeSignature": { "beats": 3, "beatType": 4 },
+      "pickupDuration": { "num": 1, "den": 4 },
+      "emptyBarExpected": [
+        { "kind": "rest", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } }
+      ],
+      "action": { "type": "PutEvent", "offset": { "num": 0, "den": 1 }, "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 8 } },
+      "expectedEvents": [
+        { "kind": "note", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 8 } },
+        { "kind": "rest", "offset": { "num": 1, "den": 8 }, "duration": { "num": 1, "den": 8 } }
+      ]
+    },
+    {
+      "id": "delete-preserves-sibling-event-ids",
+      "timeSignature": { "beats": 4, "beatType": 4 },
+      "initialEvents": [
+        { "idAlias": "N1", "kind": "note", "duration": { "num": 1, "den": 4 } },
+        { "idAlias": "N2", "kind": "note", "duration": { "num": 1, "den": 4 } },
+        { "idAlias": "N3", "kind": "note", "duration": { "num": 1, "den": 4 } },
+        { "idAlias": "N4", "kind": "note", "duration": { "num": 1, "den": 4 } }
+      ],
+      "action": { "type": "DeleteEvent", "targetAlias": "N2" },
+      "expectedPreservedAliases": ["N1", "N3", "N4"],
+      "expectedSlot1Kind": "rest",
+      "expectedSlot1Duration": { "num": 1, "den": 4 }
+    }
+  ]
+}

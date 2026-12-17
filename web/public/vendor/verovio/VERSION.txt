@@ -1,0 +1,1 @@
+verovio@4.5.1 (non-Humdrum WASM build, LGPL-3.0-only, https://github.com/rism-digital/verovio)

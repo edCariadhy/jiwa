@@ -1,0 +1,45 @@
+{
+  "fixtureId": "key-sig-accidentals",
+  "linkedAC": ["AC-6", "AC-9", "AC-10"],
+  "description": "Golden Fixture #5: Sounding Pitch.Alter, explicit =/-/0 accidentals, MEI bar-state suppression & cautionary accidentals, and MIDI compilation across all 7 major keys.",
+  "cases": [
+    {
+      "id": "g-major-f-sharp-natural-flat-and-next-bar-reset",
+      "keySignature": { "fifths": 1, "mode": "major" },
+      "timeSignature": { "beats": 4, "beatType": 4 },
+      "steps": [
+        { "key": "F", "expectedPitch": { "step": "F", "alter": 1, "octave": 4 }, "expectedMidi": 66, "expectedMeiAccid": null },
+        { "key": "0", "expectedPitch": { "step": "F", "alter": 0, "octave": 4 }, "expectedMidi": 65, "expectedMeiAccid": "n" },
+        { "key": "-", "expectedPitch": { "step": "F", "alter": -1, "octave": 4 }, "expectedMidi": 64, "expectedMeiAccid": "f" }
+      ],
+      "nextBarFirstNote": {
+        "key": "F",
+        "expectedPitch": { "step": "F", "alter": 1, "octave": 4 },
+        "expectedMidi": 66,
+        "expectedMeiCautionaryAccid": "s"
+      }
+    },
+    {
+      "id": "f-major-b-flat-natural-sharp",
+      "keySignature": { "fifths": -1, "mode": "major" },
+      "timeSignature": { "beats": 4, "beatType": 4 },
+      "steps": [
+        { "key": "B", "expectedPitch": { "step": "B", "alter": -1, "octave": 4 }, "expectedMidi": 70, "expectedMeiAccid": null },
+        { "key": "0", "expectedPitch": { "step": "B", "alter": 0, "octave": 4 }, "expectedMidi": 71, "expectedMeiAccid": "n" },
+        { "key": "=", "expectedPitch": { "step": "B", "alter": 1, "octave": 4 }, "expectedMidi": 72, "expectedMeiAccid": "s" }
+      ]
+    },
+    {
+      "id": "all-7-major-keys-diatonic-spot-check",
+      "keys": [
+        { "name": "C", "fifths": 0, "expectedScaleOctave4Midi": [60, 62, 64, 65, 67, 69, 71] },
+        { "name": "G", "fifths": 1, "expectedFSharp4Midi": 66 },
+        { "name": "D", "fifths": 2, "expectedFSharp4Midi": 66, "expectedCSharp4Midi": 61 },
+        { "name": "A", "fifths": 3, "expectedFSharp4Midi": 66, "expectedCSharp4Midi": 61, "expectedGSharp4Midi": 68 },
+        { "name": "F", "fifths": -1, "expectedBFlat4Midi": 70 },
+        { "name": "Bb", "fifths": -2, "expectedBFlat4Midi": 70, "expectedEFlat4Midi": 63 },
+        { "name": "Eb", "fifths": -3, "expectedBFlat4Midi": 70, "expectedEFlat4Midi": 63, "expectedAFlat4Midi": 68 }
+      ]
+    }
+  ]
+}

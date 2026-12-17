@@ -1,0 +1,134 @@
+{
+  "fixtureId": "happy-birthday",
+  "linkedAC": ["AC-2", "AC-7", "AC-9", "AC-10", "AC-11", "AC-13"],
+  "description": "Golden Fixture #2: Frozen 9-bar 3/4 C-Major Happy Birthday with 1/4 pickup, 25 notes + 1 auto-rest = 26 events, 39 entry keystrokes.",
+  "setup": {
+    "title": "Happy Birthday",
+    "keySignature": { "fifths": 0, "mode": "major" },
+    "timeSignature": { "beats": 3, "beatType": 4 },
+    "pickupDuration": { "num": 1, "den": 4 },
+    "tempo": { "beatUnit": { "num": 1, "den": 4 }, "bpm": 120 },
+    "initialMeasures": 4
+  },
+  "keyboardScript": [
+    "3", "G", "G",
+    "4", "A", "G", "C",
+    "5", "B", "3", "G", "G",
+    "4", "A", "G", "D", "Shift+ArrowUp",
+    "5", "C", "3", "G", "G",
+    "4", "G", "Shift+ArrowUp", "E", "C",
+    "B", "A", "3", "F", "Shift+ArrowUp", "F",
+    "4", "E", "C", "D",
+    "5", "C"
+  ],
+  "expectedKeystrokeCount": 39,
+  "maxE2EKeystrokeBudget": 45,
+  "expectedScoreSummary": {
+    "measureCount": 9,
+    "pitchedNoteCount": 25,
+    "totalEventCount": 26,
+    "totalDurationBeat": { "num": 25, "den": 4 },
+    "totalDurationSec": 12.5,
+    "measures": [
+      {
+        "index": 0,
+        "displayBarNumber": 0,
+        "isPickup": true,
+        "metricOrigin": { "num": 1, "den": 2 },
+        "effectiveCapacity": { "num": 1, "den": 4 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 8 }, "midi": 67, "startSec": 0.0 },
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 8 }, "midi": 67, "startSec": 0.25 }
+        ]
+      },
+      {
+        "index": 1,
+        "displayBarNumber": 1,
+        "isPickup": false,
+        "effectiveCapacity": { "num": 3, "den": 4 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "A", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 69, "startSec": 0.5 },
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 67, "startSec": 1.0 },
+          { "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 4 }, "midi": 72, "startSec": 1.5 }
+        ]
+      },
+      {
+        "index": 2,
+        "displayBarNumber": 2,
+        "isPickup": false,
+        "effectiveCapacity": { "num": 3, "den": 4 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "B", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 2 }, "midi": 71, "startSec": 2.0 },
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 8 }, "midi": 67, "startSec": 3.0 },
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 8 }, "midi": 67, "startSec": 3.25 }
+        ]
+      },
+      {
+        "index": 3,
+        "displayBarNumber": 3,
+        "isPickup": false,
+        "effectiveCapacity": { "num": 3, "den": 4 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "A", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 69, "startSec": 3.5 },
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 67, "startSec": 4.0 },
+          { "kind": "note", "pitch": { "step": "D", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 4 }, "midi": 74, "startSec": 4.5 }
+        ]
+      },
+      {
+        "index": 4,
+        "displayBarNumber": 4,
+        "isPickup": false,
+        "effectiveCapacity": { "num": 3, "den": 4 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 2 }, "midi": 72, "startSec": 5.0 },
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 8 }, "midi": 67, "startSec": 6.0 },
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 8 }, "midi": 67, "startSec": 6.25 }
+        ]
+      },
+      {
+        "index": 5,
+        "displayBarNumber": 5,
+        "isPickup": false,
+        "effectiveCapacity": { "num": 3, "den": 4 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "G", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 4 }, "midi": 79, "startSec": 6.5 },
+          { "kind": "note", "pitch": { "step": "E", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 4 }, "midi": 76, "startSec": 7.0 },
+          { "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 4 }, "midi": 72, "startSec": 7.5 }
+        ]
+      },
+      {
+        "index": 6,
+        "displayBarNumber": 6,
+        "isPickup": false,
+        "effectiveCapacity": { "num": 3, "den": 4 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "B", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 71, "startSec": 8.0 },
+          { "kind": "note", "pitch": { "step": "A", "alter": 0, "octave": 4 }, "duration": { "num": 1, "den": 4 }, "midi": 69, "startSec": 8.5 },
+          { "kind": "note", "pitch": { "step": "F", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 8 }, "midi": 77, "startSec": 9.0 },
+          { "kind": "note", "pitch": { "step": "F", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 8 }, "midi": 77, "startSec": 9.25 }
+        ]
+      },
+      {
+        "index": 7,
+        "displayBarNumber": 7,
+        "isPickup": false,
+        "effectiveCapacity": { "num": 3, "den": 4 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "E", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 4 }, "midi": 76, "startSec": 9.5 },
+          { "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 4 }, "midi": 72, "startSec": 10.0 },
+          { "kind": "note", "pitch": { "step": "D", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 4 }, "midi": 74, "startSec": 10.5 }
+        ]
+      },
+      {
+        "index": 8,
+        "displayBarNumber": 8,
+        "isPickup": false,
+        "effectiveCapacity": { "num": 3, "den": 4 },
+        "events": [
+          { "kind": "note", "pitch": { "step": "C", "alter": 0, "octave": 5 }, "duration": { "num": 1, "den": 2 }, "midi": 72, "startSec": 11.0 },
+          { "kind": "rest", "pitch": null, "duration": { "num": 1, "den": 4 }, "midi": -1, "startSec": 12.0 }
+        ]
+      }
+    ]
+  }
+}

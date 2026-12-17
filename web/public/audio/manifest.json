@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "1.0",
+  "license": "CC0-1.0",
+  "encoding": {
+    "format": "mp3",
+    "channels": 1,
+    "sampleRate": 44100,
+    "bitrateKbps": 96
+  },
+  "totalBytes": 285259,
+  "maxBudgetBytes": 409600,
+  "zones": [
+    {
+      "zoneId": 48,
+      "note": "C3",
+      "file": "piano-48-c3.mp3",
+      "bytes": 21943,
+      "sha256": "55b138feb48af9c810447ad89df23c7b0b6efe07672014943ef9ead8b6c2b948"
+    },
+    {
+      "zoneId": 51,
+      "note": "Eb3",
+      "file": "piano-51-eb3.mp3",
+      "bytes": 21943,
+      "sha256": "486484d1fb95b3a82af5d7d0e20179ab77e28f3c49442140b4a4de6e6cf1c355"
+    },
+    {
+      "zoneId": 54,
+      "note": "Gb3",
+      "file": "piano-54-gb3.mp3",
+      "bytes": 21943,
+      "sha256": "ecc3c3e96840ca069aec39d9b7e047621cb93baa5ec0e4cb9fcd575a25c501c9"
+    },
+    {
+      "zoneId": 57,
+      "note": "A3",
+      "file": "piano-57-a3.mp3",
+      "bytes": 21943,
+      "sha256": "9f71b9b40dd1a562876e02ce42656b147b03cc312689dfc0ccca2e635703b4ce"
+    },
+    {
+      "zoneId": 60,
+      "note": "C4",
+      "file": "piano-60-c4.mp3",
+      "bytes": 21943,
+      "sha256": "df6001fe7e521bfff4f36e713d0daba555ac4ba151e109799bce3cb54abc814d"
+    },
+    {
+      "zoneId": 63,
+      "note": "Eb4",
+      "file": "piano-63-eb4.mp3",
+      "bytes": 21943,
+      "sha256": "1fcf7da702211f8e98a0da26a818e33611a7c53b71e28051b907bf478f73ea67"
+    },
+    {
+      "zoneId": 66,
+      "note": "Gb4",
+      "file": "piano-66-gb4.mp3",
+      "bytes": 21943,
+      "sha256": "a90a9d6c0f377e5b8cfdd0cddb629ef9adfc88a547807b5ec7dd26b82881f18f"
+    },
+    {
+      "zoneId": 69,
+      "note": "A4",
+      "file": "piano-69-a4.mp3",
+      "bytes": 21943,
+      "sha256": "50d48c2f348efed9d6290a4e4f939dc9301aa970aa248b1b091ddd0541dbe202"
+    },
+    {
+      "zoneId": 72,
+      "note": "C5",
+      "file": "piano-72-c5.mp3",
+      "bytes": 21943,
+      "sha256": "39f93410d69f04f1a19e47ebb33be65d64d000e107a98995fe81191c9eecf2b2"
+    },
+    {
+      "zoneId": 75,
+      "note": "Eb5",
+      "file": "piano-75-eb5.mp3",
+      "bytes": 21943,
+      "sha256": "5f7b5376fe370932a9e5eb61295de3f089f25feed9d931a5c272c11622e3f53a"
+    },
+    {
+      "zoneId": 78,
+      "note": "Gb5",
+      "file": "piano-78-gb5.mp3",
+      "bytes": 21943,
+      "sha256": "d85921a24a18ca9d4a23d297f31632a0d8d03d179978287e548c5f682834e258"
+    },
+    {
+      "zoneId": 81,
+      "note": "A5",
+      "file": "piano-81-a5.mp3",
+      "bytes": 21943,
+      "sha256": "580e0d556ebe48067e13b6efefde4999e8ca10d7cb02a5e96eb3e3951a38e855"
+    },
+    {
+      "zoneId": 84,
+      "note": "C6",
+      "file": "piano-84-c6.mp3",
+      "bytes": 21943,
+      "sha256": "0f5380e67225eb985736a63c260bbc124dd7a86c96b894116fddc0ea3efeb7f5"
+    }
+  ]
+}
