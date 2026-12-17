@@ -6,6 +6,6 @@ A web-native, keyboard-first music score editor backed by a canonical symbolic m
 
 ## Documentation
 
-- [AGENTS.md](./AGENTS.md) — Core architecture rules, Option B stack boundaries, and verification gates.
+- [AGENTS.md](./AGENTS.md) — Core architecture rules, Go/WASM + TypeScript stack boundaries, and verification gates.
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Bite-sized sequential epics from single-score MVP to agentic A/B audition.
 - [docs/epics/single-score-mvp/00-seed.md](./docs/epics/single-score-mvp/00-seed.md) — Seed specification and domain seams for Epic 1.
