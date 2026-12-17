@@ -51,8 +51,8 @@ export class BrowserWasmLoader implements WasmRuntimeLoader {
   private loadPromise: Promise<WasmCommandBridge> | null = null;
 
   public constructor(config: WasmRuntimeConfig = {}) {
-    this.wasmUrl = config.wasmUrl ?? "/jiwa-core.wasm";
-    this.wasmExecUrl = config.wasmExecUrl ?? "/wasm_exec.js";
+    this.wasmUrl = config.wasmUrl ?? "./jiwa-core.wasm";
+    this.wasmExecUrl = config.wasmExecUrl ?? "./wasm_exec.js";
   }
 
   public async load(): Promise<WasmCommandBridge> {
