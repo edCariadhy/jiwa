@@ -63,6 +63,10 @@ export async function bootEditorApp(
     config,
   });
   await shell.boot();
+  const demoSlug = new URLSearchParams(window.location.search).get("demo");
+  if (demoSlug) {
+    await shell.loadDemoScore(demoSlug);
+  }
   return shell;
 }
 

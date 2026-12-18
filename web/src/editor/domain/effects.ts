@@ -50,5 +50,7 @@ export type EditorEffect =
   | { readonly type: "MarkClean" }
   | { readonly type: "ConfirmDiscardAndOpen" }
   | { readonly type: "PickAndLoadJson" }
+  | { readonly type: "ConfirmDiscardAndLoadDemo"; readonly slug: string }
+  | { readonly type: "LoadBundledDemo"; readonly slug: string }
   | { readonly type: "AnnouncePolite"; readonly message: string }
   | { readonly type: "AnnounceAssertive"; readonly message: string };

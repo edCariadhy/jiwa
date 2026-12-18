@@ -66,6 +66,7 @@ export class TopBarView {
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
   private readonly addBarBtn: HTMLButtonElement;
+  private readonly demoBtn: HTMLButtonElement;
   private readonly openBtn: HTMLButtonElement;
   private readonly saveBtn: HTMLButtonElement;
   private readonly helpBtn: HTMLButtonElement;
@@ -219,6 +220,9 @@ export class TopBarView {
     this.addBarBtn = this.makeBtn("+ Bar", "Add bar (Cmd/Ctrl+B)", "add-bar-btn", "jiwa-btn", () =>
       this.dispatchAndFocus({ type: "AppendMeasure" }),
     );
+    this.demoBtn = this.makeBtn("Demo", "Load Happy Birthday demo", "demo-btn", "jiwa-btn", () =>
+      this.dispatchAndFocus({ type: "LoadDemoRequested", slug: "happy-birthday" }),
+    );
     this.openBtn = this.makeBtn("Open", "Open .jiwa.json (Cmd/Ctrl+O)", "open-btn", "jiwa-btn", () =>
       this.dispatchAndFocus({ type: "OpenRequested" }),
     );
@@ -235,6 +239,7 @@ export class TopBarView {
       this.undoBtn,
       this.redoBtn,
       this.addBarBtn,
+      this.demoBtn,
       this.openBtn,
       this.saveBtn,
       this.helpBtn,

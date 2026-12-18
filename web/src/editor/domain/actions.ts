@@ -90,6 +90,7 @@ export type EditorAction =
   | { readonly type: "SaveRequested" }
   | { readonly type: "SaveSucceeded"; readonly history: HistoryMeta }
   | { readonly type: "OpenRequested" }
+  | { readonly type: "LoadDemoRequested"; readonly slug?: string }
   | { readonly type: "LoadSucceeded"; readonly score: ScoreDTO; readonly history: HistoryMeta }
   | { readonly type: "LoadFailed"; readonly error: DomainError }
   | { readonly type: "DismissImportError" }

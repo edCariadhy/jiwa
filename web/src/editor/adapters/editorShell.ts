@@ -359,6 +359,14 @@ export class EditorShell {
       case "PickAndLoadJson":
         void this.openAndLoadFile();
         return;
+      case "ConfirmDiscardAndLoadDemo":
+        if (this.uiPort.confirmDiscardUnsaved()) {
+          void this.loadDemoScore(eff.slug);
+        }
+        return;
+      case "LoadBundledDemo":
+        void this.loadDemoScore(eff.slug);
+        return;
       case "AnnouncePolite":
       case "AnnounceAssertive":
         return;
@@ -410,9 +418,7 @@ export class EditorShell {
     }
   }
 
-  private async openAndLoadFile(): Promise<void> {
-    const raw = await this.filePort.pickJsonFile();
-    if (raw === null || this.disposed) return;
+  private loadJsonText(raw: string): void {
     const res = this.persistPort.loadJson(raw);
     if (!res.ok) {
       this.dispatch({ type: "LoadFailed", error: res.error });
@@ -424,6 +430,34 @@ export class EditorShell {
       score: res.fullScore ?? this.queryPort.getScore(),
       history: res.history,
     });
+  }
+
+  private async openAndLoadFile(): Promise<void> {
+    const raw = await this.filePort.pickJsonFile();
+    if (raw === null || this.disposed) return;
+    this.loadJsonText(raw);
+  }
+
+  public async loadDemoScore(slug = "happy-birthday"): Promise<void> {
+    const safeSlug = slug.replace(/[^a-z0-9-]/gi, "");
+    try {
+      const resp = await fetch(`./demos/${safeSlug}.jiwa.json`, { credentials: "same-origin" });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status} loading demo "${safeSlug}"`);
+      }
+      const raw = await resp.text();
+      if (this.disposed) return;
+      this.loadJsonText(raw);
+    } catch (err) {
+      if (this.disposed) return;
+      this.dispatch({
+        type: "LoadFailed",
+        error: {
+          code: "ErrInvalidScore",
+          message: err instanceof Error ? err.message : String(err),
+        },
+      });
+    }
   }
 
   private recordHotPathCoreCall(): void {

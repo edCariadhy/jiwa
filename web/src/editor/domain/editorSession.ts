@@ -134,6 +134,10 @@ export class EditorSession {
         return this.out([{ type: "SyncUnloadGuard", isDirty: false }, { type: "AnnouncePolite", message: this._statusMessage }]);
       case "OpenRequested":
         return this.out([requiresDirtyConfirmSpec.isSatisfiedBy(this._history) ? { type: "ConfirmDiscardAndOpen" } : { type: "PickAndLoadJson" }]);
+      case "LoadDemoRequested": {
+        const slug = action.slug ?? "happy-birthday";
+        return this.out([requiresDirtyConfirmSpec.isSatisfiedBy(this._history) ? { type: "ConfirmDiscardAndLoadDemo", slug } : { type: "LoadBundledDemo", slug }]);
+      }
       case "LoadSucceeded": return this.applyLoadSucceeded(action.score, action.history);
       case "LoadFailed":
         this._importError = action.error;
