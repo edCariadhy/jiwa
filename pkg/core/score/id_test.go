@@ -1,22 +1,22 @@
-package core_test
+package score_test
 
 import (
 	"testing"
 
-	"github.com/jiwa/jiwa/pkg/core"
+	"github.com/jiwa/jiwa/pkg/core/score"
 )
 
 func TestDeterministicIDs(t *testing.T) {
 	valid := []struct {
-		id     core.NodeID
+		id     score.NodeID
 		prefix string
 		num    uint64
 	}{
-		{"m_1", core.PrefixMeasure, 1},
-		{"p_2", core.PrefixPart, 2},
-		{"s_3", core.PrefixStaff, 3},
-		{"v_10", core.PrefixVoice, 10},
-		{"e_999", core.PrefixEvent, 999},
+		{"m_1", score.PrefixMeasure, 1},
+		{"p_2", score.PrefixPart, 2},
+		{"s_3", score.PrefixStaff, 3},
+		{"v_10", score.PrefixVoice, 10},
+		{"e_999", score.PrefixEvent, 999},
 	}
 
 	for _, tc := range valid {
@@ -33,13 +33,13 @@ func TestDeterministicIDs(t *testing.T) {
 		if num != tc.num {
 			t.Fatalf("id %q suffix: expected %d, got %d", tc.id, tc.num, num)
 		}
-		minted, err := core.FormatNodeID(tc.prefix, tc.num)
+		minted, err := score.FormatNodeID(tc.prefix, tc.num)
 		if err != nil || minted != tc.id {
 			t.Fatalf("FormatNodeID(%q, %d) = %q, %v; want %q", tc.prefix, tc.num, minted, err, tc.id)
 		}
 	}
 
-	invalid := []core.NodeID{
+	invalid := []score.NodeID{
 		"",
 		"_1",
 		"m_",
@@ -58,7 +58,7 @@ func TestDeterministicIDs(t *testing.T) {
 		}
 	}
 
-	if _, err := core.FormatNodeID(core.PrefixEvent, 0); err == nil {
+	if _, err := score.FormatNodeID(score.PrefixEvent, 0); err == nil {
 		t.Fatalf("expected FormatNodeID(..., 0) to fail")
 	}
 }

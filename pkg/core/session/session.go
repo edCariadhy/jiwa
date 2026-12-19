@@ -1,4 +1,8 @@
-package core
+// Package session manages stateful editorial history, undo/redo stacks,
+// revision tracking, and dirty state over pure score.Score transitions.
+package session
+
+import "github.com/jiwa/jiwa/pkg/core/score"
 
 // HistoryMeta reports revision, dirty state, and undo/redo availability.
 type HistoryMeta struct {
@@ -14,74 +18,45 @@ type DispatchOutcome struct {
 	History          HistoryMeta
 	AffectedMeasures []string
 	CreatedEventID   string
-	Patch            ScorePatch
+	Patch            score.Patch
 	FullScoreReset   bool
 	Changed          bool
 }
 
-// HistoryEntry stores an invertible state transition between revisions.
-type HistoryEntry struct {
-	BeforeRev int
-	AfterRev  int
-	Patch     ScorePatch
+type historyEntry struct {
+	beforeRev int
+	afterRev  int
+	patch     score.Patch
 }
 
-// CommandDispatcher defines the 3-method command/undo/redo port on Session.
-type CommandDispatcher interface {
-	Dispatch(cmd Command) (DispatchOutcome, error)
-	Undo() (DispatchOutcome, error)
-	Redo() (DispatchOutcome, error)
-}
-
-// SessionLifecycle defines the 3-method inspection and clean-tracking port on Session.
-type SessionLifecycle interface {
-	Snapshot() *Score
-	HistoryMeta() HistoryMeta
-	MarkClean() HistoryMeta
-}
-
-// ScoreCodec serializes and validates canonical .jiwa.json v1.0 documents.
-type ScoreCodec interface {
-	EncodeScore(s *Score) ([]byte, error)
-	DecodeScore(raw []byte) (*Score, error)
-}
-
-// PlaybackCompiler compiles a pure Score into a gapless timed PlaybackPlan.
-type PlaybackCompiler interface {
-	Compile(s *Score, revision int) (PlaybackPlan, error)
-}
-
-// Session manages mutable editorial history, revisions, and clean tracking over pure Score transitions.
+// Session manages mutable editorial history, revisions, and clean tracking
+// over pure score.Score transitions.
 type Session struct {
-	score         *Score
-	undoStack     []HistoryEntry
-	redoStack     []HistoryEntry
+	score         *score.Score
+	undoStack     []historyEntry
+	redoStack     []historyEntry
 	revision      int
 	cleanRevision int
 	revisionSeq   int
-	codec         ScoreCodec
-	compiler      PlaybackCompiler
 }
 
-// NewSession initializes a clean Session with the default 4-bar 4/4 score.
-func NewSession() *Session {
-	return NewSessionFromScore(ScoreFactory{}.NewDefaultScore())
+// New initializes a clean Session with the default 4-bar 4/4 score.
+func New() *Session {
+	return NewFromScore(score.NewDefault())
 }
 
-// NewSessionFromScore initializes a clean Session wrapping an existing validated Score.
-func NewSessionFromScore(s *Score) *Session {
+// NewFromScore initializes a clean Session wrapping an existing validated Score.
+func NewFromScore(s *score.Score) *Session {
 	if s == nil {
-		s = ScoreFactory{}.NewDefaultScore()
+		s = score.NewDefault()
 	}
 	return &Session{
-		score:    s.Clone(),
-		codec:    CanonicalJSONCodec{},
-		compiler: DefaultPlaybackCompiler{},
+		score: s.Clone(),
 	}
 }
 
 // Snapshot returns the current active Score.
-func (s *Session) Snapshot() *Score {
+func (s *Session) Snapshot() *score.Score {
 	return s.score
 }
 
@@ -103,7 +78,7 @@ func (s *Session) MarkClean() HistoryMeta {
 }
 
 // Dispatch executes cmd atomically, truncating redoStack on new mutating edits.
-func (s *Session) Dispatch(cmd Command) (DispatchOutcome, error) {
+func (s *Session) Dispatch(cmd score.Command) (DispatchOutcome, error) {
 	next, patch, affected, createdID, changed, err := s.score.Apply(cmd)
 	if err != nil {
 		return DispatchOutcome{History: s.HistoryMeta()}, err
@@ -121,10 +96,10 @@ func (s *Session) Dispatch(cmd Command) (DispatchOutcome, error) {
 	s.revision = s.revisionSeq
 	s.score = next
 	s.redoStack = nil
-	s.undoStack = append(s.undoStack, HistoryEntry{
-		BeforeRev: prevRev,
-		AfterRev:  s.revision,
-		Patch:     patch,
+	s.undoStack = append(s.undoStack, historyEntry{
+		beforeRev: prevRev,
+		afterRev:  s.revision,
+		patch:     patch,
 	})
 
 	return DispatchOutcome{
@@ -136,7 +111,7 @@ func (s *Session) Dispatch(cmd Command) (DispatchOutcome, error) {
 	}, nil
 }
 
-// Undo reverts the latest ScorePatch onto the redoStack.
+// Undo reverts the latest Patch onto the redoStack.
 func (s *Session) Undo() (DispatchOutcome, error) {
 	if len(s.undoStack) == 0 {
 		return DispatchOutcome{
@@ -148,11 +123,11 @@ func (s *Session) Undo() (DispatchOutcome, error) {
 	lastIdx := len(s.undoStack) - 1
 	entry := s.undoStack[lastIdx]
 	s.undoStack = s.undoStack[:lastIdx]
-	s.score = entry.Patch.ApplyReverse(s.score)
-	s.revision = entry.BeforeRev
+	s.score = entry.patch.ApplyReverse(s.score)
+	s.revision = entry.beforeRev
 	s.redoStack = append(s.redoStack, entry)
 
-	delta := entry.Patch.ToScoreDelta(s.score)
+	delta := entry.patch.ToDelta(s.score)
 	affected := make([]string, len(delta.UpdatedMeasures))
 	for i, um := range delta.UpdatedMeasures {
 		affected[i] = um.MeasureID
@@ -160,12 +135,12 @@ func (s *Session) Undo() (DispatchOutcome, error) {
 	return DispatchOutcome{
 		History:          s.HistoryMeta(),
 		AffectedMeasures: affected,
-		Patch:            entry.Patch,
+		Patch:            entry.patch,
 		Changed:          true,
 	}, nil
 }
 
-// Redo reapplies the latest undone ScorePatch onto the undoStack.
+// Redo reapplies the latest undone Patch onto the undoStack.
 func (s *Session) Redo() (DispatchOutcome, error) {
 	if len(s.redoStack) == 0 {
 		return DispatchOutcome{
@@ -177,11 +152,11 @@ func (s *Session) Redo() (DispatchOutcome, error) {
 	lastIdx := len(s.redoStack) - 1
 	entry := s.redoStack[lastIdx]
 	s.redoStack = s.redoStack[:lastIdx]
-	s.score = entry.Patch.ApplyForward(s.score)
-	s.revision = entry.AfterRev
+	s.score = entry.patch.ApplyForward(s.score)
+	s.revision = entry.afterRev
 	s.undoStack = append(s.undoStack, entry)
 
-	delta := entry.Patch.ToScoreDelta(s.score)
+	delta := entry.patch.ToDelta(s.score)
 	affected := make([]string, len(delta.UpdatedMeasures))
 	for i, um := range delta.UpdatedMeasures {
 		affected[i] = um.MeasureID
@@ -189,13 +164,13 @@ func (s *Session) Redo() (DispatchOutcome, error) {
 	return DispatchOutcome{
 		History:          s.HistoryMeta(),
 		AffectedMeasures: affected,
-		Patch:            entry.Patch,
+		Patch:            entry.patch,
 		Changed:          true,
 	}, nil
 }
 
 // LoadScore replaces the active score and resets undo/redo history cleanly.
-func (s *Session) LoadScore(loaded *Score) (DispatchOutcome, error) {
+func (s *Session) LoadScore(loaded *score.Score) (DispatchOutcome, error) {
 	if err := loaded.Validate(); err != nil {
 		return DispatchOutcome{History: s.HistoryMeta()}, err
 	}
@@ -219,7 +194,7 @@ func (s *Session) LoadScore(loaded *Score) (DispatchOutcome, error) {
 
 // LoadJSON decodes and validates raw .jiwa.json; on any error the active Session is untouched.
 func (s *Session) LoadJSON(raw []byte) (DispatchOutcome, error) {
-	loaded, err := s.codec.DecodeScore(raw)
+	loaded, err := score.DecodeJSON(raw)
 	if err != nil {
 		return DispatchOutcome{History: s.HistoryMeta()}, err
 	}
@@ -228,10 +203,5 @@ func (s *Session) LoadJSON(raw []byte) (DispatchOutcome, error) {
 
 // ExportJSON encodes the current Score as canonical 2-space indented .jiwa.json v1.0.
 func (s *Session) ExportJSON() ([]byte, error) {
-	return s.codec.EncodeScore(s.score)
-}
-
-// CompilePlayback compiles the active Score at the current revision into a gapless PlaybackPlan.
-func (s *Session) CompilePlayback() (PlaybackPlan, error) {
-	return s.compiler.Compile(s.score, s.revision)
+	return score.EncodeJSON(s.score)
 }
