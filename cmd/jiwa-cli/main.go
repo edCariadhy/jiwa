@@ -8,6 +8,7 @@ import (
 
 	"github.com/jiwa/jiwa/pkg/core/playback"
 	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/core/session"
 )
 
 type replayScript struct {
@@ -87,7 +88,7 @@ func executeReplay(raw []byte) ([]byte, error) {
 		return nil, score.NewDomainError(score.ErrInvalidScore, fmt.Sprintf("invalid replay script JSON: %v", err))
 	}
 
-	sess := score.NewSession()
+	sess := session.New()
 	trimmedInit := string(script.InitialScore)
 	if len(trimmedInit) > 0 && trimmedInit != "null" {
 		if _, err := sess.LoadJSON(script.InitialScore); err != nil {

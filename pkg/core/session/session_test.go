@@ -1,4 +1,4 @@
-package score_test
+package session_test
 
 import (
 	"errors"
@@ -8,10 +8,11 @@ import (
 	"github.com/jiwa/jiwa/pkg/core/measure"
 	"github.com/jiwa/jiwa/pkg/core/note"
 	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/core/session"
 )
 
 func TestUndoRedoByteEquivalence(t *testing.T) {
-	sess := score.NewSession()
+	sess := session.New()
 
 	title1 := "Etude No. 1"
 	comp1 := "Raka"
@@ -178,7 +179,7 @@ func TestUndoRedoByteEquivalence(t *testing.T) {
 		t.Fatalf("expected IsDirty == true after branch edit")
 	}
 
-	singleSess := score.NewSessionFromScore(score.New(score.Config{Measures: 1}))
+	singleSess := session.NewFromScore(score.New(score.Config{Measures: 1}))
 	metaBefore := singleSess.HistoryMeta()
 	_, err = singleSess.Dispatch(score.DeleteMeasureCommand{MeasureID: singleSess.Snapshot().MeasureMap[0].MeasureID})
 	var domErr *score.DomainError
@@ -215,7 +216,7 @@ func TestPropertyBarCapacityInvariant(t *testing.T) {
 			TimeSignature:  mCfg.ts,
 			PickupDuration: mCfg.pickup,
 		})
-		sess := score.NewSessionFromScore(s)
+		sess := session.NewFromScore(s)
 
 		for step := range 12 {
 			snap := sess.Snapshot()

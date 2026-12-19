@@ -7,39 +7,40 @@ import (
 
 	"github.com/jiwa/jiwa/pkg/core/playback"
 	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/core/session"
 )
 
 // SessionInitResponse matches the JSON returned by globalThis.__jiwaCore.newSession().
 type SessionInitResponse struct {
-	Ok      bool              `json:"ok"`
-	Score   *score.Score      `json:"score"`
-	History score.HistoryMeta `json:"history"`
+	Ok      bool                `json:"ok"`
+	Score   *score.Score        `json:"score"`
+	History session.HistoryMeta `json:"history"`
 }
 
 // DispatchResponse matches the frozen TypeScript DispatchResult contract.
 type DispatchResponse struct {
-	Ok                 bool               `json:"ok"`
-	History            score.HistoryMeta  `json:"history"`
-	AffectedMeasureIDs []string           `json:"affectedMeasureIds,omitempty"`
-	CreatedEventID     string             `json:"createdEventId,omitempty"`
-	Delta              *score.Delta       `json:"delta,omitempty"`
-	FullScore          *score.Score       `json:"fullScore,omitempty"`
-	Error              *score.DomainError `json:"error,omitempty"`
+	Ok                 bool                `json:"ok"`
+	History            session.HistoryMeta `json:"history"`
+	AffectedMeasureIDs []string            `json:"affectedMeasureIds,omitempty"`
+	CreatedEventID     string              `json:"createdEventId,omitempty"`
+	Delta              *score.Delta        `json:"delta,omitempty"`
+	FullScore          *score.Score        `json:"fullScore,omitempty"`
+	Error              *score.DomainError  `json:"error,omitempty"`
 }
 
-// BridgeHandler encapsulates a single-threaded *score.Session with pure JSON envelope routing.
+// BridgeHandler encapsulates a single-threaded *session.Session with pure JSON envelope routing.
 type BridgeHandler struct {
-	session *score.Session
+	session *session.Session
 }
 
 // NewBridgeHandler creates a BridgeHandler initialized with the default 4-bar 4/4 score.
 func NewBridgeHandler() *BridgeHandler {
-	return &BridgeHandler{session: score.NewSession()}
+	return &BridgeHandler{session: session.New()}
 }
 
 // NewSession resets the active session and returns the initial Score + HistoryMeta JSON.
 func (h *BridgeHandler) NewSession() string {
-	h.session = score.NewSession()
+	h.session = session.New()
 	return marshalCompact(SessionInitResponse{
 		Ok:      true,
 		Score:   h.session.Snapshot(),
@@ -119,7 +120,7 @@ func (h *BridgeHandler) MarkClean() string {
 	return marshalCompact(h.session.MarkClean())
 }
 
-func (h *BridgeHandler) outcomeResponse(outcome score.DispatchOutcome) string {
+func (h *BridgeHandler) outcomeResponse(outcome session.DispatchOutcome) string {
 	snap := h.session.Snapshot()
 	resp := DispatchResponse{
 		Ok:                 true,

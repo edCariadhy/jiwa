@@ -11,6 +11,7 @@ import (
 	"github.com/jiwa/jiwa/pkg/core/note"
 	"github.com/jiwa/jiwa/pkg/core/playback"
 	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/core/session"
 )
 
 func loadFixtureBytes(t *testing.T, name string) []byte {
@@ -61,7 +62,7 @@ func TestPlaybackCompiler(t *testing.T) {
 			KeySignature:   fix.Setup.KeySignature,
 			Tempo:          fix.Setup.Tempo,
 		})
-		sess := score.NewSessionFromScore(s)
+		sess := session.NewFromScore(s)
 		dur := measure.MustFraction(1, 4)
 		mIdx := 0
 		offset := measure.MustFraction(0, 1)
@@ -130,7 +131,7 @@ func TestPlaybackCompiler(t *testing.T) {
 			KeySignature:   fix.Setup.KeySignature,
 			Tempo:          fix.Setup.Tempo,
 		})
-		sess := score.NewSessionFromScore(s)
+		sess := session.NewFromScore(s)
 		durMap := map[string]measure.Fraction{
 			"3": measure.MustFraction(1, 8),
 			"4": measure.MustFraction(1, 4),
@@ -211,7 +212,7 @@ func TestPlaybackCompiler(t *testing.T) {
 				Measures: 1,
 				Tempo:    score.Tempo{BeatUnit: measure.MustFraction(1, 4), BPM: tc.bpm},
 			})
-			sess := score.NewSessionFromScore(s)
+			sess := session.NewFromScore(s)
 			p := note.Pitch{Step: note.StepC, Alter: 0, Octave: 4}
 			_, _ = sess.Dispatch(score.PutEventCommand{
 				MeasureID: s.MeasureMap[0].MeasureID,
@@ -256,7 +257,7 @@ func TestPlaybackCompiler(t *testing.T) {
 				TimeSignature: tc.TimeSignature,
 				Tempo:         score.Tempo{BeatUnit: measure.MustFraction(1, 4), BPM: tc.TempoBPM},
 			})
-			sess := score.NewSessionFromScore(s)
+			sess := session.NewFromScore(s)
 			beatUnit := tc.TimeSignature.BeatUnit()
 			offset := measure.MustFraction(0, 1)
 			mID := s.MeasureMap[0].MeasureID
@@ -292,7 +293,7 @@ func TestPlaybackCompiler(t *testing.T) {
 			}
 		}
 
-		sess := score.NewSession()
+		sess := session.New()
 		for len(sess.Snapshot().MeasureMap) < 300 {
 			if _, err := sess.Dispatch(score.AppendMeasureCommand{}); err != nil {
 				t.Fatalf("AppendMeasure failed: %v", err)

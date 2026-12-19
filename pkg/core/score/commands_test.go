@@ -8,6 +8,7 @@ import (
 	"github.com/jiwa/jiwa/pkg/core/measure"
 	"github.com/jiwa/jiwa/pkg/core/note"
 	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/core/session"
 )
 
 func TestNearestOctavePlacement(t *testing.T) {
@@ -129,7 +130,7 @@ func TestGoldenBeatOverflowBoundary(t *testing.T) {
 				TimeSignature:  tc.Setup.TimeSignature,
 				PickupDuration: tc.Setup.PickupDuration,
 			})
-			sess := score.NewSessionFromScore(s)
+			sess := session.NewFromScore(s)
 			mID := s.MeasureMap[0].MeasureID
 			vID := score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
 
@@ -210,7 +211,7 @@ func TestGoldenBeatOverflowBoundary(t *testing.T) {
 		})
 	}
 
-	sess := score.NewSession()
+	sess := session.New()
 	m1 := sess.Snapshot().MeasureMap[0].MeasureID
 	v1 := score.NodeID(sess.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
 	p := note.Pitch{Step: note.StepF, Alter: 0, Octave: 4}
@@ -267,7 +268,7 @@ func TestGoldenCMajorScale(t *testing.T) {
 		KeySignature:   fix.Setup.KeySignature,
 		Tempo:          fix.Setup.Tempo,
 	})
-	sess := score.NewSessionFromScore(s)
+	sess := session.NewFromScore(s)
 
 	dur := measure.MustFraction(1, 4)
 	mIdx := 0
@@ -362,7 +363,7 @@ func TestGoldenHappyBirthdayCore(t *testing.T) {
 		KeySignature:   fix.Setup.KeySignature,
 		Tempo:          fix.Setup.Tempo,
 	})
-	sess := score.NewSessionFromScore(s)
+	sess := session.NewFromScore(s)
 
 	durMap := map[string]measure.Fraction{
 		"3": measure.MustFraction(1, 8),

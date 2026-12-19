@@ -352,10 +352,10 @@ func buildEmptyMeasure(next *Score, ts measure.TimeSignature, index int) (Measur
 	mID := next.MintID(PrefixMeasure)
 	vID := next.MintID(PrefixVoice)
 	barDur := ts.BarDuration()
-	durs := measure.DecomposeRests(ts, measure.Fraction{Num: 0, Den: 1}, barDur, measure.Fraction{Num: 0, Den: 1}, barDur)
+	durs := note.DecomposeRests(ts, measure.Fraction{Num: 0, Den: 1}, barDur, measure.Fraction{Num: 0, Den: 1}, barDur)
 	events := make([]note.Event, len(durs))
 	for i, d := range durs {
-		events[i] = note.Event{EventID: string(next.MintID(PrefixEvent)), Kind: note.KindRest, Duration: d}
+		events[i] = note.NewRest(string(next.MintID(PrefixEvent)), d)
 	}
 	return Measure{MeasureID: mID, Voices: []note.Voice{{VoiceID: string(vID), Events: events}}},
 		MeasureMeta{MeasureID: mID, Index: index}

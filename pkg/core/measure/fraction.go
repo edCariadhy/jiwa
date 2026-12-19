@@ -1,5 +1,5 @@
-// Package measure provides exact rational beat arithmetic (Fraction),
-// time signatures, and canonical bar-filling rest decomposition.
+// Package measure provides exact rational beat arithmetic (Fraction)
+// and time signatures (TimeSignature) with zero internal dependencies.
 package measure
 
 import (

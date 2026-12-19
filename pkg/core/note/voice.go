@@ -138,7 +138,7 @@ func (v Voice) NormalizeGaps(
 	}
 
 	emitRests := func(start, end measure.Fraction, dst []Event) []Event {
-		durs := measure.DecomposeRests(ts, origin, capacity, start, end)
+		durs := DecomposeRests(ts, origin, capacity, start, end)
 		pos := start
 		for _, d := range durs {
 			key := restSlotKey{Offset: pos, Duration: d}
@@ -147,11 +147,7 @@ func (v Voice) NormalizeGaps(
 				id = mint()
 			}
 			usedRestIDs[id] = true
-			dst = append(dst, Event{
-				EventID:  id,
-				Kind:     KindRest,
-				Duration: d,
-			})
+			dst = append(dst, NewRest(id, d))
 			pos, _ = pos.Add(d)
 		}
 		return dst

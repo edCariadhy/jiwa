@@ -22,6 +22,26 @@ type Event struct {
 	Pitch    *Pitch           `json:"pitch,omitempty"`
 }
 
+// NewNote constructs a pitched note Event, guaranteeing KindNote with a non-nil Pitch.
+func NewNote(id string, duration measure.Fraction, pitch Pitch) Event {
+	p := pitch
+	return Event{
+		EventID:  id,
+		Kind:     KindNote,
+		Duration: duration,
+		Pitch:    &p,
+	}
+}
+
+// NewRest constructs a rest Event, guaranteeing KindRest with a nil Pitch.
+func NewRest(id string, duration measure.Fraction) Event {
+	return Event{
+		EventID:  id,
+		Kind:     KindRest,
+		Duration: duration,
+	}
+}
+
 // IsNote reports whether e is a pitched note.
 func (e Event) IsNote() bool {
 	return e.Kind == KindNote

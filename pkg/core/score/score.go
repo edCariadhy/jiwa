@@ -488,14 +488,10 @@ func New(cfg Config) *Score {
 	for i := 0; i < c.Measures; i++ {
 		cap := s.EffectiveCapacity(i)
 		origin := s.MetricOrigin(i)
-		restDurs := measure.DecomposeRests(c.TimeSignature, origin, cap, measure.Fraction{Num: 0, Den: 1}, cap)
+		restDurs := note.DecomposeRests(c.TimeSignature, origin, cap, measure.Fraction{Num: 0, Den: 1}, cap)
 		events := make([]note.Event, len(restDurs))
 		for j, d := range restDurs {
-			events[j] = note.Event{
-				EventID:  string(s.MintID(PrefixEvent)),
-				Kind:     note.KindRest,
-				Duration: d,
-			}
+			events[j] = note.NewRest(string(s.MintID(PrefixEvent)), d)
 		}
 		measures[i] = Measure{
 			MeasureID: measureIDs[i],

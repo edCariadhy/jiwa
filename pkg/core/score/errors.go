@@ -1,6 +1,6 @@
 // Package score owns the canonical notation-agnostic musical AST,
-// monotonic structural NodeIDs, validated mutation commands, editorial
-// undo/redo history with incremental deltas, and canonical .jiwa.json codec.
+// monotonic structural NodeIDs, validated mutation commands, invertible
+// state diffs (Patch/Delta), canonical .jiwa.json codec, and wire errors.
 package score
 
 import (

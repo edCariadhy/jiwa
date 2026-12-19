@@ -8,10 +8,11 @@ import (
 	"github.com/jiwa/jiwa/pkg/core/measure"
 	"github.com/jiwa/jiwa/pkg/core/note"
 	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/core/session"
 )
 
 func TestJiwaJsonRoundTripAndValidation(t *testing.T) {
-	sess := score.NewSession()
+	sess := session.New()
 
 	m0 := sess.Snapshot().MeasureMap[0].MeasureID
 	v0 := score.NodeID(sess.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
@@ -153,7 +154,7 @@ func TestFlexibleMeters(t *testing.T) {
 			if !s.EffectiveCapacity(0).Equal(tc.ExpectedBarDuration) {
 				t.Fatalf("bar duration got %s, want %s", s.EffectiveCapacity(0), tc.ExpectedBarDuration)
 			}
-			sess := score.NewSessionFromScore(s)
+			sess := session.NewFromScore(s)
 			beatUnit := tc.TimeSignature.BeatUnit()
 			offset := measure.MustFraction(0, 1)
 			mID := s.MeasureMap[0].MeasureID
@@ -186,7 +187,7 @@ func TestFlexibleMeters(t *testing.T) {
 		})
 	}
 
-	sess := score.NewSession()
+	sess := session.New()
 	for _, bad := range fix.InvalidMeters {
 		_, err := sess.Dispatch(score.SetTimeSignatureCommand{Beats: bad.Beats, BeatType: bad.BeatType})
 		var domErr *score.DomainError
@@ -197,7 +198,7 @@ func TestFlexibleMeters(t *testing.T) {
 }
 
 func TestUnbounded300Measures(t *testing.T) {
-	sess := score.NewSession()
+	sess := session.New()
 	for len(sess.Snapshot().MeasureMap) < 300 {
 		if _, err := sess.Dispatch(score.AppendMeasureCommand{}); err != nil {
 			t.Fatalf("AppendMeasure failed at %d: %v", len(sess.Snapshot().MeasureMap), err)

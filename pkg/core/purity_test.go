@@ -28,11 +28,13 @@ func TestStaticCorePurity(t *testing.T) {
 	}
 
 	// Explicit acyclic domain dependency DAG:
-	//   playback -> score -> note -> measure
+	//   session  -> score -> note -> measure
+	//   playback -> score, measure
 	allowedDomainImports := map[string]map[string]bool{
 		"measure":  {},
 		"note":     {"measure": true},
 		"score":    {"measure": true, "note": true},
+		"session":  {"score": true},
 		"playback": {"measure": true, "score": true},
 	}
 
@@ -49,12 +51,12 @@ func TestStaticCorePurity(t *testing.T) {
 		"note.Event":            true,
 		"note.Voice":            true,
 		"score.Score":           true,
-		"score.Session":         true,
 		"score.Measure":         true,
 		"score.MeasureMeta":     true,
 		"score.Tempo":           true,
 		"score.NodeID":          true,
 		"score.Patch":           true,
+		"session.Session":       true,
 	}
 	methodCounts := make(map[string]int)
 
@@ -70,7 +72,7 @@ func TestStaticCorePurity(t *testing.T) {
 		domain := filepath.Dir(path)
 		allowedDeps, knownDomain := allowedDomainImports[domain]
 		if !knownDomain {
-			t.Fatalf("unexpected non-test Go file %s outside declared domains (measure, note, score, playback)", path)
+			t.Fatalf("unexpected non-test Go file %s outside declared domains (measure, note, score, session, playback)", path)
 		}
 
 		file, err := parser.ParseFile(fset, filepath.Clean(path), nil, parser.ParseComments)

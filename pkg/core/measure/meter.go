@@ -41,6 +41,10 @@ func (ts TimeSignature) BeatUnit() Fraction {
 }
 
 // IsDyadic reports whether BeatType is a positive power of two (1, 2, 4, 8, 16, ...).
+//
+// In rational meter, a dyadic time signature has a power-of-two beat unit matching
+// standard Western note and rest values (whole, half, quarter, eighth, sixteenth).
+// Non-dyadic meters (such as 5/10 or 8/10) use arbitrary rational beat units.
 func (ts TimeSignature) IsDyadic() bool {
 	return ts.BeatType > 0 && (ts.BeatType&(ts.BeatType-1)) == 0
 }
