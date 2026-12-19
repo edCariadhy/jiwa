@@ -34,150 +34,57 @@ type Command interface {
 	Validate() error
 }
 
-// CommandEnvelope decodes JSON command payloads from CLI and WASM.
-type CommandEnvelope struct {
-	Type             CommandKind       `json:"type"`
-	MeasureID        string            `json:"measureId,omitempty"`
-	VoiceID          string            `json:"voiceId,omitempty"`
-	EventID          string            `json:"eventId,omitempty"`
-	AfterMeasureID   string            `json:"afterMeasureId,omitempty"`
-	Offset           *measure.Fraction `json:"offset,omitempty"`
-	Kind             note.EventKind    `json:"kind,omitempty"`
-	Duration         *measure.Fraction `json:"duration,omitempty"`
-	Pitch            *note.Pitch       `json:"pitch,omitempty"`
-	PitchInput       *note.PitchInput  `json:"pitchInput,omitempty"`
-	DiatonicSteps    int               `json:"diatonicSteps,omitempty"`
-	Octaves          int               `json:"octaves,omitempty"`
-	Alter            *int              `json:"alter,omitempty"`
-	Beats            int               `json:"beats,omitempty"`
-	BeatType         int               `json:"beatType,omitempty"`
-	CapacityOverride *measure.Fraction `json:"capacityOverride"`
-	Fifths           *int              `json:"fifths,omitempty"`
-	Mode             string            `json:"mode,omitempty"`
-	BPM              int               `json:"bpm,omitempty"`
-	Title            *string           `json:"title,omitempty"`
-	Composer         *string           `json:"composer,omitempty"`
-}
-
-// UnmarshalCommand parses a JSON CommandEnvelope into a Command value.
-func UnmarshalCommand(raw []byte) (Command, error) {
-	var env CommandEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
+// decodeCommand unmarshals a JSON payload directly into a concrete Command type T,
+// avoiding a flat god-envelope struct and manual per-field copy switch.
+func decodeCommand[T Command](raw []byte) (Command, error) {
+	var cmd T
+	if err := json.Unmarshal(raw, &cmd); err != nil {
 		return nil, NewDomainError(ErrInvalidScore, fmt.Sprintf("invalid command JSON: %v", err))
 	}
-	return env.Decode()
+	return cmd, nil
 }
 
-// Decode converts CommandEnvelope into a concrete Command implementation.
-func (e CommandEnvelope) Decode() (Command, error) {
-	switch e.Type {
-	case CmdPutEvent:
-		var off, dur measure.Fraction
-		if e.Offset != nil {
-			off = *e.Offset
-		}
-		if e.Duration != nil {
-			dur = *e.Duration
-		}
-		return PutEventCommand{
-			MeasureID:  NodeID(e.MeasureID),
-			VoiceID:    NodeID(e.VoiceID),
-			Offset:     off,
-			Kind:       e.Kind,
-			Duration:   dur,
-			Pitch:      e.Pitch,
-			PitchInput: e.PitchInput,
-		}, nil
-	case CmdDeleteEvent:
-		return DeleteEventCommand{
-			MeasureID: NodeID(e.MeasureID),
-			VoiceID:   NodeID(e.VoiceID),
-			EventID:   NodeID(e.EventID),
-		}, nil
-	case CmdSetEventPitch:
-		var p note.Pitch
-		if e.Pitch != nil {
-			p = *e.Pitch
-		}
-		return SetEventPitchCommand{
-			MeasureID: NodeID(e.MeasureID),
-			VoiceID:   NodeID(e.VoiceID),
-			EventID:   NodeID(e.EventID),
-			Pitch:     p,
-		}, nil
-	case CmdTransposeEvent:
-		return TransposeEventCommand{
-			MeasureID:     NodeID(e.MeasureID),
-			VoiceID:       NodeID(e.VoiceID),
-			EventID:       NodeID(e.EventID),
-			DiatonicSteps: e.DiatonicSteps,
-			Octaves:       e.Octaves,
-		}, nil
-	case CmdSetEventAccidental:
-		alter := 99
-		if e.Alter != nil {
-			alter = *e.Alter
-		}
-		return SetEventAccidentalCommand{
-			MeasureID: NodeID(e.MeasureID),
-			VoiceID:   NodeID(e.VoiceID),
-			EventID:   NodeID(e.EventID),
-			Alter:     alter,
-		}, nil
-	case CmdSetEventDuration:
-		var dur measure.Fraction
-		if e.Duration != nil {
-			dur = *e.Duration
-		}
-		return SetEventDurationCommand{
-			MeasureID: NodeID(e.MeasureID),
-			VoiceID:   NodeID(e.VoiceID),
-			EventID:   NodeID(e.EventID),
-			Duration:  dur,
-		}, nil
-	case CmdAppendMeasure:
-		return AppendMeasureCommand{AfterMeasureID: NodeID(e.AfterMeasureID)}, nil
-	case CmdAppendMeasureAndPut:
-		var dur measure.Fraction
-		if e.Duration != nil {
-			dur = *e.Duration
-		}
-		return AppendMeasureAndPutEventCommand{
-			Kind:       e.Kind,
-			Duration:   dur,
-			Pitch:      e.Pitch,
-			PitchInput: e.PitchInput,
-		}, nil
-	case CmdDeleteMeasure:
-		return DeleteMeasureCommand{MeasureID: NodeID(e.MeasureID)}, nil
-	case CmdSetTimeSignature:
-		return SetTimeSignatureCommand{Beats: e.Beats, BeatType: e.BeatType}, nil
-	case CmdSetPickupDuration:
-		return SetPickupDurationCommand{CapacityOverride: e.CapacityOverride}, nil
-	case CmdSetKeySignature:
-		fifths := 99
-		if e.Fifths != nil {
-			fifths = *e.Fifths
-		}
-		return SetKeySignatureCommand{Fifths: fifths, Mode: e.Mode}, nil
-	case CmdSetTempo:
-		return SetTempoCommand{BPM: e.BPM}, nil
-	case CmdSetMetadata:
-		return SetMetadataCommand{Title: e.Title, Composer: e.Composer}, nil
-	default:
-		return nil, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unknown command type %q", e.Type))
+var commandDecoders = map[CommandKind]func([]byte) (Command, error){
+	CmdPutEvent:            decodeCommand[PutEventCommand],
+	CmdDeleteEvent:         decodeCommand[DeleteEventCommand],
+	CmdSetEventPitch:       decodeCommand[SetEventPitchCommand],
+	CmdTransposeEvent:      decodeCommand[TransposeEventCommand],
+	CmdSetEventAccidental:  decodeCommand[SetEventAccidentalCommand],
+	CmdSetEventDuration:    decodeCommand[SetEventDurationCommand],
+	CmdAppendMeasure:       decodeCommand[AppendMeasureCommand],
+	CmdAppendMeasureAndPut: decodeCommand[AppendMeasureAndPutEventCommand],
+	CmdDeleteMeasure:       decodeCommand[DeleteMeasureCommand],
+	CmdSetTimeSignature:    decodeCommand[SetTimeSignatureCommand],
+	CmdSetPickupDuration:   decodeCommand[SetPickupDurationCommand],
+	CmdSetKeySignature:     decodeCommand[SetKeySignatureCommand],
+	CmdSetTempo:            decodeCommand[SetTempoCommand],
+	CmdSetMetadata:         decodeCommand[SetMetadataCommand],
+}
+
+// UnmarshalCommand parses a JSON command payload into a concrete Command value.
+func UnmarshalCommand(raw []byte) (Command, error) {
+	var header struct {
+		Type CommandKind `json:"type"`
 	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return nil, NewDomainError(ErrInvalidScore, fmt.Sprintf("invalid command JSON: %v", err))
+	}
+	decode, ok := commandDecoders[header.Type]
+	if !ok {
+		return nil, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unknown command type %q", header.Type))
+	}
+	return decode(raw)
 }
 
 // PutEventCommand inserts a note or rest at Offset, displacing overlapping notes.
 type PutEventCommand struct {
-	MeasureID  NodeID
-	VoiceID    NodeID
-	Offset     measure.Fraction
-	Kind       note.EventKind
-	Duration   measure.Fraction
-	Pitch      *note.Pitch
-	PitchInput *note.PitchInput
+	MeasureID  NodeID           `json:"measureId"`
+	VoiceID    NodeID           `json:"voiceId"`
+	Offset     measure.Fraction `json:"offset"`
+	Kind       note.EventKind   `json:"kind"`
+	Duration   measure.Fraction `json:"duration"`
+	Pitch      *note.Pitch      `json:"pitch,omitempty"`
+	PitchInput *note.PitchInput `json:"pitchInput,omitempty"`
 }
 
 func (c PutEventCommand) CommandType() CommandKind { return CmdPutEvent }
@@ -199,9 +106,9 @@ func (c PutEventCommand) Validate() error {
 
 // DeleteEventCommand removes a note and refills rests (no-op on rest).
 type DeleteEventCommand struct {
-	MeasureID NodeID
-	VoiceID   NodeID
-	EventID   NodeID
+	MeasureID NodeID `json:"measureId"`
+	VoiceID   NodeID `json:"voiceId"`
+	EventID   NodeID `json:"eventId"`
 }
 
 func (c DeleteEventCommand) CommandType() CommandKind { return CmdDeleteEvent }
@@ -214,10 +121,10 @@ func (c DeleteEventCommand) Validate() error {
 
 // SetEventPitchCommand replaces a note's sounding pitch.
 type SetEventPitchCommand struct {
-	MeasureID NodeID
-	VoiceID   NodeID
-	EventID   NodeID
-	Pitch     note.Pitch
+	MeasureID NodeID     `json:"measureId"`
+	VoiceID   NodeID     `json:"voiceId"`
+	EventID   NodeID     `json:"eventId"`
+	Pitch     note.Pitch `json:"pitch"`
 }
 
 func (c SetEventPitchCommand) CommandType() CommandKind { return CmdSetEventPitch }
@@ -230,11 +137,11 @@ func (c SetEventPitchCommand) Validate() error {
 
 // TransposeEventCommand shifts a note by octaves and/or diatonic steps.
 type TransposeEventCommand struct {
-	MeasureID     NodeID
-	VoiceID       NodeID
-	EventID       NodeID
-	DiatonicSteps int
-	Octaves       int
+	MeasureID     NodeID `json:"measureId"`
+	VoiceID       NodeID `json:"voiceId"`
+	EventID       NodeID `json:"eventId"`
+	DiatonicSteps int    `json:"diatonicSteps,omitempty"`
+	Octaves       int    `json:"octaves,omitempty"`
 }
 
 func (c TransposeEventCommand) CommandType() CommandKind { return CmdTransposeEvent }
@@ -250,10 +157,32 @@ func (c TransposeEventCommand) Validate() error {
 
 // SetEventAccidentalCommand sets Alter in {-1, 0, 1} on an existing note.
 type SetEventAccidentalCommand struct {
-	MeasureID NodeID
-	VoiceID   NodeID
-	EventID   NodeID
-	Alter     int
+	MeasureID NodeID `json:"measureId"`
+	VoiceID   NodeID `json:"voiceId"`
+	EventID   NodeID `json:"eventId"`
+	Alter     int    `json:"alter"`
+}
+
+// UnmarshalJSON distinguishes omitted "alter" from explicit 0 (natural).
+func (c *SetEventAccidentalCommand) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		MeasureID NodeID `json:"measureId"`
+		VoiceID   NodeID `json:"voiceId"`
+		EventID   NodeID `json:"eventId"`
+		Alter     *int   `json:"alter"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	c.MeasureID = raw.MeasureID
+	c.VoiceID = raw.VoiceID
+	c.EventID = raw.EventID
+	if raw.Alter == nil {
+		c.Alter = 99
+	} else {
+		c.Alter = *raw.Alter
+	}
+	return nil
 }
 
 func (c SetEventAccidentalCommand) CommandType() CommandKind { return CmdSetEventAccidental }
@@ -269,10 +198,10 @@ func (c SetEventAccidentalCommand) Validate() error {
 
 // SetEventDurationCommand resizes an existing event in place.
 type SetEventDurationCommand struct {
-	MeasureID NodeID
-	VoiceID   NodeID
-	EventID   NodeID
-	Duration  measure.Fraction
+	MeasureID NodeID           `json:"measureId"`
+	VoiceID   NodeID           `json:"voiceId"`
+	EventID   NodeID           `json:"eventId"`
+	Duration  measure.Fraction `json:"duration"`
 }
 
 func (c SetEventDurationCommand) CommandType() CommandKind { return CmdSetEventDuration }
@@ -288,7 +217,7 @@ func (c SetEventDurationCommand) Validate() error {
 
 // AppendMeasureCommand inserts an empty measure after AfterMeasureID (or at end).
 type AppendMeasureCommand struct {
-	AfterMeasureID NodeID
+	AfterMeasureID NodeID `json:"afterMeasureId,omitempty"`
 }
 
 func (c AppendMeasureCommand) CommandType() CommandKind { return CmdAppendMeasure }
@@ -301,10 +230,10 @@ func (c AppendMeasureCommand) Validate() error {
 
 // AppendMeasureAndPutEventCommand appends a bar and writes its first event atomically.
 type AppendMeasureAndPutEventCommand struct {
-	Kind       note.EventKind
-	Duration   measure.Fraction
-	Pitch      *note.Pitch
-	PitchInput *note.PitchInput
+	Kind       note.EventKind   `json:"kind"`
+	Duration   measure.Fraction `json:"duration"`
+	Pitch      *note.Pitch      `json:"pitch,omitempty"`
+	PitchInput *note.PitchInput `json:"pitchInput,omitempty"`
 }
 
 func (c AppendMeasureAndPutEventCommand) CommandType() CommandKind { return CmdAppendMeasureAndPut }
@@ -317,7 +246,7 @@ func (c AppendMeasureAndPutEventCommand) Validate() error {
 
 // DeleteMeasureCommand removes a measure (rejects if sole remaining measure).
 type DeleteMeasureCommand struct {
-	MeasureID NodeID
+	MeasureID NodeID `json:"measureId"`
 }
 
 func (c DeleteMeasureCommand) CommandType() CommandKind { return CmdDeleteMeasure }
@@ -330,8 +259,8 @@ func (c DeleteMeasureCommand) Validate() error {
 
 // SetTimeSignatureCommand updates the score-wide time signature on Measure 0.
 type SetTimeSignatureCommand struct {
-	Beats    int
-	BeatType int
+	Beats    int `json:"beats"`
+	BeatType int `json:"beatType"`
 }
 
 func (c SetTimeSignatureCommand) CommandType() CommandKind { return CmdSetTimeSignature }
@@ -341,7 +270,7 @@ func (c SetTimeSignatureCommand) Validate() error {
 
 // SetPickupDurationCommand sets or clears Bar 0's anacrusis capacity override.
 type SetPickupDurationCommand struct {
-	CapacityOverride *measure.Fraction
+	CapacityOverride *measure.Fraction `json:"capacityOverride"`
 }
 
 func (c SetPickupDurationCommand) CommandType() CommandKind { return CmdSetPickupDuration }
@@ -356,8 +285,26 @@ func (c SetPickupDurationCommand) Validate() error {
 
 // SetKeySignatureCommand updates the score-wide key signature on Measure 0.
 type SetKeySignatureCommand struct {
-	Fifths int
-	Mode   string
+	Fifths int    `json:"fifths"`
+	Mode   string `json:"mode"`
+}
+
+// UnmarshalJSON distinguishes omitted "fifths" from explicit 0 (C major / A minor).
+func (c *SetKeySignatureCommand) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Fifths *int   `json:"fifths"`
+		Mode   string `json:"mode"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	c.Mode = raw.Mode
+	if raw.Fifths == nil {
+		c.Fifths = 99
+	} else {
+		c.Fifths = *raw.Fifths
+	}
+	return nil
 }
 
 func (c SetKeySignatureCommand) CommandType() CommandKind { return CmdSetKeySignature }
@@ -367,7 +314,7 @@ func (c SetKeySignatureCommand) Validate() error {
 
 // SetTempoCommand updates the score-wide tempo BPM on Measure 0.
 type SetTempoCommand struct {
-	BPM int
+	BPM int `json:"bpm"`
 }
 
 func (c SetTempoCommand) CommandType() CommandKind { return CmdSetTempo }
@@ -377,8 +324,8 @@ func (c SetTempoCommand) Validate() error {
 
 // SetMetadataCommand updates title and/or composer metadata.
 type SetMetadataCommand struct {
-	Title    *string
-	Composer *string
+	Title    *string `json:"title,omitempty"`
+	Composer *string `json:"composer,omitempty"`
 }
 
 func (c SetMetadataCommand) CommandType() CommandKind { return CmdSetMetadata }
