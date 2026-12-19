@@ -1,44 +1,46 @@
-package core
+// Package playback compiles a read-only score.Score snapshot into a gapless,
+// float-drift-free timed event schedule for Web Audio or headless playback.
+package playback
 
 import (
 	"bytes"
 	"encoding/json"
 	"strings"
+
+	"github.com/jiwa/jiwa/pkg/core/measure"
+	"github.com/jiwa/jiwa/pkg/core/score"
 )
 
 // TimedEvent is a single gapless playback item in monotonic score order.
 type TimedEvent struct {
-	EventID      string   `json:"eventId"`
-	MeasureID    string   `json:"measureId"`
-	StartBeat    Fraction `json:"startBeat"`
-	DurationBeat Fraction `json:"durationBeat"`
-	StartSec     float64  `json:"startSec"`
-	DurationSec  float64  `json:"durationSec"`
-	IsRest       bool     `json:"isRest"`
-	MIDIPitch    int      `json:"midiPitch"`
-	Velocity     int      `json:"velocity"`
+	EventID      string           `json:"eventId"`
+	MeasureID    string           `json:"measureId"`
+	StartBeat    measure.Fraction `json:"startBeat"`
+	DurationBeat measure.Fraction `json:"durationBeat"`
+	StartSec     float64          `json:"startSec"`
+	DurationSec  float64          `json:"durationSec"`
+	IsRest       bool             `json:"isRest"`
+	MIDIPitch    int              `json:"midiPitch"`
+	Velocity     int              `json:"velocity"`
 }
 
-// PlaybackPlan is the immutable audio schedule compiled from a Score snapshot.
-type PlaybackPlan struct {
-	ScoreRevision     int          `json:"scoreRevision"`
-	TempoBPM          int          `json:"tempoBpm"`
-	TotalDurationBeat Fraction     `json:"totalDurationBeat"`
-	TotalDurationSec  float64      `json:"totalDurationSec"`
-	Events            []TimedEvent `json:"events"`
+// Plan is the immutable audio schedule compiled from a Score snapshot.
+type Plan struct {
+	ScoreRevision     int              `json:"scoreRevision"`
+	TempoBPM          int              `json:"tempoBpm"`
+	TotalDurationBeat measure.Fraction `json:"totalDurationBeat"`
+	TotalDurationSec  float64          `json:"totalDurationSec"`
+	Events            []TimedEvent     `json:"events"`
 }
-
-// DefaultPlaybackCompiler implements PlaybackCompiler with zero float drift.
-type DefaultPlaybackCompiler struct{}
 
 // Compile emits all notes and rests with exact rational beats and gapless IEEE-754 seconds.
-func (DefaultPlaybackCompiler) Compile(s *Score, revision int) (PlaybackPlan, error) {
+func Compile(s *score.Score, revision int) (Plan, error) {
 	if s == nil || len(s.Parts) == 0 || len(s.Parts[0].Staves) == 0 {
-		return PlaybackPlan{}, NewDomainError(ErrInvalidScore, "cannot compile playback for invalid score")
+		return Plan{}, score.NewDomainError(score.ErrInvalidScore, "cannot compile playback for invalid score")
 	}
 
 	tempo := s.ActiveTempo(0)
-	cursorBeat := Fraction{Num: 0, Den: 1}
+	cursorBeat := measure.Fraction{Num: 0, Den: 1}
 	measures := s.Parts[0].Staves[0].Measures
 	events := make([]TimedEvent, 0, len(measures))
 
@@ -50,7 +52,7 @@ func (DefaultPlaybackCompiler) Compile(s *Score, revision int) (PlaybackPlan, er
 			startBeat := cursorBeat
 			endBeat, err := cursorBeat.Add(ev.Duration)
 			if err != nil {
-				return PlaybackPlan{}, err
+				return Plan{}, score.ToDomainError(err)
 			}
 			startSec := tempo.BeatToSeconds(startBeat)
 			endSec := tempo.BeatToSeconds(endBeat)
@@ -65,7 +67,7 @@ func (DefaultPlaybackCompiler) Compile(s *Score, revision int) (PlaybackPlan, er
 			}
 
 			events = append(events, TimedEvent{
-				EventID:      string(ev.EventID),
+				EventID:      ev.EventID,
 				MeasureID:    string(m.MeasureID),
 				StartBeat:    startBeat,
 				DurationBeat: ev.Duration,
@@ -79,7 +81,7 @@ func (DefaultPlaybackCompiler) Compile(s *Score, revision int) (PlaybackPlan, er
 		}
 	}
 
-	return PlaybackPlan{
+	return Plan{
 		ScoreRevision:     revision,
 		TempoBPM:          tempo.BPM,
 		TotalDurationBeat: cursorBeat,
@@ -88,13 +90,13 @@ func (DefaultPlaybackCompiler) Compile(s *Score, revision int) (PlaybackPlan, er
 	}, nil
 }
 
-// MarshalPlaybackPlan serializes plan deterministically with SetEscapeHTML(false).
-func MarshalPlaybackPlan(plan PlaybackPlan) ([]byte, error) {
+// MarshalPlan serializes plan deterministically with SetEscapeHTML(false).
+func MarshalPlan(plan Plan) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(plan); err != nil {
-		return nil, NewDomainError(ErrInvalidScore, err.Error())
+		return nil, score.NewDomainError(score.ErrInvalidScore, err.Error())
 	}
 	return []byte(strings.TrimSuffix(buf.String(), "\n")), nil
 }

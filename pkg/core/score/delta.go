@@ -1,14 +1,14 @@
-package core
+package score
 
-// MeasurePatch represents a single updated measure in ScoreDelta.
+// MeasurePatch represents a single updated measure in Delta.
 type MeasurePatch struct {
 	MeasureID string      `json:"measureId"`
 	Meta      MeasureMeta `json:"meta"`
 	Measure   Measure     `json:"measure"`
 }
 
-// ScoreDelta is the O(k) incremental payload sent to the TS client cache.
-type ScoreDelta struct {
+// Delta is the O(k) incremental wire payload sent to the client score cache.
+type Delta struct {
 	NextID              uint64         `json:"nextId"`
 	Metadata            *Metadata      `json:"metadata,omitempty"`
 	MeasureOrderChanged bool           `json:"measureOrderChanged"`
@@ -25,8 +25,9 @@ type MeasureDeltaEntry struct {
 	AfterMeasure  Measure
 }
 
-// ScorePatch is an invertible O(k) memento enabling byte-exact Undo/Redo.
-type ScorePatch struct {
+// Patch is an invertible O(k) state transition produced by Score.Apply,
+// enabling byte-exact undo/redo in session and incremental Delta projection.
+type Patch struct {
 	BeforeNextID        uint64
 	AfterNextID         uint64
 	MetadataChanged     bool
@@ -43,7 +44,7 @@ type ScorePatch struct {
 }
 
 // ApplyForward transitions s forward through this patch without mutating s.
-func (p ScorePatch) ApplyForward(s *Score) *Score {
+func (p Patch) ApplyForward(s *Score) *Score {
 	next := cloneScoreShallow(s)
 	next.NextID = p.AfterNextID
 	if p.MetadataChanged {
@@ -83,7 +84,7 @@ func (p ScorePatch) ApplyForward(s *Score) *Score {
 }
 
 // ApplyReverse reverts s backward through this patch without mutating s.
-func (p ScorePatch) ApplyReverse(s *Score) *Score {
+func (p Patch) ApplyReverse(s *Score) *Score {
 	next := cloneScoreShallow(s)
 	next.NextID = p.BeforeNextID
 	if p.MetadataChanged {
@@ -122,9 +123,9 @@ func (p ScorePatch) ApplyReverse(s *Score) *Score {
 	return next
 }
 
-// ToScoreDelta builds the wire ScoreDelta matching s's post-transition state.
-func (p ScorePatch) ToScoreDelta(s *Score) ScoreDelta {
-	delta := ScoreDelta{
+// ToDelta builds the wire Delta matching s's post-transition state.
+func (p Patch) ToDelta(s *Score) Delta {
+	delta := Delta{
 		NextID:              s.NextID,
 		MeasureOrderChanged: p.MeasureOrderChanged,
 		UpdatedMeasures:     make([]MeasurePatch, 0, len(p.Touched)+1),
@@ -172,14 +173,11 @@ func (p ScorePatch) ToScoreDelta(s *Score) ScoreDelta {
 	if p.MeasureOrderChanged && p.RemovedMeasure != nil {
 		idx := p.RemovedIndex
 		if idx >= 0 && idx < len(staffMeasures) && staffMeasures[idx].MeasureID == p.RemovedMeasure.MeasureID {
-			// Undo of DeleteMeasure restored the deleted measure at RemovedIndex.
 			appendMeasurePatch(idx)
 			if idx == 0 && len(staffMeasures) > 1 {
-				// Demoted Bar 1 must also sync so migrated header metadata clears in client cache.
 				appendMeasurePatch(1)
 			}
 		} else if idx == 0 && len(staffMeasures) > 0 {
-			// Forward/Redo DeleteMeasure(Bar 0): promoted Bar 0 inherited header metadata.
 			appendMeasurePatch(0)
 		}
 	}

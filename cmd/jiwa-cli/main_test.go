@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jiwa/jiwa/pkg/core"
+	"github.com/jiwa/jiwa/pkg/core/playback"
+	"github.com/jiwa/jiwa/pkg/core/score"
 )
 
 func TestCLISubcommands(t *testing.T) {
@@ -28,20 +29,18 @@ func TestCLISubcommands(t *testing.T) {
 			t.Fatalf("replay exited %d: %s", code, replayErr.String())
 		}
 
-		// Validate the produced .jiwa.json via stdin.
 		var valOut, valErr bytes.Buffer
 		code = run([]string{"validate", "-"}, bytes.NewReader(replayOut.Bytes()), &valOut, &valErr)
 		if code != 0 {
 			t.Fatalf("validate exited %d: %s", code, valErr.String())
 		}
 
-		// Compile playback via stdin.
 		var pbOut, pbErr bytes.Buffer
 		code = run([]string{"compile-playback", "-"}, bytes.NewReader(replayOut.Bytes()), &pbOut, &pbErr)
 		if code != 0 {
 			t.Fatalf("compile-playback exited %d: %s", code, pbErr.String())
 		}
-		var plan core.PlaybackPlan
+		var plan playback.Plan
 		if err := json.Unmarshal(pbOut.Bytes(), &plan); err != nil {
 			t.Fatalf("unmarshal playback plan: %v", err)
 		}
@@ -59,11 +58,11 @@ func TestCLISubcommands(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("expected exit 1, got %d", code)
 		}
-		var domErr core.DomainError
+		var domErr score.DomainError
 		if err := json.Unmarshal(errBuf.Bytes(), &domErr); err != nil {
 			t.Fatalf("expected DomainError JSON on stderr, got %q (%v)", errBuf.String(), err)
 		}
-		if domErr.Code != core.ErrInvalidScore {
+		if domErr.Code != score.ErrInvalidScore {
 			t.Fatalf("expected ErrInvalidScore, got %s", domErr.Code)
 		}
 	})
@@ -80,11 +79,11 @@ func TestCLISubcommands(t *testing.T) {
 		if code != 1 {
 			t.Fatalf("expected exit 1, got %d", code)
 		}
-		var domErr core.DomainError
+		var domErr score.DomainError
 		if err := json.Unmarshal(errBuf.Bytes(), &domErr); err != nil {
-			t.Fatalf("expected DomainError JSON on stderr, got %q", errBuf.String())
+			t.Fatalf("expected DomainError JSON on stderr, got %q (%v)", errBuf.String(), err)
 		}
-		if domErr.Code != core.ErrBarOverflow {
+		if domErr.Code != score.ErrBarOverflow {
 			t.Fatalf("expected ErrBarOverflow, got %s", domErr.Code)
 		}
 	})

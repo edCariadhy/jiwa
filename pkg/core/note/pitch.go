@@ -1,8 +1,19 @@
-package core
+// Package note models sounding spelled pitch, key-signature accidentals,
+// note/rest events, and single-voice beat timelines.
+package note
 
 import (
+	"errors"
 	"fmt"
-	"math/big"
+)
+
+// Sentinel errors returned by note domain validation and transformations.
+var (
+	ErrOutOfRange          = errors.New("pitch out of range")
+	ErrInvalidKeySignature = errors.New("invalid key signature")
+	ErrInvalidEvent        = errors.New("invalid event")
+	ErrInvalidTarget       = errors.New("invalid target")
+	ErrBarOverflow         = errors.New("event exceeds measure capacity")
 )
 
 // PitchStep identifies a diatonic letter name C..B.
@@ -40,14 +51,6 @@ var stepIndices = map[PitchStep]int{
 	StepB: 6,
 }
 
-// EventKind distinguishes pitched notes from rests.
-type EventKind string
-
-const (
-	KindNote EventKind = "note"
-	KindRest EventKind = "rest"
-)
-
 // MinMIDIPitch and MaxMIDIPitch freeze the Epic 1 treble-staff C3..C7 range.
 const (
 	MinMIDIPitch = 48
@@ -62,7 +65,7 @@ type PitchInput struct {
 // Validate checks that Step is one of C..B.
 func (pi PitchInput) Validate() error {
 	if _, ok := stepIndices[pi.Step]; !ok {
-		return NewDomainError(ErrOutOfRange, fmt.Sprintf("invalid pitch step %q", pi.Step))
+		return fmt.Errorf("%w: invalid pitch step %q", ErrOutOfRange, pi.Step)
 	}
 	return nil
 }
@@ -77,14 +80,14 @@ type Pitch struct {
 // Validate verifies step in C..B, alter in [-2..+2], and MIDI in [48..96].
 func (p Pitch) Validate() error {
 	if _, ok := stepIndices[p.Step]; !ok {
-		return NewDomainError(ErrOutOfRange, fmt.Sprintf("invalid pitch step %q", p.Step))
+		return fmt.Errorf("%w: invalid pitch step %q", ErrOutOfRange, p.Step)
 	}
 	if p.Alter < -2 || p.Alter > 2 {
-		return NewDomainError(ErrOutOfRange, fmt.Sprintf("pitch alter %d out of range [-2..2]", p.Alter))
+		return fmt.Errorf("%w: pitch alter %d out of range [-2..2]", ErrOutOfRange, p.Alter)
 	}
 	midi := p.MIDI()
 	if midi < MinMIDIPitch || midi > MaxMIDIPitch {
-		return NewDomainError(ErrOutOfRange, fmt.Sprintf("MIDI pitch %d out of treble range [%d..%d]", midi, MinMIDIPitch, MaxMIDIPitch))
+		return fmt.Errorf("%w: MIDI pitch %d out of treble range [%d..%d]", ErrOutOfRange, midi, MinMIDIPitch, MaxMIDIPitch)
 	}
 	return nil
 }
@@ -153,52 +156,38 @@ func (p Pitch) TransposeDiatonic(steps int, key KeySignature) Pitch {
 	return cur
 }
 
-// Metadata holds document-level descriptive properties.
-type Metadata struct {
-	Title    string `json:"title"`
-	Composer string `json:"composer"`
-}
+// NearestOctave selects the unique minimum-diatonic-distance octave for step
+// relative to prev (defaulting to octave 4 when prev is nil), applying key's
+// diatonic accidental and clamping cleanly to [C3..C7].
+func NearestOctave(prev *Pitch, step PitchStep, key KeySignature) Pitch {
+	alter := key.DiatonicAlter(step)
+	targetIdx := stepIndices[step]
 
-// Equal reports whether two Metadata structs have identical fields.
-func (m Metadata) Equal(other Metadata) bool {
-	return m.Title == other.Title && m.Composer == other.Composer
-}
-
-// TimeSignature defines numerator Beats and denominator BeatType.
-type TimeSignature struct {
-	Beats    int `json:"beats"`
-	BeatType int `json:"beatType"`
-}
-
-// Validate enforces Beats >= 1 and BeatType >= 1.
-func (ts TimeSignature) Validate() error {
-	if ts.Beats < 1 || ts.BeatType < 1 {
-		return NewDomainError(ErrInvalidTimeSignature, fmt.Sprintf("invalid time signature %d/%d", ts.Beats, ts.BeatType))
+	bestOct := 4
+	if prev != nil {
+		prevPos := prev.DiatonicPosition()
+		bestDist := 1 << 30
+		for _, oct := range []int{prev.Octave - 1, prev.Octave, prev.Octave + 1} {
+			pos := oct*7 + targetIdx
+			dist := pos - prevPos
+			if dist < 0 {
+				dist = -dist
+			}
+			if dist < bestDist {
+				bestDist = dist
+				bestOct = oct
+			}
+		}
 	}
-	return nil
-}
 
-// BarDuration returns the reduced whole-note capacity Beats/BeatType.
-func (ts TimeSignature) BarDuration() Fraction {
-	f, err := NewFraction(int64(ts.Beats), int64(ts.BeatType))
-	if err != nil {
-		return Fraction{Num: 0, Den: 1}
+	cand := Pitch{Step: step, Alter: alter, Octave: bestOct}
+	for cand.MIDI() < MinMIDIPitch {
+		cand.Octave++
 	}
-	return f
-}
-
-// BeatUnit returns the reduced single-beat fraction 1/BeatType.
-func (ts TimeSignature) BeatUnit() Fraction {
-	f, err := NewFraction(1, int64(ts.BeatType))
-	if err != nil {
-		return Fraction{Num: 0, Den: 1}
+	for cand.MIDI() > MaxMIDIPitch {
+		cand.Octave--
 	}
-	return f
-}
-
-// IsDyadic reports whether BeatType is a positive power of two (1, 2, 4, 8, 16, ...).
-func (ts TimeSignature) IsDyadic() bool {
-	return ts.BeatType > 0 && (ts.BeatType&(ts.BeatType-1)) == 0
+	return cand
 }
 
 // KeySignature represents circle-of-fifths accidentals in [-7..+7].
@@ -213,10 +202,10 @@ var flatOrder = [7]PitchStep{StepB, StepE, StepA, StepD, StepG, StepC, StepF}
 // Validate verifies Fifths in [-7..+7] and Mode in {"major", "minor"}.
 func (ks KeySignature) Validate() error {
 	if ks.Fifths < -7 || ks.Fifths > 7 {
-		return NewDomainError(ErrInvalidKeySignature, fmt.Sprintf("key signature fifths %d out of range [-7..7]", ks.Fifths))
+		return fmt.Errorf("%w: key signature fifths %d out of range [-7..7]", ErrInvalidKeySignature, ks.Fifths)
 	}
 	if ks.Mode != "major" && ks.Mode != "minor" {
-		return NewDomainError(ErrInvalidKeySignature, fmt.Sprintf("invalid key signature mode %q", ks.Mode))
+		return fmt.Errorf("%w: invalid key signature mode %q", ErrInvalidKeySignature, ks.Mode)
 	}
 	return nil
 }
@@ -245,34 +234,4 @@ func (ks KeySignature) DiatonicAlter(step PitchStep) int {
 		}
 	}
 	return 0
-}
-
-// Tempo maps whole-note beat fractions to wall-clock seconds.
-type Tempo struct {
-	BeatUnit Fraction `json:"beatUnit"`
-	BPM      int      `json:"bpm"`
-}
-
-// Validate enforces BPM in [40..240] and BeatUnit == 1/4.
-func (t Tempo) Validate() error {
-	if t.BPM < 40 || t.BPM > 240 {
-		return NewDomainError(ErrInvalidTempo, fmt.Sprintf("tempo bpm %d out of range [40..240]", t.BPM))
-	}
-	if err := t.BeatUnit.Validate(); err != nil || !t.BeatUnit.Equal(Fraction{Num: 1, Den: 4}) {
-		return NewDomainError(ErrInvalidTempo, fmt.Sprintf("tempo beatUnit must be 1/4, got %s", t.BeatUnit))
-	}
-	return nil
-}
-
-// BeatToSeconds converts an exact whole-note beat offset to seconds via GCD-reduced math/big.Rat.
-func (t Tempo) BeatToSeconds(beat Fraction) float64 {
-	if beat.IsZero() || t.BPM <= 0 || t.BeatUnit.Num <= 0 {
-		return 0
-	}
-	var beatRat, unitFactor, sec big.Rat
-	beatRat.SetFrac64(beat.Num, beat.Den)
-	unitFactor.SetFrac64(60*t.BeatUnit.Den, int64(t.BPM)*t.BeatUnit.Num)
-	sec.Mul(&beatRat, &unitFactor)
-	f, _ := sec.Float64()
-	return f
 }

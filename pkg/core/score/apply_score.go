@@ -1,13 +1,18 @@
-package core
+package score
 
-import "fmt"
+import (
+	"fmt"
 
-func (s *Score) applyAppendMeasure(c AppendMeasureCommand) (*Score, ScorePatch, []string, bool, error) {
+	"github.com/jiwa/jiwa/pkg/core/measure"
+	"github.com/jiwa/jiwa/pkg/core/note"
+)
+
+func (s *Score) applyAppendMeasure(c AppendMeasureCommand) (*Score, Patch, []string, bool, error) {
 	insertIdx := len(s.MeasureMap)
 	if c.AfterMeasureID != "" {
 		idx, ok := s.FindMeasureIndex(c.AfterMeasureID)
 		if !ok {
-			return nil, ScorePatch{}, nil, false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("afterMeasureId %s not found", c.AfterMeasureID))
+			return nil, Patch{}, nil, false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("afterMeasureId %s not found", c.AfterMeasureID))
 		}
 		insertIdx = idx + 1
 	}
@@ -20,7 +25,7 @@ func (s *Score) applyAppendMeasure(c AppendMeasureCommand) (*Score, ScorePatch, 
 	insertMeasureAt(next, insertIdx, newMeta, newMeasure)
 
 	insertedCopy := newMeasure.Clone()
-	patch := ScorePatch{
+	patch := Patch{
 		BeforeNextID:        beforeNextID,
 		AfterNextID:         next.NextID,
 		MeasureOrderChanged: true,
@@ -32,17 +37,17 @@ func (s *Score) applyAppendMeasure(c AppendMeasureCommand) (*Score, ScorePatch, 
 	return next, patch, []string{string(newMeasure.MeasureID)}, true, nil
 }
 
-func (s *Score) applyAppendMeasureAndPut(c AppendMeasureAndPutEventCommand) (*Score, ScorePatch, []string, string, bool, error) {
+func (s *Score) applyAppendMeasureAndPut(c AppendMeasureAndPutEventCommand) (*Score, Patch, []string, string, bool, error) {
 	lastIdx := len(s.MeasureMap) - 1
 	ts := s.ActiveTimeSignature(lastIdx)
 	barDur := ts.BarDuration()
 	if c.Duration.Cmp(barDur) > 0 {
-		return nil, ScorePatch{}, nil, "", false, NewBarOverflowError(
+		return nil, Patch{}, nil, "", false, NewBarOverflowError(
 			fmt.Sprintf("duration %s exceeds new measure capacity %s", c.Duration, barDur),
 			BarOverflowDetails{
 				MeasureID:         "",
 				VoiceID:           "",
-				Offset:            Fraction{Num: 0, Den: 1},
+				Offset:            measure.Fraction{Num: 0, Den: 1},
 				AttemptedDuration: c.Duration,
 				RemainingCapacity: barDur,
 			},
@@ -58,38 +63,38 @@ func (s *Score) applyAppendMeasureAndPut(c AppendMeasureAndPutEventCommand) (*Sc
 	vID := next.MintID(PrefixVoice)
 	meta := MeasureMeta{MeasureID: mID, Index: insertIdx}
 
-	var resolvedPitch *Pitch
-	if c.Kind == KindNote {
+	var resolvedPitch *note.Pitch
+	if c.Kind == note.KindNote {
 		if c.Pitch != nil {
 			p := *c.Pitch
 			resolvedPitch = &p
 		} else {
-			p := s.ResolveNearestOctave(insertIdx, Fraction{Num: 0, Den: 1}, c.PitchInput.Step)
+			p := s.ResolveNearestOctave(insertIdx, measure.Fraction{Num: 0, Den: 1}, c.PitchInput.Step)
 			resolvedPitch = &p
 		}
 	}
 
 	newEventID := next.MintID(PrefixEvent)
-	pinned := []PinnedSpan{{
-		Offset: Fraction{Num: 0, Den: 1},
-		Event: Event{
-			EventID:  newEventID,
+	pinned := []note.PinnedSpan{{
+		Offset: measure.Fraction{Num: 0, Den: 1},
+		Event: note.Event{
+			EventID:  string(newEventID),
 			Kind:     c.Kind,
 			Duration: c.Duration,
 			Pitch:    resolvedPitch,
 		},
 	}}
-	voice, err := (Voice{VoiceID: vID}).NormalizeGaps(ts, Fraction{Num: 0, Den: 1}, barDur, pinned, NewRestDecomposer(), func() NodeID {
-		return next.MintID(PrefixEvent)
+	voice, err := (note.Voice{VoiceID: string(vID)}).NormalizeGaps(ts, measure.Fraction{Num: 0, Den: 1}, barDur, pinned, func() string {
+		return string(next.MintID(PrefixEvent))
 	})
 	if err != nil {
-		return nil, ScorePatch{}, nil, "", false, err
+		return nil, Patch{}, nil, "", false, err
 	}
-	newMeasure := Measure{MeasureID: mID, Voices: []Voice{voice}}
+	newMeasure := Measure{MeasureID: mID, Voices: []note.Voice{voice}}
 	insertMeasureAt(next, insertIdx, meta, newMeasure)
 
 	insertedCopy := newMeasure.Clone()
-	patch := ScorePatch{
+	patch := Patch{
 		BeforeNextID:        beforeNextID,
 		AfterNextID:         next.NextID,
 		MeasureOrderChanged: true,
@@ -101,13 +106,13 @@ func (s *Score) applyAppendMeasureAndPut(c AppendMeasureAndPutEventCommand) (*Sc
 	return next, patch, []string{string(mID)}, string(newEventID), true, nil
 }
 
-func (s *Score) applyDeleteMeasure(c DeleteMeasureCommand) (*Score, ScorePatch, []string, bool, error) {
+func (s *Score) applyDeleteMeasure(c DeleteMeasureCommand) (*Score, Patch, []string, bool, error) {
 	if len(s.MeasureMap) <= 1 {
-		return nil, ScorePatch{}, nil, false, NewDomainError(ErrMinMeasures, "cannot delete the sole remaining measure")
+		return nil, Patch{}, nil, false, NewDomainError(ErrMinMeasures, "cannot delete the sole remaining measure")
 	}
 	idx, ok := s.FindMeasureIndex(c.MeasureID)
 	if !ok {
-		return nil, ScorePatch{}, nil, false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("measure %s not found", c.MeasureID))
+		return nil, Patch{}, nil, false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("measure %s not found", c.MeasureID))
 	}
 
 	next := cloneScoreShallow(s)
@@ -137,7 +142,7 @@ func (s *Score) applyDeleteMeasure(c DeleteMeasureCommand) (*Score, ScorePatch, 
 		next.MeasureMap[i].Index = i
 	}
 
-	patch := ScorePatch{
+	patch := Patch{
 		BeforeNextID:        s.NextID,
 		AfterNextID:         next.NextID,
 		MeasureOrderChanged: true,
@@ -153,21 +158,21 @@ func (s *Score) applyDeleteMeasure(c DeleteMeasureCommand) (*Score, ScorePatch, 
 	return next, patch, affected, true, nil
 }
 
-func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, ScorePatch, []string, bool, error) {
-	newTS := TimeSignature{Beats: c.Beats, BeatType: c.BeatType}
+func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, Patch, []string, bool, error) {
+	newTS := measure.TimeSignature{Beats: c.Beats, BeatType: c.BeatType}
 	curTS := s.ActiveTimeSignature(0)
 	if curTS == newTS {
-		return s, ScorePatch{}, nil, false, nil
+		return s, Patch{}, nil, false, nil
 	}
 	newBarDur := newTS.BarDuration()
 	if s.MeasureMap[0].CapacityOverride != nil && s.MeasureMap[0].CapacityOverride.Cmp(newBarDur) >= 0 {
 		vID := s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
-		return nil, ScorePatch{}, nil, false, NewBarOverflowError(
+		return nil, Patch{}, nil, false, NewBarOverflowError(
 			fmt.Sprintf("existing pickup %s >= new bar duration %s", *s.MeasureMap[0].CapacityOverride, newBarDur),
 			BarOverflowDetails{
 				MeasureID:         string(s.MeasureMap[0].MeasureID),
-				VoiceID:           string(vID),
-				Offset:            Fraction{Num: 0, Den: 1},
+				VoiceID:           vID,
+				Offset:            measure.Fraction{Num: 0, Den: 1},
 				AttemptedDuration: *s.MeasureMap[0].CapacityOverride,
 				RemainingCapacity: newBarDur,
 			},
@@ -182,11 +187,11 @@ func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, ScoreP
 		v := s.Parts[0].Staves[0].Measures[i].Voices[0]
 		if past, off, ev := v.HasNotesPast(newCap); past {
 			end, _ := off.Add(ev.Duration)
-			return nil, ScorePatch{}, nil, false, NewBarOverflowError(
+			return nil, Patch{}, nil, false, NewBarOverflowError(
 				fmt.Sprintf("note in measure %s extends to %s past new capacity %s", s.MeasureMap[i].MeasureID, end, newCap),
 				BarOverflowDetails{
 					MeasureID:         string(s.MeasureMap[i].MeasureID),
-					VoiceID:           string(v.VoiceID),
+					VoiceID:           v.VoiceID,
 					Offset:            off,
 					AttemptedDuration: ev.Duration,
 					RemainingCapacity: newCap,
@@ -204,10 +209,10 @@ func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, ScoreP
 	for i := range next.MeasureMap {
 		origM := s.Parts[0].Staves[0].Measures[i]
 		origV := origM.Voices[0]
-		pinned := collectSurvivingNotes(origV, Fraction{}, Fraction{}, "")
+		pinned := collectSurvivingNotes(origV, measure.Fraction{}, measure.Fraction{}, "")
 		normV, err := normalizeMeasureVoice(next, i, origV, pinned)
 		if err != nil {
-			return nil, ScorePatch{}, nil, false, err
+			return nil, Patch{}, nil, false, err
 		}
 		afterM := origM.Clone()
 		afterM.Voices[0] = normV
@@ -222,7 +227,7 @@ func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, ScoreP
 		affected = append(affected, string(origM.MeasureID))
 	}
 
-	patch := ScorePatch{
+	patch := Patch{
 		BeforeNextID: beforeNextID,
 		AfterNextID:  next.NextID,
 		Touched:      touched,
@@ -230,24 +235,24 @@ func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, ScoreP
 	return next, patch, affected, true, nil
 }
 
-func (s *Score) applySetPickupDuration(c SetPickupDurationCommand) (*Score, ScorePatch, []string, bool, error) {
+func (s *Score) applySetPickupDuration(c SetPickupDurationCommand) (*Score, Patch, []string, bool, error) {
 	cur := s.MeasureMap[0].CapacityOverride
 	if (cur == nil && c.CapacityOverride == nil) || (cur != nil && c.CapacityOverride != nil && cur.Equal(*c.CapacityOverride)) {
-		return s, ScorePatch{}, nil, false, nil
+		return s, Patch{}, nil, false, nil
 	}
 
 	barDur := s.ActiveTimeSignature(0).BarDuration()
 	if c.CapacityOverride != nil {
 		if c.CapacityOverride.Cmp(barDur) >= 0 {
-			return nil, ScorePatch{}, nil, false, NewDomainError(ErrInvalidPickup, fmt.Sprintf("pickup %s must be < bar duration %s", *c.CapacityOverride, barDur))
+			return nil, Patch{}, nil, false, NewDomainError(ErrInvalidPickup, fmt.Sprintf("pickup %s must be < bar duration %s", *c.CapacityOverride, barDur))
 		}
 		v := s.Parts[0].Staves[0].Measures[0].Voices[0]
 		if past, off, ev := v.HasNotesPast(*c.CapacityOverride); past {
-			return nil, ScorePatch{}, nil, false, NewBarOverflowError(
+			return nil, Patch{}, nil, false, NewBarOverflowError(
 				fmt.Sprintf("existing note at %s exceeds pickup capacity %s", off, *c.CapacityOverride),
 				BarOverflowDetails{
 					MeasureID:         string(s.MeasureMap[0].MeasureID),
-					VoiceID:           string(v.VoiceID),
+					VoiceID:           v.VoiceID,
 					Offset:            off,
 					AttemptedDuration: ev.Duration,
 					RemainingCapacity: *c.CapacityOverride,
@@ -267,24 +272,24 @@ func (s *Score) applySetPickupDuration(c SetPickupDurationCommand) (*Score, Scor
 
 	origM := s.Parts[0].Staves[0].Measures[0]
 	origV := origM.Voices[0]
-	pinned := collectSurvivingNotes(origV, Fraction{}, Fraction{}, "")
+	pinned := collectSurvivingNotes(origV, measure.Fraction{}, measure.Fraction{}, "")
 	normV, err := normalizeMeasureVoice(next, 0, origV, pinned)
 	if err != nil {
-		return nil, ScorePatch{}, nil, false, err
+		return nil, Patch{}, nil, false, err
 	}
 	out, patch, affected, _, changed, err := finalizeSingleMeasureEdit(s, next, beforeNextID, 0, origM, normV, "")
 	return out, patch, affected, changed, err
 }
 
-func (s *Score) applySetKeySignature(c SetKeySignatureCommand) (*Score, ScorePatch, []string, bool, error) {
-	newKS := KeySignature{Fifths: c.Fifths, Mode: c.Mode}
+func (s *Score) applySetKeySignature(c SetKeySignatureCommand) (*Score, Patch, []string, bool, error) {
+	newKS := note.KeySignature{Fifths: c.Fifths, Mode: c.Mode}
 	if s.ActiveKeySignature(0) == newKS {
-		return s, ScorePatch{}, nil, false, nil
+		return s, Patch{}, nil, false, nil
 	}
 	next := cloneScoreShallow(s)
 	next.MeasureMap[0].KeySignature = &newKS
 	origM := s.Parts[0].Staves[0].Measures[0]
-	patch := ScorePatch{
+	patch := Patch{
 		BeforeNextID: s.NextID,
 		AfterNextID:  next.NextID,
 		Touched: []MeasureDeltaEntry{{
@@ -298,15 +303,15 @@ func (s *Score) applySetKeySignature(c SetKeySignatureCommand) (*Score, ScorePat
 	return next, patch, []string{string(origM.MeasureID)}, true, nil
 }
 
-func (s *Score) applySetTempo(c SetTempoCommand) (*Score, ScorePatch, []string, bool, error) {
-	newTempo := Tempo{BeatUnit: Fraction{Num: 1, Den: 4}, BPM: c.BPM}
+func (s *Score) applySetTempo(c SetTempoCommand) (*Score, Patch, []string, bool, error) {
+	newTempo := Tempo{BeatUnit: measure.Fraction{Num: 1, Den: 4}, BPM: c.BPM}
 	if cur := s.ActiveTempo(0); cur.BPM == newTempo.BPM && cur.BeatUnit.Equal(newTempo.BeatUnit) {
-		return s, ScorePatch{}, nil, false, nil
+		return s, Patch{}, nil, false, nil
 	}
 	next := cloneScoreShallow(s)
 	next.MeasureMap[0].Tempo = &newTempo
 	origM := s.Parts[0].Staves[0].Measures[0]
-	patch := ScorePatch{
+	patch := Patch{
 		BeforeNextID: s.NextID,
 		AfterNextID:  next.NextID,
 		Touched: []MeasureDeltaEntry{{
@@ -320,7 +325,7 @@ func (s *Score) applySetTempo(c SetTempoCommand) (*Score, ScorePatch, []string, 
 	return next, patch, []string{string(origM.MeasureID)}, true, nil
 }
 
-func (s *Score) applySetMetadata(c SetMetadataCommand) (*Score, ScorePatch, []string, bool, error) {
+func (s *Score) applySetMetadata(c SetMetadataCommand) (*Score, Patch, []string, bool, error) {
 	nextMD := s.Metadata
 	if c.Title != nil {
 		nextMD.Title = *c.Title
@@ -329,11 +334,11 @@ func (s *Score) applySetMetadata(c SetMetadataCommand) (*Score, ScorePatch, []st
 		nextMD.Composer = *c.Composer
 	}
 	if s.Metadata.Equal(nextMD) {
-		return s, ScorePatch{}, nil, false, nil
+		return s, Patch{}, nil, false, nil
 	}
 	next := cloneScoreShallow(s)
 	next.Metadata = nextMD
-	patch := ScorePatch{
+	patch := Patch{
 		BeforeNextID:    s.NextID,
 		AfterNextID:     next.NextID,
 		MetadataChanged: true,
@@ -343,16 +348,16 @@ func (s *Score) applySetMetadata(c SetMetadataCommand) (*Score, ScorePatch, []st
 	return next, patch, []string{}, true, nil
 }
 
-func buildEmptyMeasure(next *Score, ts TimeSignature, index int) (Measure, MeasureMeta) {
+func buildEmptyMeasure(next *Score, ts measure.TimeSignature, index int) (Measure, MeasureMeta) {
 	mID := next.MintID(PrefixMeasure)
 	vID := next.MintID(PrefixVoice)
 	barDur := ts.BarDuration()
-	durs := NewRestDecomposer().Decompose(ts, Fraction{Num: 0, Den: 1}, barDur, Fraction{Num: 0, Den: 1}, barDur)
-	events := make([]Event, len(durs))
+	durs := note.DecomposeRests(ts, measure.Fraction{Num: 0, Den: 1}, barDur, measure.Fraction{Num: 0, Den: 1}, barDur)
+	events := make([]note.Event, len(durs))
 	for i, d := range durs {
-		events[i] = Event{EventID: next.MintID(PrefixEvent), Kind: KindRest, Duration: d}
+		events[i] = note.NewRest(string(next.MintID(PrefixEvent)), d)
 	}
-	return Measure{MeasureID: mID, Voices: []Voice{{VoiceID: vID, Events: events}}},
+	return Measure{MeasureID: mID, Voices: []note.Voice{{VoiceID: string(vID), Events: events}}},
 		MeasureMeta{MeasureID: mID, Index: index}
 }
 
