@@ -3,43 +3,43 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"strings"
 
-	"github.com/jiwa/jiwa/pkg/core"
+	"github.com/jiwa/jiwa/pkg/core/playback"
+	"github.com/jiwa/jiwa/pkg/core/score"
 )
 
 // SessionInitResponse matches the JSON returned by globalThis.__jiwaCore.newSession().
 type SessionInitResponse struct {
-	Ok      bool             `json:"ok"`
-	Score   *core.Score      `json:"score"`
-	History core.HistoryMeta `json:"history"`
+	Ok      bool              `json:"ok"`
+	Score   *score.Score      `json:"score"`
+	History score.HistoryMeta `json:"history"`
 }
 
 // DispatchResponse matches the frozen TypeScript DispatchResult contract.
 type DispatchResponse struct {
-	Ok                 bool              `json:"ok"`
-	History            core.HistoryMeta  `json:"history"`
-	AffectedMeasureIDs []string          `json:"affectedMeasureIds,omitempty"`
-	CreatedEventID     string            `json:"createdEventId,omitempty"`
-	Delta              *core.ScoreDelta  `json:"delta,omitempty"`
-	FullScore          *core.Score       `json:"fullScore,omitempty"`
-	Error              *core.DomainError `json:"error,omitempty"`
+	Ok                 bool               `json:"ok"`
+	History            score.HistoryMeta  `json:"history"`
+	AffectedMeasureIDs []string           `json:"affectedMeasureIds,omitempty"`
+	CreatedEventID     string             `json:"createdEventId,omitempty"`
+	Delta              *score.Delta       `json:"delta,omitempty"`
+	FullScore          *score.Score       `json:"fullScore,omitempty"`
+	Error              *score.DomainError `json:"error,omitempty"`
 }
 
-// BridgeHandler encapsulates a single-threaded *core.Session with pure JSON envelope routing.
+// BridgeHandler encapsulates a single-threaded *score.Session with pure JSON envelope routing.
 type BridgeHandler struct {
-	session *core.Session
+	session *score.Session
 }
 
 // NewBridgeHandler creates a BridgeHandler initialized with the default 4-bar 4/4 score.
 func NewBridgeHandler() *BridgeHandler {
-	return &BridgeHandler{session: core.NewSession()}
+	return &BridgeHandler{session: score.NewSession()}
 }
 
 // NewSession resets the active session and returns the initial Score + HistoryMeta JSON.
 func (h *BridgeHandler) NewSession() string {
-	h.session = core.NewSession()
+	h.session = score.NewSession()
 	return marshalCompact(SessionInitResponse{
 		Ok:      true,
 		Score:   h.session.Snapshot(),
@@ -47,9 +47,9 @@ func (h *BridgeHandler) NewSession() string {
 	})
 }
 
-// Dispatch parses cmdJSON and executes it atomically through core.Session.
+// Dispatch parses cmdJSON and executes it atomically through score.Session.
 func (h *BridgeHandler) Dispatch(cmdJSON string) string {
-	cmd, err := core.UnmarshalCommand([]byte(cmdJSON))
+	cmd, err := score.UnmarshalCommand([]byte(cmdJSON))
 	if err != nil {
 		return h.errorResponse(err)
 	}
@@ -60,7 +60,7 @@ func (h *BridgeHandler) Dispatch(cmdJSON string) string {
 	return h.outcomeResponse(outcome)
 }
 
-// Undo reverts the latest ScorePatch and returns DispatchResponse JSON.
+// Undo reverts the latest Patch and returns DispatchResponse JSON.
 func (h *BridgeHandler) Undo() string {
 	outcome, err := h.session.Undo()
 	if err != nil {
@@ -69,7 +69,7 @@ func (h *BridgeHandler) Undo() string {
 	return h.outcomeResponse(outcome)
 }
 
-// Redo reapplies the latest undone ScorePatch and returns DispatchResponse JSON.
+// Redo reapplies the latest undone Patch and returns DispatchResponse JSON.
 func (h *BridgeHandler) Redo() string {
 	outcome, err := h.session.Redo()
 	if err != nil {
@@ -78,13 +78,13 @@ func (h *BridgeHandler) Redo() string {
 	return h.outcomeResponse(outcome)
 }
 
-// CompilePlayback compiles the current Score into a gapless PlaybackPlan JSON.
+// CompilePlayback compiles the current Score into a gapless playback.Plan JSON.
 func (h *BridgeHandler) CompilePlayback() string {
-	plan, err := h.session.CompilePlayback()
+	plan, err := playback.Compile(h.session.Snapshot(), h.session.HistoryMeta().Revision)
 	if err != nil {
 		return h.errorResponse(err)
 	}
-	b, err := core.MarshalPlaybackPlan(plan)
+	b, err := playback.MarshalPlan(plan)
 	if err != nil {
 		return h.errorResponse(err)
 	}
@@ -93,7 +93,7 @@ func (h *BridgeHandler) CompilePlayback() string {
 
 // ExportJSON returns canonical 2-space indented .jiwa.json v1.0 using the same encoder as jiwa-cli.
 func (h *BridgeHandler) ExportJSON() string {
-	b, err := core.MarshalCanonicalJSON(h.session.Snapshot())
+	b, err := score.EncodeJSON(h.session.Snapshot())
 	if err != nil {
 		return h.errorResponse(err)
 	}
@@ -119,7 +119,7 @@ func (h *BridgeHandler) MarkClean() string {
 	return marshalCompact(h.session.MarkClean())
 }
 
-func (h *BridgeHandler) outcomeResponse(outcome core.DispatchOutcome) string {
+func (h *BridgeHandler) outcomeResponse(outcome score.DispatchOutcome) string {
 	snap := h.session.Snapshot()
 	resp := DispatchResponse{
 		Ok:                 true,
@@ -128,17 +128,17 @@ func (h *BridgeHandler) outcomeResponse(outcome core.DispatchOutcome) string {
 		CreatedEventID:     outcome.CreatedEventID,
 	}
 	if !outcome.Changed {
-		emptyDelta := core.ScoreDelta{
+		emptyDelta := score.Delta{
 			NextID:              snap.NextID,
 			MeasureOrderChanged: false,
-			UpdatedMeasures:     []core.MeasurePatch{},
+			UpdatedMeasures:     []score.MeasurePatch{},
 		}
 		resp.Delta = &emptyDelta
 		return marshalCompact(resp)
 	}
 
 	if !outcome.Patch.MeasureOrderChanged || len(snap.MeasureMap) > 16 {
-		delta := outcome.Patch.ToScoreDelta(snap)
+		delta := outcome.Patch.ToDelta(snap)
 		resp.Delta = &delta
 	} else {
 		resp.FullScore = snap
@@ -147,14 +147,10 @@ func (h *BridgeHandler) outcomeResponse(outcome core.DispatchOutcome) string {
 }
 
 func (h *BridgeHandler) errorResponse(err error) string {
-	var domErr *core.DomainError
-	if !errors.As(err, &domErr) {
-		domErr = core.NewDomainError(core.ErrInvalidScore, err.Error())
-	}
 	return marshalCompact(DispatchResponse{
 		Ok:      false,
 		History: h.session.HistoryMeta(),
-		Error:   domErr,
+		Error:   score.ToDomainError(err),
 	})
 }
 

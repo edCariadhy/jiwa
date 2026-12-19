@@ -1,6 +1,15 @@
-package core
+// Package score owns the canonical notation-agnostic musical AST,
+// monotonic structural NodeIDs, validated mutation commands, editorial
+// undo/redo history with incremental deltas, and canonical .jiwa.json codec.
+package score
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/jiwa/jiwa/pkg/core/measure"
+	"github.com/jiwa/jiwa/pkg/core/note"
+)
 
 // DomainErrorCode enumerates the frozen error codes returned by score-core.
 type DomainErrorCode string
@@ -21,14 +30,14 @@ const (
 
 // BarOverflowDetails carries exact rational capacity context on ErrBarOverflow.
 type BarOverflowDetails struct {
-	MeasureID         string   `json:"measureId"`
-	VoiceID           string   `json:"voiceId"`
-	Offset            Fraction `json:"offset"`
-	AttemptedDuration Fraction `json:"attemptedDuration"`
-	RemainingCapacity Fraction `json:"remainingCapacity"`
+	MeasureID         string           `json:"measureId"`
+	VoiceID           string           `json:"voiceId"`
+	Offset            measure.Fraction `json:"offset"`
+	AttemptedDuration measure.Fraction `json:"attemptedDuration"`
+	RemainingCapacity measure.Fraction `json:"remainingCapacity"`
 }
 
-// DomainError is the typed domain error returned by pure score-core operations.
+// DomainError is the typed domain error returned by pure score operations.
 type DomainError struct {
 	Code     DomainErrorCode     `json:"code"`
 	Message  string              `json:"message"`
@@ -71,4 +80,40 @@ func NewBarOverflowError(msg string, details BarOverflowDetails) *DomainError {
 		Message:  msg,
 		Overflow: &d,
 	}
+}
+
+// ToDomainError maps sentinel errors from lower-level measure/note domains
+// into a typed *DomainError preserving the frozen wire error contract.
+func ToDomainError(err error) *DomainError {
+	if err == nil {
+		return nil
+	}
+	var domErr *DomainError
+	if errors.As(err, &domErr) {
+		return domErr
+	}
+	switch {
+	case errors.Is(err, measure.ErrInvalidDuration):
+		return NewDomainError(ErrInvalidDuration, err.Error())
+	case errors.Is(err, measure.ErrInvalidTimeSignature):
+		return NewDomainError(ErrInvalidTimeSignature, err.Error())
+	case errors.Is(err, note.ErrOutOfRange):
+		return NewDomainError(ErrOutOfRange, err.Error())
+	case errors.Is(err, note.ErrInvalidKeySignature):
+		return NewDomainError(ErrInvalidKeySignature, err.Error())
+	case errors.Is(err, note.ErrInvalidTarget):
+		return NewDomainError(ErrInvalidTarget, err.Error())
+	case errors.Is(err, note.ErrBarOverflow):
+		return NewDomainError(ErrBarOverflow, err.Error())
+	default:
+		return NewDomainError(ErrInvalidScore, err.Error())
+	}
+}
+
+// wrapDomainError returns untyped nil when err == nil, avoiding Go's typed-nil error pitfall.
+func wrapDomainError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return ToDomainError(err)
 }

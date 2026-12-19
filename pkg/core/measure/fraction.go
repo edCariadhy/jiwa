@@ -1,11 +1,18 @@
-package core
+// Package measure provides exact rational beat arithmetic (Fraction),
+// time signatures, and canonical bar-filling rest decomposition.
+package measure
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"math/big"
 	"math/bits"
 )
+
+// ErrInvalidDuration indicates a malformed, non-canonical, zero-denominator,
+// or overflowing rational duration.
+var ErrInvalidDuration = errors.New("invalid duration")
 
 // Fraction represents an immutable, normalized exact rational value Num/Den
 // where Den > 0, gcd(|Num|, Den) == 1, and Num == 0 implies Den == 1.
@@ -18,7 +25,7 @@ type Fraction struct {
 // values whose reduced numerator/denominator exceed int64.
 func NewFraction(num, den int64) (Fraction, error) {
 	if den == 0 {
-		return Fraction{}, NewDomainError(ErrInvalidDuration, "fraction denominator cannot be zero")
+		return Fraction{}, fmt.Errorf("%w: fraction denominator cannot be zero", ErrInvalidDuration)
 	}
 	if num == 0 {
 		return Fraction{Num: 0, Den: 1}, nil
@@ -55,17 +62,17 @@ func MustFraction(num, den int64) Fraction {
 // Validate verifies that f is in canonical reduced form with Den > 0.
 func (f Fraction) Validate() error {
 	if f.Den <= 0 {
-		return NewDomainError(ErrInvalidDuration, fmt.Sprintf("fraction denominator must be positive: %d/%d", f.Num, f.Den))
+		return fmt.Errorf("%w: fraction denominator must be positive: %d/%d", ErrInvalidDuration, f.Num, f.Den)
 	}
 	if f.Num == 0 {
 		if f.Den != 1 {
-			return NewDomainError(ErrInvalidDuration, fmt.Sprintf("zero fraction must have denominator 1: %d/%d", f.Num, f.Den))
+			return fmt.Errorf("%w: zero fraction must have denominator 1: %d/%d", ErrInvalidDuration, f.Num, f.Den)
 		}
 		return nil
 	}
 	absNum := absUint64(f.Num)
 	if gcdUint64(absNum, uint64(f.Den)) != 1 {
-		return NewDomainError(ErrInvalidDuration, fmt.Sprintf("fraction must be reduced: %d/%d", f.Num, f.Den))
+		return fmt.Errorf("%w: fraction must be reduced: %d/%d", ErrInvalidDuration, f.Num, f.Den)
 	}
 	return nil
 }
@@ -155,7 +162,7 @@ func (f Fraction) Div(other Fraction) (Fraction, error) {
 		return Fraction{}, err
 	}
 	if other.Num == 0 {
-		return Fraction{}, NewDomainError(ErrInvalidDuration, "division by zero fraction")
+		return Fraction{}, fmt.Errorf("%w: division by zero fraction", ErrInvalidDuration)
 	}
 	inv, err := NewFraction(other.Den, other.Num)
 	if err != nil {
@@ -169,7 +176,6 @@ func (f Fraction) Cmp(other Fraction) int {
 	if f.Num == other.Num && f.Den == other.Den {
 		return 0
 	}
-	// Handle differing signs cleanly before unsigned cross-multiplication.
 	switch {
 	case f.Num < 0 && other.Num >= 0:
 		return -1
@@ -179,7 +185,6 @@ func (f Fraction) Cmp(other Fraction) int {
 		return 0
 	}
 
-	// Both have the same non-zero sign and positive denominators.
 	hi1, lo1 := bits.Mul64(absUint64(f.Num), uint64(other.Den))
 	hi2, lo2 := bits.Mul64(absUint64(other.Num), uint64(f.Den))
 
@@ -279,11 +284,11 @@ func ratToFraction(r *big.Rat) (Fraction, error) {
 	num := r.Num()
 	den := r.Denom()
 	if !num.IsInt64() || !den.IsInt64() {
-		return Fraction{}, NewDomainError(ErrInvalidDuration, "fraction arithmetic overflowed int64 range")
+		return Fraction{}, fmt.Errorf("%w: fraction arithmetic overflowed int64 range", ErrInvalidDuration)
 	}
 	d := den.Int64()
 	if d <= 0 {
-		return Fraction{}, NewDomainError(ErrInvalidDuration, "fraction denominator must be positive")
+		return Fraction{}, fmt.Errorf("%w: fraction denominator must be positive", ErrInvalidDuration)
 	}
 	return Fraction{Num: num.Int64(), Den: d}, nil
 }

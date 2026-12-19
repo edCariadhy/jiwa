@@ -1,117 +1,116 @@
-package core_test
+package score_test
 
 import (
 	"encoding/json"
 	"errors"
 	"testing"
 
-	"github.com/jiwa/jiwa/pkg/core"
+	"github.com/jiwa/jiwa/pkg/core/measure"
+	"github.com/jiwa/jiwa/pkg/core/note"
+	"github.com/jiwa/jiwa/pkg/core/score"
 )
 
 func TestNearestOctavePlacement(t *testing.T) {
 	t.Run("rest-lookback mutant C5, Rest, Rest, B -> B4 and B4 -> C5", func(t *testing.T) {
-		s := core.ScoreFactory{}.NewScoreWithConfig(core.ScoreConfig{
+		s := score.New(score.Config{
 			Measures:      2,
-			TimeSignature: core.TimeSignature{Beats: 4, BeatType: 4},
+			TimeSignature: measure.TimeSignature{Beats: 4, BeatType: 4},
 		})
 		m1 := s.MeasureMap[0].MeasureID
-		v1 := s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+		v1 := score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
 		m2 := s.MeasureMap[1].MeasureID
-		v2 := s.Parts[0].Staves[0].Measures[1].Voices[0].VoiceID
+		v2 := score.NodeID(s.Parts[0].Staves[0].Measures[1].Voices[0].VoiceID)
 
-		// Put C5 at 0/1 in Bar 0.
-		c5 := core.Pitch{Step: core.StepC, Alter: 0, Octave: 5}
-		s2, _, _, _, _, err := s.Apply(core.PutEventCommand{
+		c5 := note.Pitch{Step: note.StepC, Alter: 0, Octave: 5}
+		s2, _, _, _, _, err := s.Apply(score.PutEventCommand{
 			MeasureID: m1,
 			VoiceID:   v1,
-			Offset:    core.MustFraction(0, 1),
-			Kind:      core.KindNote,
-			Duration:  core.MustFraction(1, 4),
+			Offset:    measure.MustFraction(0, 1),
+			Kind:      note.KindNote,
+			Duration:  measure.MustFraction(1, 4),
 			Pitch:     &c5,
 		})
 		if err != nil {
 			t.Fatalf("PutEvent C5 failed: %v", err)
 		}
 
-		// Bar 0 has [C5(1/4), Rest(1/4), Rest(1/2)]. Place B at offset 3/4 across two rests!
-		s3, _, _, idB, _, err := s2.Apply(core.PutEventCommand{
+		s3, _, _, idB, _, err := s2.Apply(score.PutEventCommand{
 			MeasureID:  m1,
 			VoiceID:    v1,
-			Offset:     core.MustFraction(3, 4),
-			Kind:       core.KindNote,
-			Duration:   core.MustFraction(1, 4),
-			PitchInput: &core.PitchInput{Step: core.StepB},
+			Offset:     measure.MustFraction(3, 4),
+			Kind:       note.KindNote,
+			Duration:   measure.MustFraction(1, 4),
+			PitchInput: &note.PitchInput{Step: note.StepB},
 		})
 		if err != nil {
 			t.Fatalf("PutEvent B failed: %v", err)
 		}
 		evB := findEventByID(t, s3, m1, idB)
-		if evB.Pitch.Octave != 4 || evB.Pitch.Step != core.StepB {
+		if evB.Pitch.Octave != 4 || evB.Pitch.Step != note.StepB {
 			t.Fatalf("expected B4 across rests from C5, got %+v", evB.Pitch)
 		}
 
-		// Place C in Bar 1 at 0/1 across barline from B4 -> must choose C5 (+1 step), not C4 (-6 steps).
-		s4, _, _, idC, _, err := s3.Apply(core.PutEventCommand{
+		s4, _, _, idC, _, err := s3.Apply(score.PutEventCommand{
 			MeasureID:  m2,
 			VoiceID:    v2,
-			Offset:     core.MustFraction(0, 1),
-			Kind:       core.KindNote,
-			Duration:   core.MustFraction(1, 4),
-			PitchInput: &core.PitchInput{Step: core.StepC},
+			Offset:     measure.MustFraction(0, 1),
+			Kind:       note.KindNote,
+			Duration:   measure.MustFraction(1, 4),
+			PitchInput: &note.PitchInput{Step: note.StepC},
 		})
 		if err != nil {
 			t.Fatalf("PutEvent C in Bar 1 failed: %v", err)
 		}
 		evC := findEventByID(t, s4, m2, idC)
-		if evC.Pitch.Octave != 5 || evC.Pitch.Step != core.StepC {
+		if evC.Pitch.Octave != 5 || evC.Pitch.Step != note.StepC {
 			t.Fatalf("expected C5 after B4 across barline, got %+v", evC.Pitch)
 		}
 	})
 }
 
-func findEventByID(t *testing.T, s *core.Score, mID core.NodeID, eID string) core.Event {
+func findEventByID(t *testing.T, s *score.Score, mID score.NodeID, eID string) note.Event {
 	t.Helper()
 	idx, ok := s.FindMeasureIndex(mID)
 	if !ok {
 		t.Fatalf("measure %s not found", mID)
 	}
 	for _, ev := range s.Parts[0].Staves[0].Measures[idx].Voices[0].Events {
-		if string(ev.EventID) == eID {
+		if ev.EventID == eID {
 			return ev
 		}
 	}
 	t.Fatalf("event %s not found in measure %s", eID, mID)
-	return core.Event{}
+	return note.Event{}
 }
 
 type beatOverflowFixture struct {
 	Cases []struct {
 		ID    string `json:"id"`
 		Setup struct {
-			TimeSignature  core.TimeSignature `json:"timeSignature"`
-			PickupDuration *core.Fraction     `json:"pickupDuration"`
+			TimeSignature  measure.TimeSignature `json:"timeSignature"`
+			PickupDuration *measure.Fraction     `json:"pickupDuration"`
 			ExistingNotes  []struct {
-				Offset   core.Fraction `json:"offset"`
-				Duration core.Fraction `json:"duration"`
-				Pitch    core.Pitch    `json:"pitch"`
+				Offset   measure.Fraction `json:"offset"`
+				Duration measure.Fraction `json:"duration"`
+				Pitch    note.Pitch       `json:"pitch"`
 			} `json:"existingNotes"`
 		} `json:"setup"`
 		RejectedCommand struct {
-			Type            string         `json:"type"`
-			MeasureIndex    int            `json:"measureIndex"`
-			Offset          core.Fraction  `json:"offset"`
-			Duration        core.Fraction  `json:"duration"`
-			Pitch           *core.Pitch    `json:"pitch"`
-			TargetNoteIndex int            `json:"targetNoteIndex"`
-			Beats           int            `json:"beats"`
-			BeatType        int            `json:"beatType"`
-			PickupDuration  *core.Fraction `json:"pickupDuration"`
+			Type            string            `json:"type"`
+			MeasureIndex    int               `json:"measureIndex"`
+			Offset          measure.Fraction  `json:"offset"`
+			Duration        measure.Fraction  `json:"duration"`
+			Pitch           *note.Pitch       `json:"pitch"`
+			TargetNoteIndex int               `json:"targetNoteIndex"`
+			Beats           int               `json:"beats"`
+			BeatType        int               `json:"beatType"`
+			PickupDuration  *measure.Fraction `json:"pickupDuration"`
 		} `json:"rejectedCommand"`
 		ExpectedError struct {
-			Code              core.DomainErrorCode `json:"code"`
-			Offset            *core.Fraction       `json:"offset"`
-			AttemptedDuration *core.Fraction       `json:"attemptedDuration"`
-			RemainingCapacity *core.Fraction       `json:"remainingCapacity"`
+			Code              score.DomainErrorCode `json:"code"`
+			Offset            *measure.Fraction     `json:"offset"`
+			AttemptedDuration *measure.Fraction     `json:"attemptedDuration"`
+			RemainingCapacity *measure.Fraction     `json:"remainingCapacity"`
 		} `json:"expectedError"`
 	} `json:"cases"`
 }
@@ -125,23 +124,23 @@ func TestGoldenBeatOverflowBoundary(t *testing.T) {
 
 	for _, tc := range fix.Cases {
 		t.Run(tc.ID, func(t *testing.T) {
-			score := core.ScoreFactory{}.NewScoreWithConfig(core.ScoreConfig{
+			s := score.New(score.Config{
 				Measures:       1,
 				TimeSignature:  tc.Setup.TimeSignature,
 				PickupDuration: tc.Setup.PickupDuration,
 			})
-			sess := core.NewSessionFromScore(score)
-			mID := score.MeasureMap[0].MeasureID
-			vID := score.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+			sess := score.NewSessionFromScore(s)
+			mID := s.MeasureMap[0].MeasureID
+			vID := score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
 
 			var createdIDs []string
 			for _, n := range tc.Setup.ExistingNotes {
 				p := n.Pitch
-				res, err := sess.Dispatch(core.PutEventCommand{
+				res, err := sess.Dispatch(score.PutEventCommand{
 					MeasureID: mID,
 					VoiceID:   vID,
 					Offset:    n.Offset,
-					Kind:      core.KindNote,
+					Kind:      note.KindNote,
 					Duration:  n.Duration,
 					Pitch:     &p,
 				})
@@ -154,31 +153,31 @@ func TestGoldenBeatOverflowBoundary(t *testing.T) {
 			beforeBytes, _ := json.Marshal(sess.Snapshot())
 			beforeMeta := sess.HistoryMeta()
 
-			var cmd core.Command
+			var cmd score.Command
 			switch tc.RejectedCommand.Type {
 			case "PutEvent":
-				cmd = core.PutEventCommand{
+				cmd = score.PutEventCommand{
 					MeasureID: mID,
 					VoiceID:   vID,
 					Offset:    tc.RejectedCommand.Offset,
-					Kind:      core.KindNote,
+					Kind:      note.KindNote,
 					Duration:  tc.RejectedCommand.Duration,
 					Pitch:     tc.RejectedCommand.Pitch,
 				}
 			case "SetEventDuration":
-				cmd = core.SetEventDurationCommand{
+				cmd = score.SetEventDurationCommand{
 					MeasureID: mID,
 					VoiceID:   vID,
-					EventID:   core.NodeID(createdIDs[tc.RejectedCommand.TargetNoteIndex]),
+					EventID:   score.NodeID(createdIDs[tc.RejectedCommand.TargetNoteIndex]),
 					Duration:  tc.RejectedCommand.Duration,
 				}
 			case "SetTimeSignature":
-				cmd = core.SetTimeSignatureCommand{
+				cmd = score.SetTimeSignatureCommand{
 					Beats:    tc.RejectedCommand.Beats,
 					BeatType: tc.RejectedCommand.BeatType,
 				}
 			case "SetPickupDuration":
-				cmd = core.SetPickupDurationCommand{
+				cmd = score.SetPickupDurationCommand{
 					CapacityOverride: tc.RejectedCommand.PickupDuration,
 				}
 			default:
@@ -186,7 +185,7 @@ func TestGoldenBeatOverflowBoundary(t *testing.T) {
 			}
 
 			_, err := sess.Dispatch(cmd)
-			var domErr *core.DomainError
+			var domErr *score.DomainError
 			if !errors.As(err, &domErr) || domErr.Code != tc.ExpectedError.Code {
 				t.Fatalf("expected error %s, got %v", tc.ExpectedError.Code, err)
 			}
@@ -211,17 +210,16 @@ func TestGoldenBeatOverflowBoundary(t *testing.T) {
 		})
 	}
 
-	// Exact-fit false positive mutant check: Note(1/4) at 3/4 in 4/4 MUST succeed.
-	sess := core.NewSession()
+	sess := score.NewSession()
 	m1 := sess.Snapshot().MeasureMap[0].MeasureID
-	v1 := sess.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
-	p := core.Pitch{Step: core.StepF, Alter: 0, Octave: 4}
-	if _, err := sess.Dispatch(core.PutEventCommand{
+	v1 := score.NodeID(sess.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
+	p := note.Pitch{Step: note.StepF, Alter: 0, Octave: 4}
+	if _, err := sess.Dispatch(score.PutEventCommand{
 		MeasureID: m1,
 		VoiceID:   v1,
-		Offset:    core.MustFraction(3, 4),
-		Kind:      core.KindNote,
-		Duration:  core.MustFraction(1, 4),
+		Offset:    measure.MustFraction(3, 4),
+		Kind:      note.KindNote,
+		Duration:  measure.MustFraction(1, 4),
 		Pitch:     &p,
 	}); err != nil {
 		t.Fatalf("exact fit Note(1/4) at 3/4 failed: %v", err)
@@ -230,25 +228,25 @@ func TestGoldenBeatOverflowBoundary(t *testing.T) {
 
 type cMajorFixture struct {
 	Setup struct {
-		Title           string             `json:"title"`
-		KeySignature    core.KeySignature  `json:"keySignature"`
-		TimeSignature   core.TimeSignature `json:"timeSignature"`
-		PickupDuration  *core.Fraction     `json:"pickupDuration"`
-		Tempo           core.Tempo         `json:"tempo"`
-		InitialMeasures int                `json:"initialMeasures"`
+		Title           string                `json:"title"`
+		KeySignature    note.KeySignature     `json:"keySignature"`
+		TimeSignature   measure.TimeSignature `json:"timeSignature"`
+		PickupDuration  *measure.Fraction     `json:"pickupDuration"`
+		Tempo           score.Tempo           `json:"tempo"`
+		InitialMeasures int                   `json:"initialMeasures"`
 	} `json:"setup"`
 	KeyboardScript       []string `json:"keyboardScript"`
 	ExpectedScoreSummary struct {
 		MeasureCount int `json:"measureCount"`
 		Measures     []struct {
-			Index             int           `json:"index"`
-			EffectiveCapacity core.Fraction `json:"effectiveCapacity"`
+			Index             int              `json:"index"`
+			EffectiveCapacity measure.Fraction `json:"effectiveCapacity"`
 			Events            []struct {
-				Kind     core.EventKind `json:"kind"`
-				Pitch    core.Pitch     `json:"pitch"`
-				Offset   core.Fraction  `json:"offset"`
-				Duration core.Fraction  `json:"duration"`
-				MIDI     int            `json:"midi"`
+				Kind     note.EventKind   `json:"kind"`
+				Pitch    note.Pitch       `json:"pitch"`
+				Offset   measure.Fraction `json:"offset"`
+				Duration measure.Fraction `json:"duration"`
+				MIDI     int              `json:"midi"`
 			} `json:"events"`
 		} `json:"measures"`
 	} `json:"expectedScoreSummary"`
@@ -261,7 +259,7 @@ func TestGoldenCMajorScale(t *testing.T) {
 		t.Fatalf("unmarshal c-major fixture: %v", err)
 	}
 
-	s := core.ScoreFactory{}.NewScoreWithConfig(core.ScoreConfig{
+	s := score.New(score.Config{
 		Title:          fix.Setup.Title,
 		Measures:       fix.Setup.InitialMeasures,
 		TimeSignature:  fix.Setup.TimeSignature,
@@ -269,26 +267,26 @@ func TestGoldenCMajorScale(t *testing.T) {
 		KeySignature:   fix.Setup.KeySignature,
 		Tempo:          fix.Setup.Tempo,
 	})
-	sess := core.NewSessionFromScore(s)
+	sess := score.NewSessionFromScore(s)
 
-	dur := core.MustFraction(1, 4)
+	dur := measure.MustFraction(1, 4)
 	mIdx := 0
-	offset := core.MustFraction(0, 1)
+	offset := measure.MustFraction(0, 1)
 	for _, key := range fix.KeyboardScript {
 		snap := sess.Snapshot()
 		if offset.Cmp(snap.EffectiveCapacity(mIdx)) >= 0 {
 			mIdx++
-			offset = core.MustFraction(0, 1)
+			offset = measure.MustFraction(0, 1)
 		}
 		mID := snap.MeasureMap[mIdx].MeasureID
-		vID := snap.Parts[0].Staves[0].Measures[mIdx].Voices[0].VoiceID
-		if _, err := sess.Dispatch(core.PutEventCommand{
+		vID := score.NodeID(snap.Parts[0].Staves[0].Measures[mIdx].Voices[0].VoiceID)
+		if _, err := sess.Dispatch(score.PutEventCommand{
 			MeasureID:  mID,
 			VoiceID:    vID,
 			Offset:     offset,
-			Kind:       core.KindNote,
+			Kind:       note.KindNote,
 			Duration:   dur,
-			PitchInput: &core.PitchInput{Step: core.PitchStep(key)},
+			PitchInput: &note.PitchInput{Step: note.PitchStep(key)},
 		}); err != nil {
 			t.Fatalf("PutEvent %s failed: %v", key, err)
 		}
@@ -304,7 +302,7 @@ func TestGoldenCMajorScale(t *testing.T) {
 		if len(gotM) != len(expM.Events) {
 			t.Fatalf("bar %d event count got %d, want %d", i, len(gotM), len(expM.Events))
 		}
-		cur := core.MustFraction(0, 1)
+		cur := measure.MustFraction(0, 1)
 		for j, expE := range expM.Events {
 			ev := gotM[j]
 			if ev.Kind != expE.Kind || !cur.Equal(expE.Offset) || !ev.Duration.Equal(expE.Duration) {
@@ -320,27 +318,27 @@ func TestGoldenCMajorScale(t *testing.T) {
 
 type happyBirthdayFixture struct {
 	Setup struct {
-		Title           string             `json:"title"`
-		KeySignature    core.KeySignature  `json:"keySignature"`
-		TimeSignature   core.TimeSignature `json:"timeSignature"`
-		PickupDuration  *core.Fraction     `json:"pickupDuration"`
-		Tempo           core.Tempo         `json:"tempo"`
-		InitialMeasures int                `json:"initialMeasures"`
+		Title           string                `json:"title"`
+		KeySignature    note.KeySignature     `json:"keySignature"`
+		TimeSignature   measure.TimeSignature `json:"timeSignature"`
+		PickupDuration  *measure.Fraction     `json:"pickupDuration"`
+		Tempo           score.Tempo           `json:"tempo"`
+		InitialMeasures int                   `json:"initialMeasures"`
 	} `json:"setup"`
 	KeyboardScript       []string `json:"keyboardScript"`
 	ExpectedScoreSummary struct {
-		MeasureCount      int           `json:"measureCount"`
-		PitchedNoteCount  int           `json:"pitchedNoteCount"`
-		TotalEventCount   int           `json:"totalEventCount"`
-		TotalDurationBeat core.Fraction `json:"totalDurationBeat"`
+		MeasureCount      int              `json:"measureCount"`
+		PitchedNoteCount  int              `json:"pitchedNoteCount"`
+		TotalEventCount   int              `json:"totalEventCount"`
+		TotalDurationBeat measure.Fraction `json:"totalDurationBeat"`
 		Measures          []struct {
-			Index             int           `json:"index"`
-			EffectiveCapacity core.Fraction `json:"effectiveCapacity"`
+			Index             int              `json:"index"`
+			EffectiveCapacity measure.Fraction `json:"effectiveCapacity"`
 			Events            []struct {
-				Kind     core.EventKind `json:"kind"`
-				Pitch    *core.Pitch    `json:"pitch"`
-				Duration core.Fraction  `json:"duration"`
-				MIDI     int            `json:"midi"`
+				Kind     note.EventKind   `json:"kind"`
+				Pitch    *note.Pitch      `json:"pitch"`
+				Duration measure.Fraction `json:"duration"`
+				MIDI     int              `json:"midi"`
 			} `json:"events"`
 		} `json:"measures"`
 	} `json:"expectedScoreSummary"`
@@ -356,7 +354,7 @@ func TestGoldenHappyBirthdayCore(t *testing.T) {
 		t.Fatalf("expected 39-step script, got %d", len(fix.KeyboardScript))
 	}
 
-	s := core.ScoreFactory{}.NewScoreWithConfig(core.ScoreConfig{
+	s := score.New(score.Config{
 		Title:          fix.Setup.Title,
 		Measures:       fix.Setup.InitialMeasures,
 		TimeSignature:  fix.Setup.TimeSignature,
@@ -364,18 +362,18 @@ func TestGoldenHappyBirthdayCore(t *testing.T) {
 		KeySignature:   fix.Setup.KeySignature,
 		Tempo:          fix.Setup.Tempo,
 	})
-	sess := core.NewSessionFromScore(s)
+	sess := score.NewSessionFromScore(s)
 
-	durMap := map[string]core.Fraction{
-		"3": core.MustFraction(1, 8),
-		"4": core.MustFraction(1, 4),
-		"5": core.MustFraction(1, 2),
+	durMap := map[string]measure.Fraction{
+		"3": measure.MustFraction(1, 8),
+		"4": measure.MustFraction(1, 4),
+		"5": measure.MustFraction(1, 2),
 	}
-	curDur := core.MustFraction(1, 4)
+	curDur := measure.MustFraction(1, 4)
 	mIdx := 0
-	offset := core.MustFraction(0, 1)
-	var lastMeasureID core.NodeID
-	var lastVoiceID core.NodeID
+	offset := measure.MustFraction(0, 1)
+	var lastMeasureID score.NodeID
+	var lastVoiceID score.NodeID
 	var lastEventID string
 
 	for _, tok := range fix.KeyboardScript {
@@ -384,10 +382,10 @@ func TestGoldenHappyBirthdayCore(t *testing.T) {
 			continue
 		}
 		if tok == "Shift+ArrowUp" {
-			if _, err := sess.Dispatch(core.TransposeEventCommand{
+			if _, err := sess.Dispatch(score.TransposeEventCommand{
 				MeasureID: lastMeasureID,
 				VoiceID:   lastVoiceID,
-				EventID:   core.NodeID(lastEventID),
+				EventID:   score.NodeID(lastEventID),
 				Octaves:   1,
 			}); err != nil {
 				t.Fatalf("TransposeEvent Shift+ArrowUp failed: %v", err)
@@ -395,38 +393,37 @@ func TestGoldenHappyBirthdayCore(t *testing.T) {
 			continue
 		}
 
-		// Pitch entry (A..G)
 		snap := sess.Snapshot()
 		if offset.Cmp(snap.EffectiveCapacity(mIdx)) >= 0 {
 			mIdx++
-			offset = core.MustFraction(0, 1)
+			offset = measure.MustFraction(0, 1)
 		}
 		if mIdx >= len(snap.MeasureMap) {
-			res, err := sess.Dispatch(core.AppendMeasureAndPutEventCommand{
-				Kind:       core.KindNote,
+			res, err := sess.Dispatch(score.AppendMeasureAndPutEventCommand{
+				Kind:       note.KindNote,
 				Duration:   curDur,
-				PitchInput: &core.PitchInput{Step: core.PitchStep(tok)},
+				PitchInput: &note.PitchInput{Step: note.PitchStep(tok)},
 			})
 			if err != nil {
 				t.Fatalf("AppendMeasureAndPutEvent(%s) failed: %v", tok, err)
 			}
 			snap = sess.Snapshot()
 			lastMeasureID = snap.MeasureMap[mIdx].MeasureID
-			lastVoiceID = snap.Parts[0].Staves[0].Measures[mIdx].Voices[0].VoiceID
+			lastVoiceID = score.NodeID(snap.Parts[0].Staves[0].Measures[mIdx].Voices[0].VoiceID)
 			lastEventID = res.CreatedEventID
 			offset = curDur
 			continue
 		}
 
 		mID := snap.MeasureMap[mIdx].MeasureID
-		vID := snap.Parts[0].Staves[0].Measures[mIdx].Voices[0].VoiceID
-		res, err := sess.Dispatch(core.PutEventCommand{
+		vID := score.NodeID(snap.Parts[0].Staves[0].Measures[mIdx].Voices[0].VoiceID)
+		res, err := sess.Dispatch(score.PutEventCommand{
 			MeasureID:  mID,
 			VoiceID:    vID,
 			Offset:     offset,
-			Kind:       core.KindNote,
+			Kind:       note.KindNote,
 			Duration:   curDur,
-			PitchInput: &core.PitchInput{Step: core.PitchStep(tok)},
+			PitchInput: &note.PitchInput{Step: note.PitchStep(tok)},
 		})
 		if err != nil {
 			t.Fatalf("PutEvent(%s) in bar %d failed: %v", tok, mIdx, err)
@@ -443,7 +440,7 @@ func TestGoldenHappyBirthdayCore(t *testing.T) {
 	}
 	noteCount := 0
 	eventCount := 0
-	totalDur := core.MustFraction(0, 1)
+	totalDur := measure.MustFraction(0, 1)
 	for i, expM := range fix.ExpectedScoreSummary.Measures {
 		events := final.Parts[0].Staves[0].Measures[i].Voices[0].Events
 		if len(events) != len(expM.Events) {
@@ -456,7 +453,7 @@ func TestGoldenHappyBirthdayCore(t *testing.T) {
 			if ev.Kind != expE.Kind || !ev.Duration.Equal(expE.Duration) {
 				t.Fatalf("bar %d ev %d mismatch: got %+v", i, j, ev)
 			}
-			if expE.Kind == core.KindNote {
+			if expE.Kind == note.KindNote {
 				noteCount++
 				if *ev.Pitch != *expE.Pitch || ev.Pitch.MIDI() != expE.MIDI {
 					t.Fatalf("bar %d ev %d pitch got %+v (midi %d), want %+v (midi %d)", i, j, ev.Pitch, ev.Pitch.MIDI(), expE.Pitch, expE.MIDI)

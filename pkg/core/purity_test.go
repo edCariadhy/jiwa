@@ -4,71 +4,95 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+const coreModulePrefix = "github.com/jiwa/jiwa/pkg/core/"
+
+// TestStaticCorePurity enforces AGENTS.md purity invariants and domain boundaries
+// across every package under pkg/core/.
 func TestStaticCorePurity(t *testing.T) {
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("ReadDir failed: %v", err)
+	forbiddenImports := map[string]bool{
+		"syscall/js":   true,
+		"os":           true,
+		"os/exec":      true,
+		"net":          true,
+		"net/http":     true,
+		"math/rand":    true,
+		"math/rand/v2": true,
+		"crypto/rand":  true,
+		"time":         true,
 	}
 
-	forbiddenImports := map[string]bool{
-		"syscall/js":  true,
-		"os":          true,
-		"os/exec":     true,
-		"net":         true,
-		"net/http":    true,
-		"math/rand":   true,
-		"math/rand/v2": true,
-		"crypto/rand": true,
-		"time":        true,
+	// Explicit acyclic domain dependency DAG:
+	//   playback -> score -> note -> measure
+	allowedDomainImports := map[string]map[string]bool{
+		"measure":  {},
+		"note":     {"measure": true},
+		"score":    {"measure": true, "note": true},
+		"playback": {"measure": true, "score": true},
 	}
 
 	floatFieldAllowlist := map[string]map[string]bool{
-		"PlaybackPlan": {"TotalDurationSec": true},
-		"TimedEvent":   {"StartSec": true, "DurationSec": true},
+		"Plan":       {"TotalDurationSec": true},
+		"TimedEvent": {"StartSec": true, "DurationSec": true},
 	}
 
 	requiredMethodTypes := map[string]bool{
-		"Score":         true,
-		"Session":       true,
-		"Measure":       true,
-		"Voice":         true,
-		"Event":         true,
-		"Fraction":      true,
-		"Pitch":         true,
-		"TimeSignature": true,
-		"KeySignature":  true,
-		"Tempo":         true,
-		"MeasureMeta":   true,
-		"NodeID":        true,
-		"ScorePatch":    true,
+		"measure.Fraction":      true,
+		"measure.TimeSignature": true,
+		"note.Pitch":            true,
+		"note.KeySignature":     true,
+		"note.Event":            true,
+		"note.Voice":            true,
+		"score.Score":           true,
+		"score.Session":         true,
+		"score.Measure":         true,
+		"score.MeasureMeta":     true,
+		"score.Tempo":           true,
+		"score.NodeID":          true,
+		"score.Patch":           true,
 	}
 	methodCounts := make(map[string]int)
 
 	fset := token.NewFileSet()
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
 		}
-		file, err := parser.ParseFile(fset, filepath.Clean(name), nil, parser.ParseComments)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
 		}
 
-		// 1. Check imports: stdlib only, zero forbidden packages.
+		domain := filepath.Dir(path)
+		allowedDeps, knownDomain := allowedDomainImports[domain]
+		if !knownDomain {
+			t.Fatalf("unexpected non-test Go file %s outside declared domains (measure, note, score, playback)", path)
+		}
+
+		file, err := parser.ParseFile(fset, filepath.Clean(path), nil, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+
+		// 1. Check imports: stdlib + allowed internal domain DAG only, zero forbidden packages.
 		for _, imp := range file.Imports {
 			p := strings.Trim(imp.Path.Value, `"`)
 			if forbiddenImports[p] || strings.HasPrefix(p, "net/") {
-				t.Fatalf("%s imports forbidden package %q", name, p)
+				t.Fatalf("%s imports forbidden package %q", path, p)
+			}
+			if strings.HasPrefix(p, coreModulePrefix) {
+				targetDomain := strings.TrimPrefix(p, coreModulePrefix)
+				if !allowedDeps[targetDomain] {
+					t.Fatalf("domain boundary violation: %s (%s) must not import %s", path, domain, p)
+				}
+				continue
 			}
 			if strings.Contains(p, ".") {
-				t.Fatalf("%s imports non-stdlib package %q", name, p)
+				t.Fatalf("%s imports non-stdlib external package %q", path, p)
 			}
 		}
 
@@ -88,7 +112,7 @@ func TestStaticCorePurity(t *testing.T) {
 								allowed := floatFieldAllowlist[ts.Name.Name]
 								for _, fn := range field.Names {
 									if allowed == nil || !allowed[fn.Name] {
-										t.Fatalf("%s: struct %s has forbidden float field %s", name, ts.Name.Name, fn.Name)
+										t.Fatalf("%s: struct %s has forbidden float field %s", path, ts.Name.Name, fn.Name)
 									}
 								}
 							}
@@ -99,7 +123,7 @@ func TestStaticCorePurity(t *testing.T) {
 							count = len(st.Methods.List)
 						}
 						if count > 4 {
-							t.Fatalf("%s: interface %s has %d methods (ISP max 4)", name, ts.Name.Name, count)
+							t.Fatalf("%s: interface %s has %d methods (ISP max 4)", path, ts.Name.Name, count)
 						}
 					}
 				}
@@ -107,14 +131,18 @@ func TestStaticCorePurity(t *testing.T) {
 				if d.Recv != nil && len(d.Recv.List) > 0 {
 					recvName := receiverBaseName(d.Recv.List[0].Type)
 					if recvName != "" {
-						methodCounts[recvName]++
+						methodCounts[domain+"."+recvName]++
 					}
 				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WalkDir failed: %v", err)
 	}
 
-	// 4. Anti-anemic-model gate.
+	// 4. Anti-anemic-model gate across all domains.
 	for typeName := range requiredMethodTypes {
 		if methodCounts[typeName] < 1 {
 			t.Fatalf("core domain type %s has %d receiver methods (must have >= 1)", typeName, methodCounts[typeName])
