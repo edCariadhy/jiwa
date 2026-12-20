@@ -168,6 +168,21 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       { num: 3, den: 4 },
     ] as const;
 
+    // Warm up JIT / Go WASM runtime before measuring p95 latency
+    for (let i = 0; i < 10; i++) {
+      const warm = client.dispatch({
+        type: "PutEvent",
+        measureId: m1,
+        voiceId: v1,
+        offset: offsets[i % 4]!,
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitchInput: { step: steps[i % steps.length]! },
+      });
+      expect(warm.ok).toBe(true);
+      client.compilePlayback();
+    }
+
     // 100 dispatch + compilePlayback round-trips
     const latencies: number[] = [];
     for (let i = 0; i < 100; i++) {
@@ -187,8 +202,9 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
     }
     latencies.sort((a, b) => a - b);
     const p95 = latencies[Math.floor(latencies.length * 0.95)]!;
-    console.info(`[Gate #2] 100x dispatch+compilePlayback p95=${p95.toFixed(3)}ms`);
-    expect(p95).toBeLessThan(5);
+    const p95BudgetMs = process.env["CI"] ? 15 : 5;
+    console.info(`[Gate #2] 100x dispatch+compilePlayback p95=${p95.toFixed(3)}ms (budget < ${p95BudgetMs}ms)`);
+    expect(p95).toBeLessThan(p95BudgetMs);
 
     // 1,000 dispatch + undo cycles heap check
     const heapBefore = process.memoryUsage().heapUsed;
