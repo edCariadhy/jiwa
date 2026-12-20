@@ -6,8 +6,8 @@ import { EngraverError, type MeiDocument } from "./errors";
 import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { BeamBucketPolicy, MeiSerializerPort } from "./ports";
-import { Rational } from "./rational";
-import { EngraverInputSpec } from "./specs";
+import { Rational } from "../../contracts/rational";
+import { validateEngraverInput } from "./validate";
 
 function escapeXml(value: string): string {
   return value
@@ -21,14 +21,13 @@ function escapeXml(value: string): string {
 /** Pure deterministic ScoreDTO -> MEI 5.0 XML serializer (EI-2, EI-3, EI-4, EI-5). */
 export class MeiSerializer implements MeiSerializerPort {
   private readonly beamPolicy: BeamBucketPolicy;
-  private readonly inputSpec = new EngraverInputSpec();
 
   constructor(beamPolicy: BeamBucketPolicy = new MetricBeamPolicy()) {
     this.beamPolicy = beamPolicy;
   }
 
   serialize(score: ScoreDTO): MeiDocument {
-    const reasons = this.inputSpec.failureReasons(score);
+    const reasons = validateEngraverInput(score);
     if (reasons.length > 0) {
       throw new EngraverError("ErrInvalidScoreInput", reasons.join("; "), { reasons });
     }

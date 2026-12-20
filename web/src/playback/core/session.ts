@@ -1,6 +1,6 @@
 import type { AudioBackendMode, TransportState } from "../../contracts/playback";
-import type { ClockKind } from "../ports/clock";
-import type { PitchZoneId } from "../ports/sampleLoader";
+import type { ClockKind } from "../ports";
+import type { PitchZoneId } from "../ports";
 import type { PlaybackCommand } from "./commands";
 import type { PlaybackEffect } from "./effects";
 import { PlaybackDomainError } from "./errors";

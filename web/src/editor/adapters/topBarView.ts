@@ -4,8 +4,8 @@ import { getActiveKeySignature, getActiveTempo, getRootTimeSignature } from "../
 import { DurationSelection, type DurationSlot } from "../domain/durationSelection";
 import type { EditorSnapshot } from "../domain/editorSession";
 import type { UiInteractionPort } from "../domain/ports";
-import { RationalOffset } from "../domain/rational";
-import { IsValidCustomMeterSpec } from "../domain/specifications";
+import { Rational } from "../../contracts";
+import { isValidCustomMeter } from "../domain/rules";
 
 const KEY_OPTIONS: readonly { readonly fifths: number; readonly label: string }[] = [
   { fifths: 0, label: "C Maj" },
@@ -36,7 +36,6 @@ const DURATION_PILLS: readonly { readonly slot: DurationSlot; readonly title: st
   { slot: "7", title: "Meter beat unit (key 7)", label: "7: 1/4" },
 ];
 
-const meterSpec = new IsValidCustomMeterSpec();
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -130,7 +129,7 @@ export class TopBarView {
       const [bStr, dStr] = this.timeSelect.value.split("/");
       const beats = Number(bStr);
       const beatType = Number(dStr);
-      if (meterSpec.isSatisfiedBy({ beats, beatType })) {
+      if (isValidCustomMeter(beats, beatType)) {
         this.dispatchAndFocus({ type: "SetTimeSignature", beats, beatType });
       }
     });
@@ -367,8 +366,8 @@ export class TopBarView {
   }
 
   private syncPickupSelect(ts: TimeSignature, override?: Fraction): void {
-    const barCap = RationalOffset.of(ts.beats, ts.beatType);
-    const current = override ? RationalOffset.fromFraction(override).toDisplayString() : "";
+    const barCap = Rational.of(ts.beats, ts.beatType);
+    const current = override ? Rational.fromFraction(override).toDisplayString() : "";
     const sigKey = `${barCap.toDisplayString()}|${ts.beats}/${ts.beatType}`;
     if (this.lastPickupKey !== sigKey) {
       this.lastPickupKey = sigKey;
@@ -379,7 +378,7 @@ export class TopBarView {
           opts.push({ label: item.label, value: "" });
           seen.add("");
         } else {
-          const r = RationalOffset.fromFraction(item.frac);
+          const r = Rational.fromFraction(item.frac);
           if (r.lt(barCap) && !seen.has(r.toDisplayString())) {
             opts.push({ label: r.toDisplayString(), value: r.toDisplayString() });
             seen.add(r.toDisplayString());
@@ -387,7 +386,7 @@ export class TopBarView {
         }
       }
       for (let k = 1; k < ts.beats; k++) {
-        const r = RationalOffset.of(k, ts.beatType);
+        const r = Rational.of(k, ts.beatType);
         const key = r.toDisplayString();
         if (r.lt(barCap) && !seen.has(key)) {
           opts.push({ label: `${k}/${ts.beatType}`, value: `${k}/${ts.beatType}` });
@@ -421,7 +420,7 @@ export class TopBarView {
   private applyCustomMeter(): void {
     const beats = Number(this.beatsInput.value);
     const beatType = Number(this.beatTypeInput.value);
-    if (!meterSpec.isSatisfiedBy({ beats, beatType })) {
+    if (!isValidCustomMeter(beats, beatType)) {
       this.meterError.hidden = false;
       this.meterError.textContent = "Beats and beat unit must be positive integers (>= 1).";
       return;

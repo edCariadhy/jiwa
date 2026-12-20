@@ -11,7 +11,7 @@ import type {
 import type { CursorPosition } from "./cursor";
 import type { DurationSelection, DurationSlot } from "./durationSelection";
 import type { EditorEffect } from "./effects";
-import type { EditorMode } from "./specifications";
+import type { EditorMode } from "./rules";
 
 export type PersistenceBadge = "NewClean" | "Saved" | "Dirty";
 export interface OverflowFeedback { readonly details: BarOverflowDetails; readonly message: string; }

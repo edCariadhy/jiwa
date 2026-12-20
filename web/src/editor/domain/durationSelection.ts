@@ -1,5 +1,5 @@
 import type { TimeSignature } from "../../contracts";
-import { RationalOffset } from "./rational";
+import { Rational } from "../../contracts";
 
 export type DurationSlot = "2" | "3" | "4" | "5" | "6" | "7";
 
@@ -27,11 +27,11 @@ export class DurationSelection {
     return new DurationSelection(slot);
   }
 
-  public resolveFraction(activeTimeSig: TimeSignature): RationalOffset {
+  public resolveFraction(activeTimeSig: TimeSignature): Rational {
     if (this.slot === "7") {
-      return RationalOffset.of(1, activeTimeSig.beatType);
+      return Rational.of(1, activeTimeSig.beatType);
     }
-    return RationalOffset.of(1, DYADIC_DENOMINATORS[this.slot]);
+    return Rational.of(1, DYADIC_DENOMINATORS[this.slot]);
   }
 
   public label(activeTimeSig: TimeSignature): string {

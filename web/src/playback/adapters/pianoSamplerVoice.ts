@@ -1,5 +1,5 @@
-import type { PitchZoneId, SampleLoaderPort } from "../ports/sampleLoader";
-import type { ScheduledNoteCommand, VoiceRendererPort } from "../ports/voiceRenderer";
+import type { PitchZoneId, SampleLoaderPort } from "../ports";
+import type { ScheduledNoteCommand, VoiceRendererPort } from "../ports";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
 
 interface ActiveSampleVoice {

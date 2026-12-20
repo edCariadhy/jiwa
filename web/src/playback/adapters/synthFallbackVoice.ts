@@ -1,4 +1,4 @@
-import type { ScheduledNoteCommand, VoiceRendererPort } from "../ports/voiceRenderer";
+import type { ScheduledNoteCommand, VoiceRendererPort } from "../ports";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
 
 interface ActiveSynthVoice {

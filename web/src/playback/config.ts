@@ -1,4 +1,4 @@
-import type { PlaybackLoggerPort } from "./ports/logger";
+import type { PlaybackLoggerPort } from "./ports";
 
 export interface PlaybackConfig {
   readonly audioBaseUrl: string;

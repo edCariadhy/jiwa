@@ -7,16 +7,16 @@ import type {
   ScoreDTO,
   TimeSignature,
 } from "../../../contracts";
-import { RationalOffset } from "../rational";
+import { Rational } from "../../../contracts";
 import { CursorPosition } from "../cursor";
 import { DurationSelection } from "../durationSelection";
 import {
-  CanMutateScoreSpec,
-  IsGhostEndAppendSpec,
-  IsValidCustomMeterSpec,
-  RequiresDirtyDiscardConfirmSpec,
-  RequiresStopBeforeEditSpec,
-} from "../specifications";
+  canMutateScore,
+  isGhostEndAppend,
+  isValidCustomMeter,
+  requiresDirtyDiscardConfirm,
+  requiresStopBeforeEdit,
+} from "../rules";
 import type {
   AsyncLifecyclePort,
   BrowserFilePort,
@@ -126,25 +126,25 @@ function makeSampleScore(): ScoreDTO {
   };
 }
 
-describe("RationalOffset", () => {
+describe("Rational", () => {
   it("normalizes fractions via exact integer gcd and rejects invalid denominators", () => {
-    expect(RationalOffset.of(0, 5).toFractionDTO()).toEqual({ num: 0, den: 1 });
-    expect(RationalOffset.of(5, 10).toFractionDTO()).toEqual({ num: 1, den: 2 });
-    expect(RationalOffset.of(8, 10).toFractionDTO()).toEqual({ num: 4, den: 5 });
-    expect(RationalOffset.of(-2, 4).toFractionDTO()).toEqual({ num: -1, den: 2 });
-    expect(() => RationalOffset.of(1, 0)).toThrow();
-    expect(() => RationalOffset.of(1, -4)).toThrow();
-    expect(() => RationalOffset.of(0.5, 1)).toThrow();
+    expect(Rational.of(0, 5).toFractionDTO()).toEqual({ num: 0, den: 1 });
+    expect(Rational.of(5, 10).toFractionDTO()).toEqual({ num: 1, den: 2 });
+    expect(Rational.of(8, 10).toFractionDTO()).toEqual({ num: 4, den: 5 });
+    expect(Rational.of(-2, 4).toFractionDTO()).toEqual({ num: -1, den: 2 });
+    expect(() => Rational.of(1, 0)).toThrow();
+    expect(() => Rational.of(1, -4)).toThrow();
+    expect(() => Rational.of(0.5, 1)).toThrow();
   });
 
   it("accumulates 16 x 1/16 === 1/1 and computes pickup/non-dyadic effectiveCapacity", () => {
-    let acc = RationalOffset.ZERO;
-    const sixteenth = RationalOffset.of(1, 16);
+    let acc = Rational.ZERO;
+    const sixteenth = Rational.of(1, 16);
     for (let i = 0; i < 16; i++) {
       acc = acc.add(sixteenth);
     }
-    expect(acc.equals(RationalOffset.of(1, 1))).toBe(true);
-    expect(acc.sub(RationalOffset.of(1, 4)).toDisplayString()).toBe("3/4");
+    expect(acc.equals(Rational.of(1, 1))).toBe(true);
+    expect(acc.sub(Rational.of(1, 4)).toDisplayString()).toBe("3/4");
 
     const pickupMeta: MeasureMetaDTO = {
       measureId: "m_1",
@@ -153,12 +153,12 @@ describe("RationalOffset", () => {
       timeSignature: { beats: 3, beatType: 4 },
     };
     expect(
-      RationalOffset.effectiveCapacity(pickupMeta, { beats: 3, beatType: 4 }).toFractionDTO(),
+      Rational.effectiveCapacity(pickupMeta, { beats: 3, beatType: 4 }).toFractionDTO(),
     ).toEqual({ num: 1, den: 4 });
 
     const fiveTenMeta: MeasureMetaDTO = { measureId: "m_2", index: 1 };
     expect(
-      RationalOffset.effectiveCapacity(fiveTenMeta, { beats: 5, beatType: 10 }).toFractionDTO(),
+      Rational.effectiveCapacity(fiveTenMeta, { beats: 5, beatType: 10 }).toFractionDTO(),
     ).toEqual({ num: 1, den: 2 });
   });
 });
@@ -186,15 +186,15 @@ describe("DurationSelection", () => {
 describe("CursorPosition", () => {
   it("resolves events, advances across pickup boundary, and enters GhostEndCursor at score end", () => {
     const score = makeSampleScore();
-    const start = CursorPosition.slot("m_1", "v_1", RationalOffset.ZERO);
+    const start = CursorPosition.slot("m_1", "v_1", Rational.ZERO);
     expect(start.isGhostEnd()).toBe(false);
     expect(start.resolveEventAt(score)?.event.eventId).toBe("e_1");
 
     const afterPickupFirst = start.advanceAfterInsert(
       score,
       "m_1",
-      RationalOffset.ZERO,
-      RationalOffset.of(1, 8),
+      Rational.ZERO,
+      Rational.of(1, 8),
     );
     expect(afterPickupFirst.isGhostEnd()).toBe(false);
     expect(afterPickupFirst.resolveEventAt(score)?.event.eventId).toBe("e_2");
@@ -202,8 +202,8 @@ describe("CursorPosition", () => {
     const afterPickupEnd = afterPickupFirst.advanceAfterInsert(
       score,
       "m_1",
-      RationalOffset.of(1, 8),
-      RationalOffset.of(1, 8),
+      Rational.of(1, 8),
+      Rational.of(1, 8),
     );
     expect(afterPickupEnd.isGhostEnd()).toBe(false);
     expect(afterPickupEnd.resolveEventAt(score)?.event.eventId).toBe("e_3");
@@ -211,8 +211,8 @@ describe("CursorPosition", () => {
     const atScoreEnd = afterPickupEnd.advanceAfterInsert(
       score,
       "m_2",
-      RationalOffset.of(1, 4),
-      RationalOffset.of(1, 2),
+      Rational.of(1, 4),
+      Rational.of(1, 2),
     );
     expect(atScoreEnd.isGhostEnd()).toBe(true);
 
@@ -224,44 +224,30 @@ describe("CursorPosition", () => {
   });
 });
 
-describe("Specifications & ISP Port Method Counts", () => {
-  it("evaluates all 5 composable Specification<T> predicates accurately", () => {
-    const canMutate = new CanMutateScoreSpec();
-    const requiresStop = new RequiresStopBeforeEditSpec();
-    const isGhost = new IsGhostEndAppendSpec();
-    const validMeter = new IsValidCustomMeterSpec();
-    const dirtyConfirm = new RequiresDirtyDiscardConfirmSpec();
+describe("Editor Domain Rules & ISP Port Method Counts", () => {
+  it("evaluates all 5 editor domain predicate rules accurately", () => {
+    expect(canMutateScore("NoteEntry")).toBe(true);
+    expect(canMutateScore("Navigate")).toBe(true);
+    expect(canMutateScore("Playing")).toBe(false);
+    expect(canMutateScore("Paused")).toBe(false);
 
-    expect(canMutate.isSatisfiedBy("NoteEntry")).toBe(true);
-    expect(canMutate.isSatisfiedBy("Navigate")).toBe(true);
-    expect(canMutate.isSatisfiedBy("Playing")).toBe(false);
-    expect(canMutate.isSatisfiedBy("Paused")).toBe(false);
-    expect(canMutate.not().isSatisfiedBy("Playing")).toBe(true);
+    expect(requiresStopBeforeEdit("Paused")).toBe(true);
+    expect(requiresStopBeforeEdit("Playing")).toBe(false);
 
-    expect(requiresStop.isSatisfiedBy("Paused")).toBe(true);
-    expect(requiresStop.isSatisfiedBy("Playing")).toBe(false);
+    expect(isGhostEndAppend("NoteEntry", CursorPosition.ghostEnd())).toBe(true);
+    expect(isGhostEndAppend("Navigate", CursorPosition.ghostEnd())).toBe(false);
+
+    expect(isValidCustomMeter(5, 10)).toBe(true);
+    expect(isValidCustomMeter(8, 10)).toBe(true);
+    expect(isValidCustomMeter(0, 4)).toBe(false);
+    expect(isValidCustomMeter(4, 0)).toBe(false);
+    expect(isValidCustomMeter(3.5, 4)).toBe(false);
 
     expect(
-      isGhost.isSatisfiedBy({ mode: "NoteEntry", cursor: CursorPosition.ghostEnd() }),
+      requiresDirtyDiscardConfirm({ revision: 2, cleanRevision: 1, isDirty: true, canUndo: true, canRedo: false }),
     ).toBe(true);
     expect(
-      isGhost.isSatisfiedBy({
-        mode: "Navigate",
-        cursor: CursorPosition.ghostEnd(),
-      }),
-    ).toBe(false);
-
-    expect(validMeter.isSatisfiedBy({ beats: 5, beatType: 10 })).toBe(true);
-    expect(validMeter.isSatisfiedBy({ beats: 8, beatType: 10 })).toBe(true);
-    expect(validMeter.isSatisfiedBy({ beats: 0, beatType: 4 })).toBe(false);
-    expect(validMeter.isSatisfiedBy({ beats: 4, beatType: 0 })).toBe(false);
-    expect(validMeter.isSatisfiedBy({ beats: 3.5, beatType: 4 })).toBe(false);
-
-    expect(
-      dirtyConfirm.isSatisfiedBy({ revision: 2, cleanRevision: 1, isDirty: true, canUndo: true, canRedo: false }),
-    ).toBe(true);
-    expect(
-      dirtyConfirm.isSatisfiedBy({ revision: 1, cleanRevision: 1, isDirty: false, canUndo: true, canRedo: false }),
+      requiresDirtyDiscardConfirm({ revision: 1, cleanRevision: 1, isDirty: false, canUndo: true, canRedo: false }),
     ).toBe(false);
 
     // Ensure unused adapter port types remain imported cleanly

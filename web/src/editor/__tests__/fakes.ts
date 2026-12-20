@@ -21,7 +21,7 @@ import type {
   TimedEvent,
   TransportState,
 } from "../../contracts";
-import { RationalOffset } from "../domain/rational";
+import { Rational } from "../../contracts";
 
 const STEP_INDEX: Record<PitchStep, number> = {
   C: 0, D: 1, E: 2, F: 3, G: 4, A: 5, B: 6,
@@ -139,9 +139,9 @@ export class FakeScoreCore implements ScoreCorePort {
     if (cmd.type === "PutEvent") {
       const mIdx = map.findIndex((m) => m.measureId === cmd.measureId);
       if (mIdx < 0) return { ok: false, error: { code: "ErrInvalidTarget", message: "Measure not found" }, history: this.getHistoryMeta() };
-      const cap = RationalOffset.effectiveCapacity(map[mIdx]!, rootTs);
-      const off = RationalOffset.fromFraction(cmd.offset);
-      const dur = RationalOffset.fromFraction(cmd.duration);
+      const cap = Rational.effectiveCapacity(map[mIdx]!, rootTs);
+      const off = Rational.fromFraction(cmd.offset);
+      const dur = Rational.fromFraction(cmd.duration);
       if (off.add(dur).gt(cap)) {
         return {
           ok: false,
@@ -166,11 +166,11 @@ export class FakeScoreCore implements ScoreCorePort {
 
       const oldEvents = measures[mIdx]!.voices[0]!.events;
       const newEvents: EventDTO[] = [];
-      let cur = RationalOffset.ZERO;
+      let cur = Rational.ZERO;
       let inserted = false;
       const endTarget = off.add(dur);
       for (const e of oldEvents) {
-        const ed = RationalOffset.fromFraction(e.duration);
+        const ed = Rational.fromFraction(e.duration);
         const eEnd = cur.add(ed);
         if (eEnd.lte(off) || cur.gte(endTarget)) {
           newEvents.push(e);
@@ -196,8 +196,8 @@ export class FakeScoreCore implements ScoreCorePort {
       const mId = mint("m");
       const vId = mint("v");
       const evId = mint("e");
-      const cap = RationalOffset.of(rootTs.beats, rootTs.beatType);
-      const dur = RationalOffset.fromFraction(cmd.duration);
+      const cap = Rational.of(rootTs.beats, rootTs.beatType);
+      const dur = Rational.fromFraction(cmd.duration);
       if (dur.gt(cap)) {
         return {
           ok: false,
@@ -243,7 +243,7 @@ export class FakeScoreCore implements ScoreCorePort {
     if (cmd.type === "AppendMeasure") {
       const mId = mint("m");
       const vId = mint("v");
-      const cap = RationalOffset.of(rootTs.beats, rootTs.beatType);
+      const cap = Rational.of(rootTs.beats, rootTs.beatType);
       map.push({ measureId: mId, index: map.length });
       measures.push({ measureId: mId, voices: [{ voiceId: vId, events: [{ eventId: mint("e"), kind: "rest", duration: cap.toFractionDTO() }] }] });
       return setMeasures(map, measures, undefined, [mId]);
@@ -252,9 +252,9 @@ export class FakeScoreCore implements ScoreCorePort {
     if (cmd.type === "SetTimeSignature") {
       const newTs = { beats: cmd.beats, beatType: cmd.beatType };
       map[0] = { ...map[0]!, timeSignature: newTs };
-      const newCap = RationalOffset.of(cmd.beats, cmd.beatType);
+      const newCap = Rational.of(cmd.beats, cmd.beatType);
       for (let i = 0; i < measures.length; i++) {
-        const cap = map[i]!.capacityOverride ? RationalOffset.fromFraction(map[i]!.capacityOverride!) : newCap;
+        const cap = map[i]!.capacityOverride ? Rational.fromFraction(map[i]!.capacityOverride!) : newCap;
         measures[i] = { ...measures[i]!, voices: [{ voiceId: measures[i]!.voices[0]!.voiceId, events: [{ eventId: mint("e"), kind: "rest", duration: cap.toFractionDTO() }] }] };
       }
       return setMeasures(map, measures);
@@ -262,7 +262,7 @@ export class FakeScoreCore implements ScoreCorePort {
 
     if (cmd.type === "SetPickupDuration") {
       map[0] = { ...map[0]!, capacityOverride: cmd.capacityOverride ?? undefined };
-      const cap = RationalOffset.effectiveCapacity(map[0]!, rootTs);
+      const cap = Rational.effectiveCapacity(map[0]!, rootTs);
       measures[0] = { ...measures[0]!, voices: [{ voiceId: measures[0]!.voices[0]!.voiceId, events: [{ eventId: mint("e"), kind: "rest", duration: cap.toFractionDTO() }] }] };
       return setMeasures(map, measures);
     }
@@ -309,12 +309,12 @@ export class FakeScoreCore implements ScoreCorePort {
     const bpm = this.score.measureMap[0]?.tempo?.bpm ?? 120;
     const secPerWhole = (60 / bpm) * 4;
     const events: TimedEvent[] = [];
-    let cursorBeat = RationalOffset.ZERO;
+    let cursorBeat = Rational.ZERO;
     let cursorSec = 0;
 
     for (const m of this.score.parts[0]!.staves[0]!.measures) {
       for (const ev of m.voices[0]!.events) {
-        const dur = RationalOffset.fromFraction(ev.duration);
+        const dur = Rational.fromFraction(ev.duration);
         const durSec = (dur.num / dur.den) * secPerWhole;
         events.push({
           eventId: ev.eventId,

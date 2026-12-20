@@ -1,7 +1,7 @@
 import type { PitchStep } from "../../contracts";
 import type { EditorAction, KeyEventDTO } from "./actions";
 import type { DurationSlot } from "./durationSelection";
-import type { EditorMode } from "./specifications";
+import type { EditorMode } from "./rules";
 
 export interface KeyIntentResult {
   readonly action: EditorAction | null;

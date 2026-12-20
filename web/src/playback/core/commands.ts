@@ -1,6 +1,6 @@
 import type { PlaybackPlan } from "../../contracts/playback";
-import type { ClockKind } from "../ports/clock";
-import type { PitchZoneId } from "../ports/sampleLoader";
+import type { ClockKind } from "../ports";
+import type { PitchZoneId } from "../ports";
 
 export type PlaybackCommand =
   | { readonly type: "UnlockSync" }

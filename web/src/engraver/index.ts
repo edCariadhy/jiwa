@@ -7,7 +7,7 @@ export {
   type RawMeasureGeometry,
   type RawPageGeometry,
 } from "./core/errors";
-export { Rational } from "./core/rational";
+export { Rational } from "../contracts/rational";
 export { MetricContext } from "./core/metricContext";
 export { DurationSpec, type MeiDur, type TupletRatio } from "./core/duration";
 export { KeySignatureSpec } from "./core/keySignature";
@@ -17,11 +17,10 @@ export { MeiSerializer } from "./core/meiSerializer";
 export { RenderConfig, type VerovioRenderOptions } from "./core/renderConfig";
 export { buildRenderedScore } from "./core/hitMapNormalizer";
 export { EngravingSession, type EngraverLifecycleState } from "./core/session";
-export { EngraverInputSpec, HitMapCoverageSpec, type HitMapCoverageCandidate } from "./core/specs";
+export { validateEngraverInput, validateHitMapCoverage } from "./core/validate";
 export type {
   BeamBucketPolicy,
   MeiSerializerPort,
-  Specification,
   SvgGeometryExtractorPort,
   VerovioRuntimeLoaderPort,
   VerovioToolkitPort,

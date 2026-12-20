@@ -1,6 +1,6 @@
 import type { Command, PlayheadFrame } from "../../contracts";
 import type { CursorPosition } from "./cursor";
-import type { RationalOffset } from "./rational";
+import type { Rational } from "../../contracts";
 
 export type PlayStartTarget =
   | { readonly kind: "zero" }
@@ -11,8 +11,8 @@ export type DispatchOrigin =
   | {
       readonly kind: "insert";
       readonly measureId: string;
-      readonly offset: RationalOffset;
-      readonly duration: RationalOffset;
+      readonly offset: Rational;
+      readonly duration: Rational;
       readonly isGhostAppend: boolean;
     }
   | {
@@ -20,7 +20,7 @@ export type DispatchOrigin =
       readonly nextCursor: CursorPosition | null;
       readonly targetMeasureId: string;
       readonly targetVoiceId: string;
-      readonly targetOffset: RationalOffset;
+      readonly targetOffset: Rational;
       readonly deletedEventId: string;
     }
   | { readonly kind: "modify-event"; readonly eventId: string }
