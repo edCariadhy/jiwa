@@ -1,6 +1,7 @@
 package score
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -63,17 +64,57 @@ var commandDecoders = map[CommandKind]func([]byte) (Command, error){
 
 // UnmarshalCommand parses a JSON command payload into a concrete Command value.
 func UnmarshalCommand(raw []byte) (Command, error) {
-	var header struct {
-		Type CommandKind `json:"type"`
-	}
-	if err := json.Unmarshal(raw, &header); err != nil {
-		return nil, NewDomainError(ErrInvalidScore, fmt.Sprintf("invalid command JSON: %v", err))
-	}
-	decode, ok := commandDecoders[header.Type]
+	kind, ok := extractCommandType(raw)
 	if !ok {
-		return nil, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unknown command type %q", header.Type))
+		var header struct {
+			Type CommandKind `json:"type"`
+		}
+		if err := json.Unmarshal(raw, &header); err != nil {
+			return nil, NewDomainError(ErrInvalidScore, fmt.Sprintf("invalid command JSON: %v", err))
+		}
+		kind = header.Type
+	}
+	decode, ok := commandDecoders[kind]
+	if !ok {
+		return nil, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unknown command type %q", kind))
 	}
 	return decode(raw)
+}
+
+// extractCommandType scans raw JSON for a top-level `"type":"..."` field without
+// reflection or allocation, falling back to json.Unmarshal on any edge case.
+func extractCommandType(raw []byte) (CommandKind, bool) {
+	const key = `"type"`
+	idx := bytes.Index(raw, []byte(key))
+	if idx < 0 {
+		return "", false
+	}
+	i := idx + len(key)
+	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r') {
+		i++
+	}
+	if i >= len(raw) || raw[i] != ':' {
+		return "", false
+	}
+	i++
+	for i < len(raw) && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r') {
+		i++
+	}
+	if i >= len(raw) || raw[i] != '"' {
+		return "", false
+	}
+	i++
+	start := i
+	for i < len(raw) && raw[i] != '"' {
+		if raw[i] == '\\' {
+			return "", false
+		}
+		i++
+	}
+	if i >= len(raw) {
+		return "", false
+	}
+	return CommandKind(raw[start:i]), true
 }
 
 // PutEventCommand inserts a note or rest at Offset, displacing overlapping notes.
