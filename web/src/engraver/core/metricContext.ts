@@ -1,6 +1,6 @@
 import type { EventDTO, MeasureMetaDTO, TimeSignature } from "../../contracts/score";
 import { EngraverError } from "./errors";
-import { Rational } from "./rational";
+import { Rational } from "../../contracts/rational";
 
 /** Encapsulates meter, pickup anacrusis capacity, metric origin, and <mRest> rules for a measure. */
 export class MetricContext {
@@ -37,7 +37,7 @@ export class MetricContext {
         );
       }
       const override = Rational.fromFraction(meta.capacityOverride);
-      if (!override.isPositive() || !override.isLessThan(fullBar)) {
+      if (!override.isPositive() || !override.lt(fullBar)) {
         throw new EngraverError(
           "ErrInvalidScoreInput",
           "Pickup capacityOverride must satisfy 0 < cap < barDuration",

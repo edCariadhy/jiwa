@@ -46,6 +46,8 @@ export type {
   RenderedScore,
 } from "./engraver";
 
+export { Rational } from "./rational";
+
 export type {
   AudioBackendMode,
   PlaybackPlan,

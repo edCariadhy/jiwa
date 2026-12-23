@@ -1,5 +1,5 @@
 import type { PlaybackPlan, PlayheadFrame, TimedEvent } from "../../contracts/playback";
-import type { PitchZoneId } from "../ports/sampleLoader";
+import type { PitchZoneId } from "../ports";
 import { PlaybackDomainError } from "./errors";
 import { DEFAULT_PITCH_ZONE_CATALOG, type PitchZoneCatalog } from "./pitchZones";
 

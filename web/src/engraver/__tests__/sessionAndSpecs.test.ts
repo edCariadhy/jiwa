@@ -4,7 +4,7 @@ import { EngraverError, type RawPageGeometry } from "../core/errors";
 import type { VerovioToolkitPort } from "../core/ports";
 import { RenderConfig } from "../core/renderConfig";
 import { EngravingSession } from "../core/session";
-import { EngraverInputSpec, HitMapCoverageSpec } from "../core/specs";
+import { validateEngraverInput, validateHitMapCoverage } from "../core/validate";
 import { buildRenderedScore } from "../core/hitMapNormalizer";
 
 function validScore(): ScoreDTO {
@@ -59,11 +59,10 @@ function fakeToolkit(): VerovioToolkitPort {
   };
 }
 
-describe("EngraverInputSpec & HitMapCoverageSpec", () => {
+describe("validateEngraverInput & validateHitMapCoverage", () => {
   it("validates valid scores and rejects duplicate IDs or mismatched capacity", () => {
-    const inputSpec = new EngraverInputSpec();
     const score = validScore();
-    expect(inputSpec.isSatisfiedBy(score)).toBe(true);
+    expect(validateEngraverInput(score)).toEqual([]);
 
     const dupEventScore: ScoreDTO = {
       ...score,
@@ -92,8 +91,7 @@ describe("EngraverInputSpec & HitMapCoverageSpec", () => {
         },
       ],
     };
-    expect(inputSpec.isSatisfiedBy(dupEventScore)).toBe(false);
-    expect(inputSpec.failureReasons(dupEventScore).length).toBeGreaterThan(0);
+    expect(validateEngraverInput(dupEventScore).length).toBeGreaterThan(0);
   });
 
   it("validates 100% coverage and rejects missing eventIds or non-monotonic anchorX", () => {
@@ -142,7 +140,7 @@ describe("EngraverInputSpec & HitMapCoverageSpec", () => {
     const rendered = buildRenderedScore(score, goodPages, 4.2);
     expect(rendered.events.size).toBe(2);
     expect(rendered.measures.size).toBe(1);
-    expect(new HitMapCoverageSpec().isSatisfiedBy({ score, rendered })).toBe(true);
+    expect(validateHitMapCoverage(score, rendered)).toEqual([]);
 
     // Non-monotonic anchorX fails HitMapCoverageSpec
     const badPages: RawPageGeometry[] = [

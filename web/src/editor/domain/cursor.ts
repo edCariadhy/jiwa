@@ -6,7 +6,7 @@ import type {
   Tempo,
   TimeSignature,
 } from "../../contracts";
-import { RationalOffset } from "./rational";
+import { Rational } from "../../contracts";
 
 export interface LocatedEvent {
   readonly measureId: string;
@@ -14,7 +14,7 @@ export interface LocatedEvent {
   readonly voiceId: string;
   readonly eventIndex: number;
   readonly event: EventDTO;
-  readonly offset: RationalOffset;
+  readonly offset: Rational;
 }
 
 export function getRootTimeSignature(score: ScoreDTO): TimeSignature {
@@ -42,13 +42,13 @@ export class CursorPosition {
   public readonly kind: "slot" | "ghost-end";
   public readonly measureId: string | null;
   public readonly voiceId: string | null;
-  public readonly offset: RationalOffset | null;
+  public readonly offset: Rational | null;
 
   private constructor(
     kind: "slot" | "ghost-end",
     measureId: string | null,
     voiceId: string | null,
-    offset: RationalOffset | null,
+    offset: Rational | null,
   ) {
     this.kind = kind;
     this.measureId = measureId;
@@ -59,7 +59,7 @@ export class CursorPosition {
   public static slot(
     measureId: string,
     voiceId: string,
-    offset: RationalOffset,
+    offset: Rational,
   ): CursorPosition {
     return new CursorPosition("slot", measureId, voiceId, offset);
   }
@@ -74,7 +74,7 @@ export class CursorPosition {
     if (!firstMeasure || !firstVoice) {
       return CursorPosition.ghostEnd();
     }
-    return CursorPosition.slot(firstMeasure.measureId, firstVoice.voiceId, RationalOffset.ZERO);
+    return CursorPosition.slot(firstMeasure.measureId, firstVoice.voiceId, Rational.ZERO);
   }
 
   public static flattenEvents(score: ScoreDTO): readonly LocatedEvent[] {
@@ -84,7 +84,7 @@ export class CursorPosition {
       const measure = measures[mIdx];
       const voice = measure?.voices[0];
       if (!measure || !voice) continue;
-      let cursor = RationalOffset.ZERO;
+      let cursor = Rational.ZERO;
       for (let eIdx = 0; eIdx < voice.events.length; eIdx++) {
         const event = voice.events[eIdx];
         if (!event) continue;
@@ -96,7 +96,7 @@ export class CursorPosition {
           event,
           offset: cursor,
         });
-        cursor = cursor.add(RationalOffset.fromFraction(event.duration));
+        cursor = cursor.add(Rational.fromFraction(event.duration));
       }
     }
     return out;
@@ -191,11 +191,11 @@ export class CursorPosition {
       measure?.voices.find((v) => v.voiceId === this.voiceId) ?? measure?.voices[0];
     if (!measure || !voice) return null;
 
-    let acc = RationalOffset.ZERO;
+    let acc = Rational.ZERO;
     for (let eIdx = 0; eIdx < voice.events.length; eIdx++) {
       const event = voice.events[eIdx];
       if (!event) continue;
-      const dur = RationalOffset.fromFraction(event.duration);
+      const dur = Rational.fromFraction(event.duration);
       const end = acc.add(dur);
       if (acc.equals(this.offset) || (acc.lte(this.offset) && this.offset.lt(end))) {
         return {
@@ -215,8 +215,8 @@ export class CursorPosition {
   public advanceAfterInsert(
     score: ScoreDTO,
     insertedMeasureId: string,
-    insertedOffset: RationalOffset,
-    insertedDuration: RationalOffset,
+    insertedOffset: Rational,
+    insertedDuration: Rational,
   ): CursorPosition {
     const mIdx = score.measureMap.findIndex((m) => m.measureId === insertedMeasureId);
     if (mIdx < 0) {
@@ -230,7 +230,7 @@ export class CursorPosition {
       return CursorPosition.ghostEnd();
     }
     const rootTs = getRootTimeSignature(score);
-    const capacity = RationalOffset.effectiveCapacity(meta, rootTs);
+    const capacity = Rational.effectiveCapacity(meta, rootTs);
     const nextOffset = insertedOffset.add(insertedDuration);
     if (nextOffset.lt(capacity)) {
       return CursorPosition.slot(insertedMeasureId, voiceId, nextOffset);
@@ -239,7 +239,7 @@ export class CursorPosition {
     const nextMeasure = measures[mIdx + 1];
     if (nextMeta && nextMeasure) {
       const nextVoiceId = nextMeasure.voices[0]?.voiceId ?? voiceId;
-      return CursorPosition.slot(nextMeta.measureId, nextVoiceId, RationalOffset.ZERO);
+      return CursorPosition.slot(nextMeta.measureId, nextVoiceId, Rational.ZERO);
     }
     return CursorPosition.ghostEnd();
   }

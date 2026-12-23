@@ -6,11 +6,11 @@ import type {
   TimedEvent,
 } from "../../contracts/playback";
 import { resolvePlaybackConfig } from "../config";
-import type { AudioSessionPort } from "../ports/audioSession";
-import type { ClockPort } from "../ports/clock";
-import type { FrameSchedulerPort } from "../ports/frameScheduler";
-import type { SampleDecodeResult, SampleLoaderPort } from "../ports/sampleLoader";
-import type { ScheduledNoteCommand, VoiceRendererPort } from "../ports/voiceRenderer";
+import type { AudioSessionPort } from "../ports";
+import type { ClockPort } from "../ports";
+import type { FrameSchedulerPort } from "../ports";
+import type { SampleDecodeResult, SampleLoaderPort } from "../ports";
+import type { ScheduledNoteCommand, VoiceRendererPort } from "../ports";
 import { WebAudioPlayer } from "../webAudioPlayer";
 
 function createTestHarness(opts?: {

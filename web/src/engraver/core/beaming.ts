@@ -1,7 +1,7 @@
 import type { EventDTO, NoteEventDTO, TimeSignature } from "../../contracts/score";
 import type { MetricContext } from "./metricContext";
 import type { BeamBucketPolicy } from "./ports";
-import { Rational } from "./rational";
+import { Rational } from "../../contracts/rational";
 
 export type VoiceBeamItem =
   | { readonly kind: "single"; readonly event: EventDTO }
@@ -56,8 +56,8 @@ export class MetricBeamPolicy implements BeamBucketPolicy {
       const isBeamable =
         ev.kind === "note" &&
         dur.isDyadic() &&
-        dur.isLessThan(Rational.QUARTER) &&
-        metricEnd.compareTo(bucketEnd) <= 0;
+        dur.lt(Rational.QUARTER) &&
+        metricEnd.compare(bucketEnd) <= 0;
 
       if (isBeamable) {
         if (activeRun.length > 0 && activeBucket !== b) {

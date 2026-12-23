@@ -1,4 +1,4 @@
-import type { AudioSessionPort, AudioUnlockStatus } from "../ports/audioSession";
+import type { AudioSessionPort, AudioUnlockStatus } from "../ports";
 
 export type AudioContextFactory = () => AudioContext | null;
 

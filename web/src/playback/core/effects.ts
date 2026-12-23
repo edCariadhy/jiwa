@@ -1,6 +1,6 @@
 import type { AudioBackendMode, PlayheadFrame } from "../../contracts/playback";
-import type { PitchZoneId } from "../ports/sampleLoader";
-import type { ScheduledNoteCommand } from "../ports/voiceRenderer";
+import type { PitchZoneId } from "../ports";
+import type { ScheduledNoteCommand } from "../ports";
 
 export type PlaybackEffect =
   | { readonly type: "UnlockAudioContextSync" }

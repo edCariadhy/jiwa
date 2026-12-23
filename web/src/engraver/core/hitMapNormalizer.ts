@@ -6,9 +6,8 @@ import type {
 } from "../../contracts/engraver";
 import type { ScoreDTO } from "../../contracts/score";
 import { EngraverError, type RawPageGeometry } from "./errors";
-import { HitMapCoverageSpec } from "./specs";
+import { validateHitMapCoverage } from "./validate";
 
-const coverageSpec = new HitMapCoverageSpec();
 
 /** Normalizes raw per-page SVG geometry into an immutable RenderedScore and enforces 100% coverage. */
 export function buildRenderedScore(
@@ -68,7 +67,7 @@ export function buildRenderedScore(
     renderDurationMs,
   };
 
-  const reasons = coverageSpec.failureReasons({ score, rendered });
+  const reasons = validateHitMapCoverage(score, rendered);
   if (reasons.length > 0) {
     throw new EngraverError("ErrHitMapIncomplete", reasons.join("; "), { reasons });
   }

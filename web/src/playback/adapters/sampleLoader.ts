@@ -5,7 +5,7 @@ import type {
   PitchZoneId,
   SampleDecodeResult,
   SampleLoaderPort,
-} from "../ports/sampleLoader";
+} from "../ports";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
 
 export interface SampleLoaderOptions {

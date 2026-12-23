@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EngraverError } from "../core/errors";
-import { Rational } from "../core/rational";
+import { Rational } from "../../contracts/rational";
 import { MetricContext } from "../core/metricContext";
 import { DurationSpec } from "../core/duration";
 import { KeySignatureSpec } from "../core/keySignature";
@@ -17,16 +17,10 @@ describe("Rational", () => {
     expect(zero.den).toBe(1);
     expect(zero.equals(Rational.ZERO)).toBe(true);
 
-    expect(() => Rational.of(1, 0)).toThrowError(EngraverError);
-    expect(() => Rational.of(1, -4)).toThrowError(EngraverError);
-    expect(() => Rational.of(1.5, 4)).toThrowError(EngraverError);
-    expect(() => Rational.of(1, NaN)).toThrowError(EngraverError);
-    try {
-      Rational.of(1, 0);
-    } catch (err) {
-      expect(err).toBeInstanceOf(EngraverError);
-      expect((err as EngraverError).code).toBe("ErrInvalidScoreInput");
-    }
+    expect(() => Rational.of(1, 0)).toThrowError(RangeError);
+    expect(() => Rational.of(1, -4)).toThrowError(RangeError);
+    expect(() => Rational.of(1.5, 4)).toThrowError(RangeError);
+    expect(() => Rational.of(1, NaN)).toThrowError(RangeError);
   });
 
   it("performs exact arithmetic with zero float drift", () => {

@@ -1,8 +1,8 @@
 import type { AudioBackendMode } from "../../contracts/playback";
-import type { AudioUnlockStatus } from "../ports/audioSession";
-import type { ClockKind } from "../ports/clock";
-import type { SampleDecodeResult } from "../ports/sampleLoader";
-import type { ScheduledNoteCommand } from "../ports/voiceRenderer";
+import type { AudioUnlockStatus } from "../ports";
+import type { ClockKind } from "../ports";
+import type { SampleDecodeResult } from "../ports";
+import type { ScheduledNoteCommand } from "../ports";
 import { DEFAULT_PITCH_ZONE_CATALOG, type PitchZoneCatalog } from "./pitchZones";
 import type { ValidatedPlaybackPlan } from "./validatedPlan";
 

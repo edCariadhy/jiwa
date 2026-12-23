@@ -1,4 +1,4 @@
-import type { FrameSchedulerPort } from "../ports/frameScheduler";
+import type { FrameSchedulerPort } from "../ports";
 
 export interface SchedulerHost {
   readonly setInterval: (cb: () => void, ms: number) => ReturnType<typeof setInterval>;

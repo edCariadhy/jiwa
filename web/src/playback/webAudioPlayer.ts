@@ -10,11 +10,11 @@ import type { PlaybackEffect } from "./core/effects";
 import { PlaybackDomainError } from "./core/errors";
 import { DEFAULT_BACKEND_SELECTION_POLICY } from "./core/policies";
 import { PlaybackSession } from "./core/session";
-import type { AudioSessionPort } from "./ports/audioSession";
-import type { ClockKind, ClockPort } from "./ports/clock";
-import type { FrameSchedulerPort } from "./ports/frameScheduler";
-import type { PitchZoneId, SampleDecodeResult, SampleLoaderPort } from "./ports/sampleLoader";
-import type { VoiceRendererPort } from "./ports/voiceRenderer";
+import type { AudioSessionPort } from "./ports";
+import type { ClockKind, ClockPort } from "./ports";
+import type { FrameSchedulerPort } from "./ports";
+import type { PitchZoneId, SampleDecodeResult, SampleLoaderPort } from "./ports";
+import type { VoiceRendererPort } from "./ports";
 
 export interface WebAudioPlayerDeps {
   readonly config: PlaybackConfig;

@@ -1,5 +1,5 @@
 import { EngraverError } from "./errors";
-import { Rational } from "./rational";
+import { Rational } from "../../contracts/rational";
 
 export type MeiDur = "1" | "2" | "4" | "8" | "16" | "32";
 

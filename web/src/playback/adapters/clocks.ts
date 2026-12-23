@@ -1,5 +1,5 @@
-import type { AudioSessionPort } from "../ports/audioSession";
-import type { ClockKind, ClockPort } from "../ports/clock";
+import type { AudioSessionPort } from "../ports";
+import type { ClockKind, ClockPort } from "../ports";
 
 /**
  * Hardware-synced monotonic clock backed by AudioContext.currentTime.

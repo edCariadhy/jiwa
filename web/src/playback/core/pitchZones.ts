@@ -1,5 +1,5 @@
 import type { TimedEvent } from "../../contracts/playback";
-import type { PitchZoneId } from "../ports/sampleLoader";
+import type { PitchZoneId } from "../ports";
 import { PlaybackDomainError } from "./errors";
 
 export const PITCH_ZONES: readonly PitchZoneId[] = [

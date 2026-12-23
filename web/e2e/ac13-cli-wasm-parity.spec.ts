@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import { RationalOffset } from "../src/editor/domain/rational";
+import { Rational } from "../src/contracts";
 import { bootEditorOffline, exportJiwaJsonText } from "./helpers/offlineHarness";
 
 test("AC-13 Parity: browser WASM .jiwa.json matches native cmd/jiwa-cli output byte-for-byte", async ({ page }) => {
@@ -21,7 +21,7 @@ test("AC-13 Parity: browser WASM .jiwa.json matches native cmd/jiwa-cli output b
         type: "PutEvent",
         measureId: idx < 4 ? "m_1" : "m_2",
         voiceId: idx < 4 ? "v_7" : "v_8",
-        offset: RationalOffset.of(idx % 4, 4).toFractionDTO(),
+        offset: Rational.of(idx % 4, 4).toFractionDTO(),
         kind: "note",
         duration: { num: 1, den: 4 },
         pitchInput: { step },

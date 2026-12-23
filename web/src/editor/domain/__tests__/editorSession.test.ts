@@ -14,7 +14,7 @@ import type {
 } from "../../../contracts";
 import { EditorSessionFactory } from "../editorSession";
 import { KeyIntentPolicy } from "../keyIntentPolicy";
-import { RationalOffset } from "../rational";
+import { Rational } from "../../../contracts";
 
 interface HappyBirthdayFixture {
   readonly setup: {
@@ -107,8 +107,8 @@ class MiniScoreSimulator {
       duration: dur,
     });
 
-    const normalizeMeasure = (mMeta: MeasureMetaDTO, mDto: MeasureDTO, insertAt?: { offset: RationalOffset; dur: RationalOffset; ev: MeasureDTO["voices"][0]["events"][number] }): MeasureDTO => {
-      const cap = RationalOffset.effectiveCapacity(mMeta, rootTs);
+    const normalizeMeasure = (mMeta: MeasureMetaDTO, mDto: MeasureDTO, insertAt?: { offset: Rational; dur: Rational; ev: MeasureDTO["voices"][0]["events"][number] }): MeasureDTO => {
+      const cap = Rational.effectiveCapacity(mMeta, rootTs);
       const events = [...mDto.voices[0]!.events];
       if (!insertAt) {
         return {
@@ -117,10 +117,10 @@ class MiniScoreSimulator {
         };
       }
       const nextEvents: typeof events = [];
-      let cur = RationalOffset.ZERO;
+      let cur = Rational.ZERO;
       let inserted = false;
       for (const ev of events) {
-        const d = RationalOffset.fromFraction(ev.duration);
+        const d = Rational.fromFraction(ev.duration);
         const end = cur.add(d);
         if (cur.equals(insertAt.offset) && !inserted) {
           nextEvents.push(insertAt.ev);
@@ -174,7 +174,7 @@ class MiniScoreSimulator {
       const newRootTs = { beats: cmd.beats, beatType: cmd.beatType };
       map[0] = { ...map[0]!, timeSignature: newRootTs };
       for (let i = 0; i < measures.length; i++) {
-        const cap = RationalOffset.effectiveCapacity(map[i]!, newRootTs);
+        const cap = Rational.effectiveCapacity(map[i]!, newRootTs);
         measures[i] = {
           ...measures[i]!,
           voices: [{ voiceId: measures[i]!.voices[0]!.voiceId, events: [makeRest(cap.toFractionDTO())] }],
@@ -205,9 +205,9 @@ class MiniScoreSimulator {
     if (cmd.type === "PutEvent") {
       const mIdx = map.findIndex((m) => m.measureId === cmd.measureId);
       const mMeta = map[mIdx]!;
-      const cap = RationalOffset.effectiveCapacity(mMeta, rootTs);
-      const off = RationalOffset.fromFraction(cmd.offset);
-      const dur = RationalOffset.fromFraction(cmd.duration);
+      const cap = Rational.effectiveCapacity(mMeta, rootTs);
+      const off = Rational.fromFraction(cmd.offset);
+      const dur = Rational.fromFraction(cmd.duration);
       if (off.add(dur).gt(cap)) {
         return {
           ok: false,
@@ -246,8 +246,8 @@ class MiniScoreSimulator {
       const newVId = `v_${this.nextId++}`;
       const createdId = `e_${this.nextId++}`;
       const newMeta: MeasureMetaDTO = { measureId: newMId, index: map.length };
-      const cap = RationalOffset.effectiveCapacity(newMeta, rootTs);
-      const dur = RationalOffset.fromFraction(cmd.duration);
+      const cap = Rational.effectiveCapacity(newMeta, rootTs);
+      const dur = Rational.fromFraction(cmd.duration);
       const pitch: Pitch = cmd.pitch ?? { step: cmd.pitchInput!.step, alter: 0, octave: 4 };
       const ev = cmd.kind === "note"
         ? { eventId: createdId, kind: "note" as const, duration: cmd.duration, pitch }

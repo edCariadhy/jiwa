@@ -1,6 +1,6 @@
 import { CursorPosition, getRootTimeSignature } from "../domain/cursor";
 import type { EditorSnapshot } from "../domain/editorSession";
-import type { EditorMode } from "../domain/specifications";
+import type { EditorMode } from "../domain/rules";
 
 const MODE_LABELS: Record<EditorMode, string> = {
   Booting: "LOADING",

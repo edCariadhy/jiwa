@@ -19,22 +19,18 @@ import type {
 import { CursorPosition, getRootTimeSignature, type LocatedEvent } from "./cursor";
 import { DurationSelection } from "./durationSelection";
 import type { DispatchOrigin, EditorEffect, PlayStartTarget } from "./effects";
-import { RationalOffset } from "./rational";
+import { Rational } from "../../contracts";
 import {
-  CanMutateScoreSpec,
-  IsGhostEndAppendSpec,
-  RequiresDirtyDiscardConfirmSpec,
-  RequiresStopBeforeEditSpec,
+  canMutateScore,
+  isGhostEndAppend,
+  requiresDirtyDiscardConfirm,
+  requiresStopBeforeEdit,
   type EditorMode,
-} from "./specifications";
+} from "./rules";
 
 export type { EditorSnapshot, OverflowFeedback, PersistenceBadge, TransitionOutput };
 
 const INITIAL_HISTORY: HistoryMeta = { revision: 0, cleanRevision: 0, isDirty: false, canUndo: false, canRedo: false };
-const canMutateSpec = new CanMutateScoreSpec();
-const requiresStopSpec = new RequiresStopBeforeEditSpec();
-const isGhostEndSpec = new IsGhostEndAppendSpec();
-const requiresDirtyConfirmSpec = new RequiresDirtyDiscardConfirmSpec();
 
 function toScoreWideCommand(action: EditorAction): Command | null {
   if (action.type === "SetTimeSignature") return { type: "SetTimeSignature", beats: action.beats, beatType: action.beatType };
@@ -133,10 +129,10 @@ export class EditorSession {
         this._statusMessage = "Saved score (.jiwa.json)";
         return this.out([{ type: "SyncUnloadGuard", isDirty: false }, { type: "AnnouncePolite", message: this._statusMessage }]);
       case "OpenRequested":
-        return this.out([requiresDirtyConfirmSpec.isSatisfiedBy(this._history) ? { type: "ConfirmDiscardAndOpen" } : { type: "PickAndLoadJson" }]);
+        return this.out([requiresDirtyDiscardConfirm(this._history) ? { type: "ConfirmDiscardAndOpen" } : { type: "PickAndLoadJson" }]);
       case "LoadDemoRequested": {
         const slug = action.slug ?? "happy-birthday";
-        return this.out([requiresDirtyConfirmSpec.isSatisfiedBy(this._history) ? { type: "ConfirmDiscardAndLoadDemo", slug } : { type: "LoadBundledDemo", slug }]);
+        return this.out([requiresDirtyDiscardConfirm(this._history) ? { type: "ConfirmDiscardAndLoadDemo", slug } : { type: "LoadBundledDemo", slug }]);
       }
       case "LoadSucceeded": return this.applyLoadSucceeded(action.score, action.history);
       case "LoadFailed":
@@ -182,8 +178,8 @@ export class EditorSession {
     if (!res.ok) {
       this._history = res.history;
       if (res.error.code === "ErrBarOverflow" && res.error.overflow) {
-        const rem = RationalOffset.fromFraction(res.error.overflow.remainingCapacity);
-        const att = RationalOffset.fromFraction(res.error.overflow.attemptedDuration);
+        const rem = Rational.fromFraction(res.error.overflow.remainingCapacity);
+        const att = Rational.fromFraction(res.error.overflow.attemptedDuration);
         const message = `Bar full: ${rem.toDisplayString()} beat capacity remaining, attempted ${att.toDisplayString()}.`;
         this._overflowFeedback = { details: res.error.overflow, message };
         this._statusMessage = message;
@@ -218,7 +214,7 @@ export class EditorSession {
       this._lastEnteredEventId = createdEventId ?? null;
       const mId = origin.isGhostAppend ? nextScore.measureMap[nextScore.measureMap.length - 1]?.measureId : origin.measureId;
       if (mId) {
-        this._cursor = this._cursor.advanceAfterInsert(nextScore, mId, origin.isGhostAppend ? RationalOffset.ZERO : origin.offset, origin.duration);
+        this._cursor = this._cursor.advanceAfterInsert(nextScore, mId, origin.isGhostAppend ? Rational.ZERO : origin.offset, origin.duration);
       }
       return;
     }
@@ -235,7 +231,7 @@ export class EditorSession {
       if (this._mode === "NoteEntry" && origin.wasGhostEnd) {
         const lastMeasure = nextScore.parts[0]?.staves[0]?.measures.at(-1);
         const firstVoice = lastMeasure?.voices[0];
-        if (lastMeasure && firstVoice) this._cursor = CursorPosition.slot(lastMeasure.measureId, firstVoice.voiceId, RationalOffset.ZERO);
+        if (lastMeasure && firstVoice) this._cursor = CursorPosition.slot(lastMeasure.measureId, firstVoice.voiceId, Rational.ZERO);
       }
       return;
     }
@@ -354,7 +350,7 @@ export class EditorSession {
   private applyPointerClick(eventId: string): TransitionOutput {
     if (!this._score || !CursorPosition.findEventById(this._score, eventId)) return this.out([]);
     const effects: EditorEffect[] = [];
-    if (this._mode === "Playing" || requiresStopSpec.isSatisfiedBy(this._mode)) {
+    if (this._mode === "Playing" || requiresStopBeforeEdit(this._mode)) {
       effects.push({ type: "StopPlayback" });
       this._pausedSec = 0;
       this._activePlayheadFrame = null;
@@ -398,8 +394,8 @@ export class EditorSession {
     }
     const duration = this._durationSelection.resolveFraction(getRootTimeSignature(this._score));
     const pitchInput = kind === "note" && step ? { step } : undefined;
-    if (isGhostEndSpec.isSatisfiedBy({ mode: this._mode, cursor: this._cursor })) {
-      return this.out([{ type: "DispatchCommand", command: { type: "AppendMeasureAndPutEvent", kind, duration: duration.toFractionDTO(), pitchInput }, origin: { kind: "insert", measureId: "", offset: RationalOffset.ZERO, duration, isGhostAppend: true } }]);
+    if (isGhostEndAppend(this._mode, this._cursor)) {
+      return this.out([{ type: "DispatchCommand", command: { type: "AppendMeasureAndPutEvent", kind, duration: duration.toFractionDTO(), pitchInput }, origin: { kind: "insert", measureId: "", offset: Rational.ZERO, duration, isGhostAppend: true } }]);
     }
     const { measureId, voiceId, offset } = this._cursor;
     if (!measureId || !voiceId || !offset) return this.out([]);
@@ -408,7 +404,7 @@ export class EditorSession {
 
   private applyModifyTargetedEvent(mod: { readonly kind: "transpose"; readonly diatonicSteps?: number; readonly octaves?: number } | { readonly kind: "accidental"; readonly alter: -1 | 0 | 1 }): TransitionOutput {
     if (!this._score || this._mode === "Playing") return this._mode === "Playing" ? this.rejectWhilePlaying() : this.out([]);
-    if (!canMutateSpec.isSatisfiedBy(this._mode)) return this.out([]);
+    if (!canMutateScore(this._mode)) return this.out([]);
     const targetId = this._mode === "Navigate" ? this._selectedEventId : this._lastEnteredEventId;
     const located = targetId ? CursorPosition.findEventById(this._score, targetId) : null;
     if (!located || located.event.kind !== "note") return this.out([]);
@@ -428,7 +424,7 @@ export class EditorSession {
 
   private applyDeleteEvent(isBackspace: boolean): TransitionOutput {
     if (!this._score || this._mode === "Playing") return this._mode === "Playing" ? this.rejectWhilePlaying() : this.out([]);
-    if (!canMutateSpec.isSatisfiedBy(this._mode)) return this.out([]);
+    if (!canMutateScore(this._mode)) return this.out([]);
     const located = this._mode === "Navigate"
       ? (this._selectedEventId ? CursorPosition.findEventById(this._score, this._selectedEventId) : null)
       : isBackspace ? CursorPosition.previousEventBeforeSlot(this._score, this._cursor) : this._cursor.resolveEventAt(this._score);
@@ -465,7 +461,7 @@ export class EditorSession {
   }
 
   private stopPausedIfNeeded(preservePausedTarget = false): EditorEffect[] {
-    if (!requiresStopSpec.isSatisfiedBy(this._mode)) return [];
+    if (!requiresStopBeforeEdit(this._mode)) return [];
     if (preservePausedTarget && this._activePlayheadFrame?.activeEventId) this._selectedEventId = this._activePlayheadFrame.activeEventId;
     this._mode = "Navigate";
     this._pausedSec = 0;

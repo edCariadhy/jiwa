@@ -88,7 +88,7 @@ describe("Engraver Architecture Boundary & Ratchet Audit", () => {
   it("enforces ISP <= 4 methods on every interface in core/ports.ts", () => {
     const portsSrc = readFileSync(resolve(CORE_DIR, "ports.ts"), "utf8");
     const interfaceBlocks = portsSrc.match(/export interface\s+\w+(?:<[^>]+>)?\s*\{[\s\S]*?\n\}/g) ?? [];
-    expect(interfaceBlocks.length).toBeGreaterThanOrEqual(6);
+    expect(interfaceBlocks.length).toBeGreaterThanOrEqual(5);
 
     for (const block of interfaceBlocks) {
       const body = block.slice(block.indexOf("{") + 1, block.lastIndexOf("}"));

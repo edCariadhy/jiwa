@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { EventDTO, NoteEventDTO, RestEventDTO } from "../../contracts/score";
 import { MetricContext } from "../core/metricContext";
-import { Rational } from "../core/rational";
+import { Rational } from "../../contracts/rational";
 import { MetricBeamPolicy } from "../core/beaming";
 
 function note(id: string, num: number, den: number): NoteEventDTO {
