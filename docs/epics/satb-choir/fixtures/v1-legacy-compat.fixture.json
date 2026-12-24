@@ -1,0 +1,44 @@
+{
+  "fixtureId": "v1-legacy-compat",
+  "linkedAC": ["AC-2"],
+  "description": "Epic 1 .jiwa.json v1.0 backward compatibility and Epic 2 ensemble preset initialization.",
+  "v1GoldenFixtures": [
+    "docs/epics/single-score-mvp/fixtures/c-major-scale.fixture.json",
+    "docs/epics/single-score-mvp/fixtures/happy-birthday.fixture.json"
+  ],
+  "v1UpgradeExpectations": {
+    "preserveNodeIds": true,
+    "preserveNextId": true,
+    "preservePitchesAndDurations": true,
+    "defaultPartRole": "melody",
+    "defaultSpansCount": 0,
+    "saveSchemaVersion": "2.0"
+  },
+  "ensemblePresets": [
+    {
+      "preset": "SATB Choir",
+      "parts": [
+        { "role": "soprano", "clef": "treble" },
+        { "role": "alto", "clef": "treble" },
+        { "role": "tenor", "clef": "treble-8vb" },
+        { "role": "bass", "clef": "bass" }
+      ]
+    },
+    {
+      "preset": "SATB + Piano",
+      "parts": [
+        { "role": "soprano", "clef": "treble" },
+        { "role": "alto", "clef": "treble" },
+        { "role": "tenor", "clef": "treble-8vb" },
+        { "role": "bass", "clef": "bass" },
+        { "role": "piano", "staves": [{ "clef": "treble" }, { "clef": "bass" }] }
+      ]
+    },
+    {
+      "preset": "Single Melody",
+      "parts": [
+        { "role": "melody", "clef": "treble" }
+      ]
+    }
+  ]
+}

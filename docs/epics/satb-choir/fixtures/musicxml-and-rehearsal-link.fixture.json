@@ -1,0 +1,54 @@
+{
+  "fixtureId": "musicxml-and-rehearsal-link",
+  "linkedAC": ["AC-17", "AC-18"],
+  "description": "Golden Fixture #4: Bounded MusicXML v1 round-trip + unsupported-tag warning matrix, and serverless #s=... (JW1) Rehearsal Link hydration + 4096-char budget.",
+  "rehearsalLink": {
+    "maxHashChars": 4096,
+    "zipBombMaxUncompressedBytes": 262144,
+    "targetUrl": "#s=1.<jw1_base64url>&mode=rehearse&focus=alto&loop=1-4&rate=0.8",
+    "expectedHydratedState": {
+      "posture": "Rehearse (Read-Only)",
+      "arrangeLocked": true,
+      "focusPart": "alto",
+      "loopRange": { "startBar": 1, "endBar": 4 },
+      "rateBps": 8000,
+      "spotlightVisualOpacityOthers": 0.28,
+      "spotlightGainDbOthers": -11.0
+    },
+    "oversizedPayloadCase": {
+      "hashChars": 4200,
+      "expectedError": "ErrPayloadTooLarge",
+      "expectedUiFallback": "download .jiwa.json"
+    }
+  },
+  "musicXml": {
+    "roundTripFixture": "abide-with-me-satb",
+    "expectedWarningsOnRoundTrip": 0,
+    "unsupportedTagWarningMatrix": [
+      {
+        "tag": "<grace/>",
+        "expectedWarningCode": "WarnUnsupportedElement",
+        "expectedBarCapacityValid": true
+      },
+      {
+        "tag": "<dynamics><sfz/></dynamics>",
+        "expectedWarningCode": "WarnDynamicCoerced",
+        "expectedBarCapacityValid": true
+      },
+      {
+        "tag": "lyric on <tie type='stop'/> note",
+        "expectedWarningCode": "WarnLyricOnTiedNote",
+        "expectedLyricsOnTiedNote": 0
+      },
+      {
+        "tag": "<transpose><chromatic>-2</chromatic></transpose>",
+        "expectedWarningCode": "WarnTranspositionApplied",
+        "expectedSoundingPitchAdjusted": true
+      }
+    ],
+    "rejectedFormats": [
+      { "format": "score-timewise", "expectedReject": true },
+      { "format": "compressed-mxl-zip", "expectedReject": true }
+    ]
+  }
+}

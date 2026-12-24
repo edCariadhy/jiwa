@@ -18,72 +18,88 @@ export class ImmutableDeltaScoreCache implements DeltaScoreCache {
 
   public applyDelta(delta: ScoreDelta): ScoreDTO {
     const prev = this.current();
-    const firstPart = prev.parts[0];
-    const firstStaff = firstPart?.staves[0];
-    if (!firstPart || !firstStaff) {
-      throw new Error("Invalid cached ScoreDTO structure: missing primary part/staff");
+    if (prev.parts.length === 0) {
+      throw new Error("Invalid cached ScoreDTO structure: missing parts");
     }
 
-    const patchMap = new Map<string, MeasurePatch>();
+    const patchByMeasure = new Map<string, MeasurePatch>();
+    const staffPatches = new Map<string, MeasureDTO>();
     for (const mp of delta.updatedMeasures) {
-      patchMap.set(mp.measureId, mp);
+      patchByMeasure.set(mp.measureId, mp);
+      for (const sm of mp.staffMeasures) {
+        staffPatches.set(`${sm.partId}|${sm.staffId}|${mp.measureId}`, sm.measure);
+      }
     }
 
     let nextMeasureMap: readonly MeasureMetaDTO[];
-    let nextMeasures: readonly MeasureDTO[];
-
     if (delta.measureOrderChanged && delta.measureIds) {
       const oldMetaMap = new Map<string, MeasureMetaDTO>();
       for (const meta of prev.measureMap) {
         oldMetaMap.set(meta.measureId, meta);
       }
-      const oldMeasureMap = new Map<string, MeasureDTO>();
-      for (const measure of firstStaff.measures) {
-        oldMeasureMap.set(measure.measureId, measure);
-      }
-
       const builtMetas: MeasureMetaDTO[] = [];
-      const builtMeasures: MeasureDTO[] = [];
       for (let i = 0; i < delta.measureIds.length; i++) {
         const id = delta.measureIds[i];
         if (!id) continue;
-        const patch = patchMap.get(id);
-        const meta = patch?.meta ?? oldMetaMap.get(id);
-        const measure = patch?.measure ?? oldMeasureMap.get(id);
-        if (!meta || !measure) {
-          throw new Error(`Missing measure ${id} during delta splice`);
+        const meta = patchByMeasure.get(id)?.meta ?? oldMetaMap.get(id);
+        if (!meta) {
+          throw new Error(`Missing measure meta ${id} during delta splice`);
         }
         builtMetas.push(meta.index === i ? meta : { ...meta, index: i });
-        builtMeasures.push(measure);
       }
       nextMeasureMap = builtMetas;
-      nextMeasures = builtMeasures;
-    } else if (patchMap.size === 0) {
+    } else if (patchByMeasure.size === 0) {
       nextMeasureMap = prev.measureMap;
-      nextMeasures = firstStaff.measures;
     } else {
-      nextMeasureMap = prev.measureMap.map((meta) => patchMap.get(meta.measureId)?.meta ?? meta);
-      nextMeasures = firstStaff.measures.map((m) => patchMap.get(m.measureId)?.measure ?? m);
+      nextMeasureMap = prev.measureMap.map((meta) => patchByMeasure.get(meta.measureId)?.meta ?? meta);
     }
+
+    const nextParts = prev.parts.map((part) => {
+      let partChanged = false;
+      const nextStaves = part.staves.map((staff) => {
+        if (delta.measureOrderChanged && delta.measureIds) {
+          partChanged = true;
+          const oldMeasureMap = new Map<string, MeasureDTO>();
+          for (const m of staff.measures) {
+            oldMeasureMap.set(m.measureId, m);
+          }
+          const builtMeasures: MeasureDTO[] = [];
+          for (const id of delta.measureIds) {
+            if (!id) continue;
+            const patched = staffPatches.get(`${part.partId}|${staff.staffId}|${id}`) ?? oldMeasureMap.get(id);
+            if (!patched) {
+              throw new Error(`Missing measure ${id} for staff ${staff.staffId} during delta splice`);
+            }
+            builtMeasures.push(patched);
+          }
+          return { ...staff, measures: builtMeasures };
+        }
+
+        let staffChanged = false;
+        const nextMeasures = staff.measures.map((m) => {
+          const patched = staffPatches.get(`${part.partId}|${staff.staffId}|${m.measureId}`);
+          if (patched) {
+            staffChanged = true;
+            return patched;
+          }
+          return m;
+        });
+        if (!staffChanged) {
+          return staff;
+        }
+        partChanged = true;
+        return { ...staff, measures: nextMeasures };
+      });
+      return partChanged ? { ...part, staves: nextStaves } : part;
+    });
 
     const nextScore: ScoreDTO = {
       schemaVersion: prev.schemaVersion,
       nextId: delta.nextId,
       metadata: delta.metadata ?? prev.metadata,
       measureMap: nextMeasureMap,
-      parts: [
-        {
-          ...firstPart,
-          staves: [
-            {
-              ...firstStaff,
-              measures: nextMeasures,
-            },
-            ...firstPart.staves.slice(1),
-          ],
-        },
-        ...prev.parts.slice(1),
-      ],
+      parts: nextParts,
+      spans: delta.spansChanged ? (delta.spans ?? []) : prev.spans,
     };
 
     this.snapshot = nextScore;

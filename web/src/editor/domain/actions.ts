@@ -1,100 +1,162 @@
 import type {
-  AudioBackendMode,
-  BarOverflowDetails,
+  ClefKind,
+  Command,
   DomainError,
+  DslSyntaxError,
+  DynamicLevel,
+  EngraverLayoutMode,
+  EnsemblePreset,
   Fraction,
   HistoryMeta,
+  LintDiagnostic,
+  LoopBracket,
+  MusicXMLWarning,
+  PartRole,
   PitchStep,
   PlayheadFrame,
+  RehearsalLinkParams,
   ScoreDTO,
+  StagePosition,
+  VoicingTransformKind,
 } from "../../contracts";
+import type { ChordStackSession } from "./chordStack";
 import type { CursorPosition } from "./cursor";
 import type { DurationSelection, DurationSlot } from "./durationSelection";
-import type { EditorEffect } from "./effects";
-import type { EditorMode } from "./rules";
+import type { RehearsalState } from "./rehearsalState";
+import type { Selection2D } from "./selection2d";
 
-export type PersistenceBadge = "NewClean" | "Saved" | "Dirty";
-export interface OverflowFeedback { readonly details: BarOverflowDetails; readonly message: string; }
+export type EditorPosture = "arrange" | "rehearse";
+export type ArrangeSubstate = "Booting" | "EmptyPresetPicker" | "NoteEntry" | "ChordStack" | "Navigate";
+export type TransportLifecycle = "Stopped" | "Playing" | "Paused";
+export type FocusScope = "Canvas" | "MiniDslStrip" | "InlineTokenEditor" | "CommandPalette";
 
 export interface EditorSnapshot {
-  readonly mode: EditorMode;
+  readonly posture: EditorPosture;
+  readonly substate: ArrangeSubstate;
+  readonly transport: TransportLifecycle;
+  readonly focusScope: FocusScope;
+  readonly dslStripMode: "note" | "lyric";
+  readonly shortcutModalOpen: boolean;
+  readonly layoutMode: EngraverLayoutMode;
   readonly score: ScoreDTO | null;
   readonly history: HistoryMeta;
+  readonly diagnostics: readonly LintDiagnostic[];
   readonly cursor: CursorPosition;
-  readonly selectedEventId: string | null;
+  readonly selection: Selection2D | null;
+  readonly duration: DurationSelection;
+  readonly shadowManualOverrideOffset: CursorPosition["offset"];
+  readonly chordStack: ChordStackSession | null;
+  readonly pedalLock: boolean;
+  readonly rehearsal: RehearsalState;
+  readonly hoveredEventId: string | null;
   readonly lastEnteredEventId: string | null;
-  readonly durationSelection: DurationSelection;
-  readonly audioMode: AudioBackendMode;
-  readonly pausedSec: number;
   readonly activePlayheadFrame: PlayheadFrame | null;
-  readonly overflowFeedback: OverflowFeedback | null;
-  readonly importError: DomainError | null;
-  readonly shortcutModalOpen: boolean;
-  readonly persistenceBadge: PersistenceBadge;
-  readonly statusMessage: string;
+  readonly pausedSec: number;
+  readonly overflowActive: boolean;
+  readonly errorBanner: string | null;
+  readonly dslError: DslSyntaxError | null;
+  readonly warnings: readonly MusicXMLWarning[];
 }
-
-export interface TransitionOutput {
-  readonly snapshot: EditorSnapshot;
-  readonly effects: readonly EditorEffect[];
-}
-
-export interface KeyEventDTO {
-  readonly key: string;
-  readonly code: string;
-  readonly shiftKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly metaKey: boolean;
-  readonly altKey: boolean;
-  readonly isEditingTextInput: boolean;
-}
-
-export type NavigationDirection =
-  | "left"
-  | "right"
-  | "bar-left"
-  | "bar-right"
-  | "home"
-  | "end";
 
 export type EditorAction =
-  | { readonly type: "BootSucceeded"; readonly score: ScoreDTO; readonly history: HistoryMeta }
+  | { readonly type: "BootWithHash"; readonly hash: string }
+  | {
+      readonly type: "BootSucceeded";
+      readonly score: ScoreDTO;
+      readonly history: HistoryMeta;
+      readonly diagnostics: readonly LintDiagnostic[];
+      readonly linkParams?: RehearsalLinkParams;
+    }
+  | { readonly type: "BootToEmpty" }
+  | { readonly type: "BootFailed"; readonly message: string }
+  | { readonly type: "SelectPreset"; readonly preset: EnsemblePreset }
+  | { readonly type: "LoadDemoRequested" }
+  | { readonly type: "OpenJsonRequested" }
+  | { readonly type: "ImportMusicXmlRequested" }
+  | { readonly type: "SaveJsonRequested" }
+  | { readonly type: "ExportMusicXmlRequested" }
+  | { readonly type: "ShareRehearsalLink" }
   | { readonly type: "SelectDuration"; readonly slot: DurationSlot }
-  | { readonly type: "ResizeDuration"; readonly duration: Fraction }
+  | { readonly type: "ToggleDotted" }
   | { readonly type: "EnterPitch"; readonly step: PitchStep }
   | { readonly type: "EnterRest" }
-  | { readonly type: "TransposePitch"; readonly diatonicSteps?: number; readonly octaves?: number }
+  | { readonly type: "ToggleChordStack" }
+  | { readonly type: "CycleVoiceSlot" }
   | { readonly type: "SetAccidental"; readonly alter: -1 | 0 | 1 }
-  | { readonly type: "BackspaceEvent" }
-  | { readonly type: "DeleteEvent" }
-  | { readonly type: "MoveSelection"; readonly direction: NavigationDirection }
-  | { readonly type: "EnterNoteEntry" }
+  | { readonly type: "TransposeSelection"; readonly diatonicSteps?: number; readonly octaves?: number }
+  | { readonly type: "DeleteSelection" }
+  | { readonly type: "ToggleTie" }
+  | { readonly type: "ToggleSlur" }
+  | { readonly type: "AddDynamic"; readonly level: DynamicLevel }
+  | { readonly type: "AddHairpin"; readonly direction: "cresc" | "dim" }
+  | { readonly type: "ApplyVoicing"; readonly kind: VoicingTransformKind }
+  | { readonly type: "TogglePedalLock" }
   | { readonly type: "CancelOrNavigate" }
+  | { readonly type: "EnterNoteEntry" }
+  | { readonly type: "MoveSelection"; readonly delta: -1 | 1; readonly byMeasure?: boolean }
+  | { readonly type: "MoveBoundary"; readonly boundary: "start" | "end" }
+  | { readonly type: "ExtendSelection"; readonly axis: "horizontal" | "vertical"; readonly delta: -1 | 1 }
+  | { readonly type: "StepStaff"; readonly delta: -1 | 1 }
+  | { readonly type: "SelectVerticalSlice" }
+  | { readonly type: "SelectVoicePhrase" }
   | { readonly type: "PointerClickEvent"; readonly eventId: string }
-  | { readonly type: "AppendMeasure" }
-  | { readonly type: "DeleteMeasure" }
+  | { readonly type: "PointerDragSelection"; readonly staffIndices: readonly [number, number]; readonly startEventId: string; readonly endEventId: string }
+  | { readonly type: "PointerHoverEvent"; readonly eventId: string | null }
+  | { readonly type: "SetMetadata"; readonly title?: string; readonly composer?: string }
   | { readonly type: "SetTimeSignature"; readonly beats: number; readonly beatType: number }
   | { readonly type: "SetPickupDuration"; readonly capacityOverride: Fraction | null }
-  | { readonly type: "SetKeySignature"; readonly fifths: number; readonly mode: "major" }
+  | { readonly type: "SetKeySignature"; readonly fifths: number; readonly mode: "major" | "minor" }
   | { readonly type: "SetTempo"; readonly bpm: number }
-  | { readonly type: "SetMetadata"; readonly title?: string; readonly composer?: string }
+  | { readonly type: "SetStaffClef"; readonly staffId: string; readonly clef: ClefKind }
+  | { readonly type: "AddPart"; readonly role: PartRole; readonly name: string; readonly shortName: string; readonly clefs: readonly ClefKind[] }
+  | { readonly type: "RemovePart"; readonly partId: string }
+  | { readonly type: "SetLayoutMode"; readonly layoutMode: EngraverLayoutMode }
+  | { readonly type: "AppendMeasure" }
+  | { readonly type: "DeleteMeasure" }
   | { readonly type: "Undo" }
   | { readonly type: "Redo" }
+  | { readonly type: "OpenFocusScope"; readonly scope: Exclude<FocusScope, "Canvas">; readonly stripMode?: "note" | "lyric" }
+  | { readonly type: "CancelFocusScope" }
+  | { readonly type: "SubmitDslStrip"; readonly input: string; readonly mode: "auto" | "note" | "lyric"; readonly advanceBar?: boolean }
+  | { readonly type: "ToggleShortcutModal" }
+  | { readonly type: "DismissError" }
+  | { readonly type: "TogglePosture" }
+  | { readonly type: "SetPosture"; readonly posture: EditorPosture }
+  | { readonly type: "ForkToArrange" }
+  | { readonly type: "SetSpotlight"; readonly partId: string }
+  | { readonly type: "SetSpotlightByIndex"; readonly index: number }
+  | { readonly type: "SetHardSolo"; readonly partId: string }
+  | { readonly type: "SetHardSoloByIndex"; readonly index: number }
+  | { readonly type: "ToggleMissingOne"; readonly partId?: string }
+  | { readonly type: "SetFullMix" }
+  | { readonly type: "ToggleArrangeStaffMute"; readonly partId?: string }
+  | { readonly type: "SetLoopBracket"; readonly loop: LoopBracket | null }
+  | { readonly type: "ToggleLoopBracket" }
+  | { readonly type: "SaveSucceeded"; readonly history: HistoryMeta }
+  | { readonly type: "SetTempoTrainerRate"; readonly rateBps: number }
+  | { readonly type: "ToggleTempoTrainerRamp"; readonly enabled?: boolean }
+  | { readonly type: "SetStagePosition"; readonly partId: string; readonly position: StagePosition }
   | { readonly type: "PlayToggle" }
   | { readonly type: "PlayFromStart" }
   | { readonly type: "PlayheadTick"; readonly frame: PlayheadFrame }
-  | { readonly type: "PlaybackPausedSynced"; readonly pausedSec: number }
-  | { readonly type: "PlaybackEnded" }
   | { readonly type: "VisibilityHidden" }
-  | { readonly type: "BackendChanged"; readonly backendMode: AudioBackendMode }
-  | { readonly type: "SaveRequested" }
-  | { readonly type: "SaveSucceeded"; readonly history: HistoryMeta }
-  | { readonly type: "OpenRequested" }
-  | { readonly type: "LoadDemoRequested"; readonly slug?: string }
-  | { readonly type: "LoadSucceeded"; readonly score: ScoreDTO; readonly history: HistoryMeta }
-  | { readonly type: "LoadFailed"; readonly error: DomainError }
-  | { readonly type: "DismissImportError" }
-  | { readonly type: "ClearOverflowFeedback" }
-  | { readonly type: "ToggleShortcutModal"; readonly open?: boolean }
-  | { readonly type: "ReservedKeyHint"; readonly key: string }
-  | { readonly type: "BlurTextInput" };
+  | { readonly type: "PlaybackEnded" }
+  | { readonly type: "StopRequested" }
+  | { readonly type: "RateChanged"; readonly rateBps: number }
+  | { readonly type: "DispatchCommandDirect"; readonly command: Command }
+  | {
+      readonly type: "DispatchSucceeded";
+      readonly origin: "edit" | "chord-stack" | "dsl" | "preset" | "load";
+      readonly score: ScoreDTO;
+      readonly history: HistoryMeta;
+      readonly diagnostics: readonly LintDiagnostic[];
+      readonly createdEventId?: string;
+      readonly warnings?: readonly MusicXMLWarning[];
+      readonly advanceStripBar?: boolean;
+    }
+  | {
+      readonly type: "DispatchFailed";
+      readonly error: DomainError;
+      readonly dslError?: DslSyntaxError;
+      readonly history?: HistoryMeta;
+    };

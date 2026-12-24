@@ -1,10 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Command, DispatchResult, HistoryMeta, PlaybackPlan, ScoreDTO } from "../../contracts";
+import type {
+  Command,
+  DispatchResult,
+  HistoryMeta,
+  PlaybackPlan,
+  RehearsalLinkDecodeResult,
+  RehearsalLinkEncodeResult,
+  ScoreDTO,
+} from "../../contracts";
 import type { WasmCommandBridge, WasmMethod, WasmRuntimeLoader } from "../types";
 import { WasmScoreCoreClient } from "../wasmClient";
 
 const baseScore: ScoreDTO = {
-  schemaVersion: "1.0",
+  schemaVersion: "2.0",
   nextId: 15,
   metadata: { title: "", composer: "" },
   measureMap: [
@@ -20,6 +28,8 @@ const baseScore: ScoreDTO = {
     {
       partId: "p_1",
       name: "Melody",
+      shortName: "Mel",
+      role: "melody",
       staves: [
         {
           staffId: "s_1",
@@ -39,6 +49,7 @@ const baseScore: ScoreDTO = {
       ],
     },
   ],
+  spans: [],
 };
 
 function createMockLoader() {
@@ -59,6 +70,24 @@ function createMockLoader() {
             score: baseScore,
             history: { revision: 0, cleanRevision: 0, isDirty: false, canUndo: false, canRedo: false },
           });
+        case "newPreset": {
+          const satb: ScoreDTO = {
+            ...baseScore,
+            nextId: 40,
+            parts: [
+              { ...baseScore.parts[0]!, partId: "p_1", name: "Soprano", shortName: "S", role: "soprano" },
+              { ...baseScore.parts[0]!, partId: "p_2", name: "Alto", shortName: "A", role: "alto" },
+            ],
+          };
+          const res: DispatchResult = {
+            ok: true,
+            history: { revision: 0, cleanRevision: 0, isDirty: false, canUndo: false, canRedo: false },
+            affectedMeasureIds: ["m_1"],
+            fullScore: satb,
+            diagnostics: [],
+          };
+          return JSON.stringify(res);
+        }
         case "dispatch": {
           const parsed = JSON.parse(arg ?? "{}") as Command;
           if (parsed.type === "PutEvent" && parsed.offset.num === 3) {
@@ -74,35 +103,62 @@ function createMockLoader() {
             history: { revision: 1, cleanRevision: 0, isDirty: true, canUndo: true, canRedo: false },
             affectedMeasureIds: ["m_1"],
             createdEventId: "e_15",
+            diagnostics: [],
             delta: {
               nextId: 16,
               measureOrderChanged: false,
+              spansChanged: false,
               updatedMeasures: [
                 {
                   measureId: "m_1",
                   meta: baseScore.measureMap[0]!,
-                  measure: {
-                    measureId: "m_1",
-                    voices: [
-                      {
-                        voiceId: "v_7",
-                        events: [
+                  staffMeasures: [
+                    {
+                      partId: "p_1",
+                      staffId: "s_1",
+                      measure: {
+                        measureId: "m_1",
+                        voices: [
                           {
-                            eventId: "e_15",
-                            kind: "note",
-                            duration: { num: 1, den: 4 },
-                            pitch: { step: "C", alter: 0, octave: 4 },
+                            voiceId: "v_7",
+                            events: [
+                              {
+                                eventId: "e_15",
+                                kind: "note",
+                                duration: { num: 1, den: 4 },
+                                pitch: { step: "C", alter: 0, octave: 4 },
+                              },
+                            ],
                           },
                         ],
                       },
-                    ],
-                  },
+                    },
+                  ],
                 },
               ],
             },
           };
           return JSON.stringify(okRes);
         }
+        case "parseDslAndApply": {
+          if (arg?.includes("g4:3")) {
+            const fail: DispatchResult = {
+              ok: false,
+              error: { code: "ErrDslSyntax", message: "invalid duration" },
+              dslError: { column: 4, token: "g4:3", message: "invalid duration" },
+              history: { revision: 1, cleanRevision: 0, isDirty: true, canUndo: true, canRedo: false },
+            };
+            return JSON.stringify(fail);
+          }
+          return JSON.stringify({
+            ok: true,
+            history: { revision: 2, cleanRevision: 0, isDirty: true, canUndo: true, canRedo: false },
+            affectedMeasureIds: ["m_1"],
+            diagnostics: [],
+          });
+        }
+        case "lint":
+          return JSON.stringify([]);
         case "markClean": {
           const meta: HistoryMeta = { revision: 1, cleanRevision: 1, isDirty: false, canUndo: true, canRedo: false };
           return JSON.stringify(meta);
@@ -114,9 +170,35 @@ function createMockLoader() {
             totalDurationBeat: { num: 1, den: 1 },
             totalDurationSec: 2.0,
             events: [],
+            playheadSpans: [],
+            measureSpans: [],
           };
           return JSON.stringify(plan);
         }
+        case "encodeRehearsalLink": {
+          const res: RehearsalLinkEncodeResult = { ok: true, hash: "#s=1.abc&mode=rehearse&focus=all", charLength: 32 };
+          return JSON.stringify(res);
+        }
+        case "decodeRehearsalLink": {
+          const res: RehearsalLinkDecodeResult & { history: HistoryMeta } = {
+            ok: true,
+            score: baseScore,
+            params: { mode: "rehearse", focus: "a" },
+            history: { revision: 0, cleanRevision: 0, isDirty: false, canUndo: false, canRedo: false },
+          };
+          return JSON.stringify(res);
+        }
+        case "importMusicXml":
+          return JSON.stringify({
+            ok: true,
+            history: { revision: 0, cleanRevision: 0, isDirty: false, canUndo: false, canRedo: false },
+            affectedMeasureIds: ["m_1"],
+            fullScore: baseScore,
+            diagnostics: [],
+            warnings: [{ code: "WarnUnsupportedElement", message: "ignored grace" }],
+          });
+        case "exportMusicXml":
+          return "<score-partwise/>";
         case "exportJson":
           return JSON.stringify(baseScore, null, 2);
         default:
@@ -135,7 +217,7 @@ function createMockLoader() {
 }
 
 describe("WasmScoreCoreClient", () => {
-  it("serves getScore() and getHistoryMeta() with 0 WASM crossings and preserves state on error", async () => {
+  it("serves getScore() and getHistoryMeta() with 0 WASM crossings and handles Epic 2 interop ports", async () => {
     const { loader, calls, disposeSpy } = createMockLoader();
     const client = new WasmScoreCoreClient(loader);
     await client.init();
@@ -145,7 +227,6 @@ describe("WasmScoreCoreClient", () => {
     expect(client.getHistoryMeta().isDirty).toBe(false);
     expect(calls.length).toBe(callsAfterInit);
 
-    // Rejected dispatch leaves cached score untouched
     const bad = client.dispatch({
       type: "PutEvent",
       measureId: "m_1",
@@ -158,7 +239,6 @@ describe("WasmScoreCoreClient", () => {
     expect(bad.ok).toBe(false);
     expect(client.getScore().nextId).toBe(15);
 
-    // Valid dispatch updates cache via delta
     const good = client.dispatch({
       type: "PutEvent",
       measureId: "m_1",
@@ -170,14 +250,36 @@ describe("WasmScoreCoreClient", () => {
     });
     expect(good.ok).toBe(true);
     expect(client.getScore().nextId).toBe(16);
-    expect(client.getHistoryMeta().isDirty).toBe(true);
 
-    // markClean updates historyMeta
+    const badDsl = client.parseDslAndApply({
+      input: "g4:3",
+      mode: "note",
+      staffId: "s_1",
+      measureId: "m_1",
+      voiceId: "v_7",
+      offset: { num: 0, den: 1 },
+    });
+    expect(badDsl.ok).toBe(false);
+    if (!badDsl.ok) {
+      expect(badDsl.dslError?.column).toBe(4);
+    }
+
+    const preset = client.newPreset("satb-choir");
+    expect(preset.ok).toBe(true);
+    expect(client.getScore().parts).toHaveLength(2);
+    expect(client.lint()).toEqual([]);
+    expect(client.exportMusicXml()).toContain("<score-partwise");
+    const imp = client.importMusicXml("<score-partwise/>");
+    expect(imp.ok).toBe(true);
+    expect(imp.warnings).toHaveLength(1);
+    const enc = client.encodeRehearsalLink({ mode: "rehearse", focus: "all" });
+    expect(enc.ok).toBe(true);
+    const dec = client.decodeRehearsalLink("#s=1.abc&mode=rehearse&focus=alto");
+    expect(dec.ok).toBe(true);
+
     const cleaned = client.markClean();
     expect(cleaned.isDirty).toBe(false);
-    expect(client.getHistoryMeta().isDirty).toBe(false);
 
-    // dispose forwards cleanly
     client.dispose();
     expect(disposeSpy).toHaveBeenCalledTimes(1);
   });

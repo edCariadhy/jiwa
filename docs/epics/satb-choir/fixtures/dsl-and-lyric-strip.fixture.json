@@ -1,0 +1,67 @@
+{
+  "fixtureId": "dsl-and-lyric-strip",
+  "linkedAC": ["AC-10"],
+  "description": "Pure-Go Mini-DSL & Lyric Strip deterministic parsing, atomic Patch compilation, tied-continuation lyric skipping, and syntax-error zero-mutation vectors.",
+  "noteDslCases": [
+    {
+      "id": "abs_pitch_with_sticky_dur_and_barline",
+      "input": "g4:8 g | a:4 b:4.",
+      "keySignature": { "fifths": 0, "mode": "major" },
+      "expectedTokens": [
+        { "pitch": "G4", "duration": { "num": 1, "den": 8 }, "barOffset": 0 },
+        { "pitch": "G4", "duration": { "num": 1, "den": 8 }, "barOffset": 0 },
+        { "barlineAdvance": true, "autoRestFill": true },
+        { "pitch": "A4", "duration": { "num": 1, "den": 4 }, "barOffset": 1 },
+        { "pitch": "B4", "duration": { "num": 3, "den": 8 }, "barOffset": 1 }
+      ],
+      "expectedUndoSteps": 1
+    },
+    {
+      "id": "scale_degrees_in_eb_major_with_dynamic_and_tie",
+      "input": "@mf 3:2~ 3:4 r:4",
+      "keySignature": { "fifths": -3, "mode": "major" },
+      "expectedEvents": [
+        { "kind": "note", "pitch": "G4", "midi": 67, "duration": { "num": 1, "den": 2 }, "dynamic": "mf", "tieStart": true },
+        { "kind": "note", "pitch": "G4", "midi": 67, "duration": { "num": 1, "den": 4 }, "tieStop": true },
+        { "kind": "rest", "duration": { "num": 1, "den": 4 } }
+      ]
+    }
+  ],
+  "lyricStripCases": [
+    {
+      "id": "skips_rests_and_tied_continuations",
+      "input": "L: A-bide with me;",
+      "targetEvents": [
+        { "id": "e1", "kind": "note", "tieStop": false },
+        { "id": "e2", "kind": "rest" },
+        { "id": "e3", "kind": "note", "tieStop": true },
+        { "id": "e4", "kind": "note", "tieStop": false },
+        { "id": "e5", "kind": "note", "tieStop": false },
+        { "id": "e6", "kind": "note", "tieStop": false }
+      ],
+      "expectedAssignments": {
+        "e1": { "text": "A", "syllabic": "begin" },
+        "e2": null,
+        "e3": null,
+        "e4": { "text": "bide", "syllabic": "end" },
+        "e5": { "text": "with", "syllabic": "single" },
+        "e6": { "text": "me;", "syllabic": "single" }
+      },
+      "expectedUndoSteps": 1
+    }
+  ],
+  "invalidCases": [
+    {
+      "id": "invalid_duration_token",
+      "input": "g4:3 a4:4",
+      "expectedError": { "column": 4, "token": "g4:3" },
+      "expectedAstMutation": false
+    },
+    {
+      "id": "invalid_dynamic_token",
+      "input": "@fff c4:4",
+      "expectedError": { "column": 1, "token": "@fff" },
+      "expectedAstMutation": false
+    }
+  ]
+}

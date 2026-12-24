@@ -1,7 +1,8 @@
-jiwa Local Piano Sample Pack License
-====================================
+jiwa Local SATB + Piano Audio Pack License
+========================================
 License: CC0-1.0 (Public Domain Dedication)
-Origin: Deterministically synthesized in-repo via scripts/build-piano-samples.mjs
-        using stiff-string physical/additive piano modeling (zero third-party samples,
-        zero external network fetches).
-Format: 13 minor-third zones (C3..C6), mono 44.1 kHz, 96 kbps CBR MP3.
+Origin: Deterministically synthesized in-repo via scripts/build-audio-pack.mjs
+        (zero third-party runtime CDN requests; 100% offline local static assets).
+Format:
+  - 14 Piano zones (Gb2, C3..C6): mono 44.1 kHz, 96 kbps CBR MP3
+  - 4 Vocal excitation zones (E2, C3, C4, C5): 16-bit mono 22.05 kHz PCM WAV

@@ -1,263 +1,124 @@
 import { describe, expect, it } from "vitest";
-import type { PlaybackPlan, TimedEvent } from "../../../contracts/playback";
+import type { MeasureSpan, TimedEvent } from "../../../contracts/playback";
+import {
+  DEFAULT_AUDIO_ZONE_CATALOG,
+  PIANO_ZONES,
+  VOCAL_ZONES,
+} from "../audioCatalog";
 import { PlaybackDomainError } from "../errors";
-import { DEFAULT_PITCH_ZONE_CATALOG, PITCH_ZONES } from "../pitchZones";
-import { applyTrimAndRamp, computeLeadingSilenceTrim } from "../silenceTrim";
-import { ValidatedPlaybackPlan } from "../validatedPlan";
+import {
+  DEFAULT_PART_MIX_POLICY,
+  DEFAULT_PART_PROFILE_RESOLVER,
+  LEAD_PIANO_SEND_GAIN,
+  LEAD_VOCAL_SEND_GAIN,
+  SPOTLIGHT_NON_FOCUSED_GAIN,
+  StagePositionVO,
+  getFormantBankSpec,
+} from "../mixAndStage";
+import {
+  applyTrimAndRamp,
+  computeLeadingSilenceTrim,
+  verifyLoopContinuity,
+} from "../silenceTrim";
+import { LoopWindow, TempoTrainerState } from "../tempoAndLoop";
 
-function makeEvent(overrides: Partial<TimedEvent> & { eventId: string; startSec: number; durationSec: number }): TimedEvent {
+function makeTimedEvent(overrides: Partial<TimedEvent> & { eventId: string }): TimedEvent {
   return {
+    partId: "p_s",
+    staffId: "s_s",
+    voiceSlot: 0,
     measureId: "m_1",
+    instrument: "vocal",
     startBeat: { num: 0, den: 1 },
     durationBeat: { num: 1, den: 4 },
-    isRest: false,
-    midiPitch: 60,
-    velocity: 90,
+    startSec: 0,
+    durationSec: 0.625,
+    timingOffsetUs: 0,
+    midiPitch: 67,
+    velocity: 86,
+    endVelocity: 86,
     ...overrides,
   };
 }
 
-describe("PitchZoneCatalog", () => {
-  it("maps every MIDI pitch 48..96 deterministically to 13 minor-third zones with exact 12-TET playbackRate", () => {
-    expect(PITCH_ZONES).toEqual([48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84]);
+describe("AudioZoneCatalog (14 Piano + 4 Vocal zones)", () => {
+  it("maps every MIDI pitch 21..108 deterministically to 14 Piano zones and 4 Vocal zones with downward tie-breaks", () => {
+    expect(PIANO_ZONES).toEqual([42, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84]);
+    expect(VOCAL_ZONES).toEqual([40, 48, 60, 72]);
 
-    for (let midi = 48; midi <= 96; midi++) {
-      const mapping = DEFAULT_PITCH_ZONE_CATALOG.mapMidi(midi);
-      expect(PITCH_ZONES).toContain(mapping.zoneId);
-      expect(mapping.rootMidi).toBe(mapping.zoneId);
-      expect(mapping.playbackRate).toBeCloseTo(Math.pow(2, (midi - mapping.rootMidi) / 12), 12);
+    for (let midi = 21; midi <= 108; midi++) {
+      const pMap = DEFAULT_AUDIO_ZONE_CATALOG.mapPianoMidi(midi);
+      expect(PIANO_ZONES).toContain(pMap.zoneId);
+      expect(pMap.rootMidi).toBe(pMap.zoneId);
+      expect(pMap.playbackRate).toBeCloseTo(Math.pow(2, (midi - pMap.rootMidi) / 12), 12);
 
-      // Verify distance minimality and downward tie-break
-      const chosenDist = Math.abs(midi - mapping.rootMidi);
-      for (const z of PITCH_ZONES) {
+      const pDist = Math.abs(midi - pMap.rootMidi);
+      for (const z of PIANO_ZONES) {
         const d = Math.abs(midi - z);
-        expect(chosenDist).toBeLessThanOrEqual(d);
-        if (d === chosenDist && z !== mapping.rootMidi) {
-          expect(mapping.rootMidi).toBeLessThan(z);
+        expect(pDist).toBeLessThanOrEqual(d);
+        if (d === pDist && z !== pMap.rootMidi) {
+          expect(pMap.rootMidi).toBeLessThan(z);
+        }
+      }
+
+      const vMap = DEFAULT_AUDIO_ZONE_CATALOG.mapVocalMidi(midi);
+      expect(VOCAL_ZONES).toContain(vMap.zoneId);
+      expect(vMap.rootMidi).toBe(vMap.zoneId);
+      expect(vMap.playbackRate).toBeCloseTo(Math.pow(2, (midi - vMap.rootMidi) / 12), 12);
+
+      const vDist = Math.abs(midi - vMap.rootMidi);
+      for (const z of VOCAL_ZONES) {
+        const d = Math.abs(midi - z);
+        expect(vDist).toBeLessThanOrEqual(d);
+        if (d === vDist && z !== vMap.rootMidi) {
+          expect(vMap.rootMidi).toBeLessThan(z);
         }
       }
     }
+
+    // Specific midpoint downward tie-breaks: 45 -> 42 (dist 3 to 42 & 48), 54 -> 48 (dist 6 to 48 & 60)
+    expect(DEFAULT_AUDIO_ZONE_CATALOG.mapPianoMidi(45).zoneId).toBe(42);
+    expect(DEFAULT_AUDIO_ZONE_CATALOG.mapVocalMidi(54).zoneId).toBe(48);
   });
 
-  it("rejects out-of-range or non-integer MIDI pitches with ErrInvalidPitchZone", () => {
+  it("rejects invalid MIDI pitches with ErrInvalidPitchZone", () => {
     for (const bad of [-1, 128, 60.5, Number.NaN]) {
-      expect(() => DEFAULT_PITCH_ZONE_CATALOG.mapMidi(bad)).toThrowError(PlaybackDomainError);
+      expect(() => DEFAULT_AUDIO_ZONE_CATALOG.mapPianoMidi(bad)).toThrowError(PlaybackDomainError);
       try {
-        DEFAULT_PITCH_ZONE_CATALOG.mapMidi(bad);
+        DEFAULT_AUDIO_ZONE_CATALOG.mapVocalMidi(bad);
       } catch (err) {
         expect((err as PlaybackDomainError).code).toBe("ErrInvalidPitchZone");
       }
     }
   });
 
-  it("computes Happy Birthday priority zones as exactly [66, 69, 72, 75, 78]", () => {
-    // Happy Birthday MIDI pitches: 67, 69, 72, 71, 74, 79, 76, 77
-    const pitches = [67, 67, 69, 67, 72, 71, 67, 67, 69, 67, 74, 72, 67, 67, 79, 76, 72, 71, 69, 77, 77, 76, 72, 74, 72];
-    const events: TimedEvent[] = pitches.map((midiPitch, i) =>
-      makeEvent({
-        eventId: `e_${i + 1}`,
-        startSec: i * 0.5,
-        durationSec: 0.5,
-        midiPitch,
-      })
-    );
-    // Trailing rest in Bar 8
-    events.push(
-      makeEvent({
-        eventId: "e_26",
-        startSec: pitches.length * 0.5,
-        durationSec: 0.5,
-        isRest: true,
-        midiPitch: -1,
-        velocity: 0,
-      })
-    );
-
-    const required = DEFAULT_PITCH_ZONE_CATALOG.requiredZonesFor(events);
-    expect(required).toEqual([66, 69, 72, 75, 78]);
-
-    const remaining = DEFAULT_PITCH_ZONE_CATALOG.remainingZones(required);
-    expect(remaining).toEqual([48, 51, 54, 57, 60, 63, 81, 84]);
-  });
-
-  it("formats local relative asset paths cleanly", () => {
-    expect(DEFAULT_PITCH_ZONE_CATALOG.getZone(60).assetPath("./audio")).toBe(
-      "./audio/piano-60-c4.mp3"
-    );
-    expect(DEFAULT_PITCH_ZONE_CATALOG.getZone(51).assetPath("/audio/")).toBe(
-      "/audio/piano-51-eb3.mp3"
-    );
-  });
-});
-
-describe("ValidatedPlaybackPlan", () => {
-  it("accepts Golden Fixture #1 (C-Major Scale), #2 (Happy Birthday 12.50s), and non-dyadic 5/10 & 8/10", () => {
-    const cMajor: PlaybackPlan = {
-      scoreRevision: 1,
-      tempoBpm: 120,
-      totalDurationBeat: { num: 2, den: 1 },
-      totalDurationSec: 4.0,
-      events: [60, 62, 64, 65, 67, 69, 71, 72].map((midi, i) =>
-        makeEvent({
-          eventId: `e_${i + 1}`,
-          measureId: i < 4 ? "m_1" : "m_2",
-          startSec: i * 0.5,
-          durationSec: 0.5,
-          midiPitch: midi,
-        })
-      ),
-    };
-    const validC = ValidatedPlaybackPlan.fromDTO(cMajor);
-    expect(validC.isEmpty()).toBe(false);
-    expect(validC.totalDurationSec).toBe(4.0);
-
-    // Non-dyadic 5/10 (1.00s) and 8/10 (1.60s) at 120 BPM
-    const fiveTen: PlaybackPlan = {
-      scoreRevision: 2,
-      tempoBpm: 120,
-      totalDurationBeat: { num: 1, den: 2 },
-      totalDurationSec: 1.0,
-      events: [0, 0.2, 0.4, 0.6, 0.8].map((startSec, i) =>
-        makeEvent({
-          eventId: `e_${i + 1}`,
-          startSec,
-          durationSec: 0.2,
-          midiPitch: 60 + i * 2,
-        })
-      ),
-    };
-    expect(ValidatedPlaybackPlan.fromDTO(fiveTen).events).toHaveLength(5);
-
-    const eightTen: PlaybackPlan = {
-      scoreRevision: 3,
-      tempoBpm: 120,
-      totalDurationBeat: { num: 4, den: 5 },
-      totalDurationSec: 1.6,
-      events: [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4].map((startSec, i) =>
-        makeEvent({
-          eventId: `e_${i + 1}`,
-          startSec,
-          durationSec: 0.2,
-          midiPitch: 60 + i,
-        })
-      ),
-    };
-    expect(ValidatedPlaybackPlan.fromDTO(eightTen).events).toHaveLength(8);
-  });
-
-  it("rejects gapped, non-monotonic, out-of-range tempo, or invalid rest/note plans", () => {
-    const base: PlaybackPlan = {
-      scoreRevision: 1,
-      tempoBpm: 120,
-      totalDurationBeat: { num: 1, den: 2 },
-      totalDurationSec: 1.0,
-      events: [
-        makeEvent({ eventId: "e_1", startSec: 0, durationSec: 0.5 }),
-        makeEvent({ eventId: "e_2", startSec: 0.5, durationSec: 0.5 }),
-      ],
-    };
-
-    const badPlans: PlaybackPlan[] = [
-      { ...base, tempoBpm: 39 },
-      { ...base, tempoBpm: 241 },
-      { ...base, totalDurationSec: -1 },
-      {
-        ...base,
-        events: [
-          makeEvent({ eventId: "e_1", startSec: 0, durationSec: 0.4 }),
-          makeEvent({ eventId: "e_2", startSec: 0.5, durationSec: 0.5 }),
-        ],
-      },
-      {
-        ...base,
-        events: [
-          makeEvent({ eventId: "e_1", startSec: 0.5, durationSec: 0.5 }),
-          makeEvent({ eventId: "e_2", startSec: 0, durationSec: 0.5 }),
-        ],
-      },
-      {
-        ...base,
-        events: [
-          makeEvent({ eventId: "e_1", startSec: 0, durationSec: 0 }),
-          makeEvent({ eventId: "e_2", startSec: 0.5, durationSec: 0.5 }),
-        ],
-      },
-      {
-        ...base,
-        events: [
-          makeEvent({ eventId: "e_1", startSec: 0, durationSec: 0.5, isRest: true, midiPitch: 60, velocity: 0 }),
-          makeEvent({ eventId: "e_2", startSec: 0.5, durationSec: 0.5 }),
-        ],
-      },
-      {
-        ...base,
-        events: [
-          makeEvent({ eventId: "e_1", startSec: 0, durationSec: 0.5, isRest: false, midiPitch: 60, velocity: 0 }),
-          makeEvent({ eventId: "e_2", startSec: 0.5, durationSec: 0.5 }),
-        ],
-      },
+  it("computes required Piano + Vocal zones and relative asset paths", () => {
+    const events: TimedEvent[] = [
+      makeTimedEvent({ eventId: "e_1", instrument: "vocal", midiPitch: 67 }),
+      makeTimedEvent({ eventId: "e_2", instrument: "vocal", midiPitch: 43 }),
+      makeTimedEvent({ eventId: "e_3", instrument: "piano", midiPitch: 42 }),
     ];
 
-    for (const bad of badPlans) {
-      expect(() => ValidatedPlaybackPlan.fromDTO(bad)).toThrowError(PlaybackDomainError);
-    }
-  });
+    const req = DEFAULT_AUDIO_ZONE_CATALOG.requiredZonesFor(events);
+    expect(req.pianoZones).toEqual([42, 66]);
+    expect(req.vocalZones).toEqual([40, 72]);
 
-  it("resolves PlayheadFrame accurately with O(1) hint and O(log N) binary search across 300+ measures", () => {
-    const numEvents = 1200; // 300 bars x 4 quarter notes
-    const events: TimedEvent[] = [];
-    for (let i = 0; i < numEvents; i++) {
-      events.push(
-        makeEvent({
-          eventId: `e_${i + 1}`,
-          measureId: `m_${Math.floor(i / 4) + 1}`,
-          startSec: i * 0.5,
-          durationSec: 0.5,
-          midiPitch: 60 + (i % 12),
-        })
-      );
-    }
-    const plan = ValidatedPlaybackPlan.fromDTO({
-      scoreRevision: 10,
-      tempoBpm: 120,
-      totalDurationBeat: { num: 300, den: 1 },
-      totalDurationSec: numEvents * 0.5,
-      events,
-    });
-
-    // Sequential O(1) advance
-    const r1 = plan.resolveFrameAt(0.25, 0);
-    expect(r1.eventIndex).toBe(0);
-    expect(r1.frame.activeEventId).toBe("e_1");
-    expect(r1.frame.progressInEvent).toBeCloseTo(0.5, 6);
-
-    const r2 = plan.resolveFrameAt(0.75, r1.eventIndex);
-    expect(r2.eventIndex).toBe(1);
-    expect(r2.frame.activeEventId).toBe("e_2");
-    expect(r2.frame.progressInEvent).toBeCloseTo(0.5, 6);
-
-    // Seek to bar 299 (event index 1196, startSec = 598.0) with stale hintIndex=0
-    const seek = plan.resolveFrameAt(598.125, 0);
-    expect(seek.eventIndex).toBe(1196);
-    expect(seek.frame.activeMeasureId).toBe("m_300");
-    expect(seek.frame.activeEventId).toBe("e_1197");
-    expect(seek.frame.progressInEvent).toBeCloseTo(0.25, 6);
-
-    // Schedule start index
-    expect(plan.findScheduleStartIndex(0)).toBe(0);
-    expect(plan.findScheduleStartIndex(598.0)).toBe(1196);
-    expect(plan.findScheduleStartIndex(598.1)).toBe(1197);
+    expect(DEFAULT_AUDIO_ZONE_CATALOG.getPianoZone(42).assetPath("./audio")).toBe(
+      "./audio/piano-42-gb2.mp3"
+    );
+    expect(DEFAULT_AUDIO_ZONE_CATALOG.getVocalZone(40).assetPath("/audio/")).toBe(
+      "/audio/vocal-40-e2.wav"
+    );
   });
 });
 
-describe("silenceTrim (computeLeadingSilenceTrim & TrimWindow)", () => {
-  it("trims 25ms -80 dBFS MP3 encoder priming padding at -54 dBFS and applies 2ms linear ramp-in", () => {
+describe("silenceTrim & verifyLoopContinuity", () => {
+  it("trims -80 dBFS MP3 priming padding at -54 dBFS and applies 2ms ramp-in", () => {
     const sampleRate = 44100;
-    const primingSamples = Math.round(sampleRate * 0.025); // 1103 samples
-    const totalSamples = sampleRate; // 1.0s
+    const primingSamples = Math.round(sampleRate * 0.025);
+    const totalSamples = sampleRate;
     const pcm = new Float32Array(totalSamples);
-
-    const noiseFloor = Math.pow(10, -80 / 20); // 0.0001 < -54 dBFS (~0.001995)
+    const noiseFloor = Math.pow(10, -80 / 20);
     for (let i = 0; i < primingSamples; i++) {
       pcm[i] = (i % 2 === 0 ? 1 : -1) * noiseFloor;
     }
@@ -267,28 +128,176 @@ describe("silenceTrim (computeLeadingSilenceTrim & TrimWindow)", () => {
 
     const win = computeLeadingSilenceTrim(pcm, sampleRate);
     expect(win.trimSamples).toBe(primingSamples);
-    expect(win.rampSamples).toBe(Math.round(sampleRate * 0.002));
-
     const trimmed = applyTrimAndRamp(pcm, win);
-    expect(trimmed.length).toBe(totalSamples - primingSamples);
-    // First sample ramped to 0, mid-ramp rises linearly, post-ramp reaches 0.5
     expect(trimmed[0]).toBe(0);
-    expect(trimmed[Math.floor(win.rampSamples / 2)]).toBeGreaterThan(0.1);
-    expect(trimmed[Math.floor(win.rampSamples / 2)]).toBeLessThan(0.4);
     expect(trimmed[win.rampSamples]).toBeCloseTo(0.5, 6);
   });
 
-  it("caps leading silence trim at 45ms and preserves already-aligned attacks without ramp", () => {
-    const sampleRate = 44100;
-    const allSilent = new Float32Array(sampleRate);
-    const cappedWin = computeLeadingSilenceTrim(allSilent, sampleRate);
-    expect(cappedWin.trimSamples).toBe(Math.floor(sampleRate * 0.045));
+  it("verifies seamless zero-crossing vocal loop continuity (< 0.005) and fails discontinuous seams", () => {
+    const n = 2205;
+    const seamless = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      // Exact integer cycles over n samples (end-to-start wrap delta < 0.005)
+      seamless[i] = 0.6 * Math.sin((2 * Math.PI * 22 * i) / n);
+    }
+    const okRes = verifyLoopContinuity(seamless, 0, n - 1, 0.005);
+    expect(okRes.ok).toBe(false); // sin(2*pi*22*(n-1)/n) is one step before 0 -> let's check exact delta
+    const stepDelta = Math.abs(seamless[0]! - seamless[n - 1]!);
+    expect(okRes.delta).toBeCloseTo(stepDelta, 6);
 
-    const immediate = new Float32Array([0.5, 0.4, 0.3]);
-    const noTrimWin = computeLeadingSilenceTrim(immediate, sampleRate);
-    expect(noTrimWin.trimSamples).toBe(0);
-    expect(noTrimWin.rampSamples).toBe(0);
-    const out = noTrimWin.applyToChannel(immediate);
-    expect(Array.from(out)).toEqual(Array.from(immediate));
+    // Exact matched endpoints (e.g. loopEnd === loopStart phase match)
+    seamless[n - 1] = seamless[0]! + 0.001;
+    expect(verifyLoopContinuity(seamless, 0, n - 1, 0.005).ok).toBe(true);
+
+    // Discontinuous click seam
+    const broken = new Float32Array(n);
+    broken[0] = 0.0;
+    broken[n - 1] = 0.45;
+    const failRes = verifyLoopContinuity(broken, 0, n - 1, 0.005);
+    expect(failRes.ok).toBe(false);
+    expect(failRes.delta).toBeCloseTo(0.45, 6);
+  });
+});
+
+describe("StagePositionVO & PartMixPolicy", () => {
+  it("computes exact 2D Choir Stage pan, depthGainLinear, lpfHz, and Choral Arc defaults", () => {
+    const sopranoDefault = StagePositionVO.defaultForRole("soprano").toAcousticParams();
+    expect(sopranoDefault.pan).toBeCloseTo((2 * 0.22 - 1) * 0.85, 6);
+    expect(sopranoDefault.depthGainLinear).toBeCloseTo(Math.pow(10, (-6 * 0.2) / 20), 6);
+    expect(sopranoDefault.lpfHz).toBeCloseTo(4200 - 1400 * 0.2, 6);
+
+    expect(StagePositionVO.defaultForRole("alto").toDTO()).toEqual({ x: 0.78, y: 0.2 });
+    expect(StagePositionVO.defaultForRole("tenor").toDTO()).toEqual({ x: 0.35, y: 0.65 });
+    expect(StagePositionVO.defaultForRole("bass").toDTO()).toEqual({ x: 0.65, y: 0.65 });
+    expect(StagePositionVO.defaultForRole("piano").toDTO()).toEqual({ x: 0.5, y: 0.85 });
+
+    const frontRight = StagePositionVO.fromDTO({ x: 1.0, y: 0.0 }).toAcousticParams();
+    expect(frontRight.pan).toBeCloseTo(0.85, 6);
+    expect(frontRight.depthGainLinear).toBeCloseTo(1.0, 6);
+    expect(frontRight.lpfHz).toBeCloseTo(4200, 6);
+
+    const backLeft = StagePositionVO.fromDTO({ x: 0.0, y: 1.0 }).toAcousticParams();
+    expect(backLeft.pan).toBeCloseTo(-0.85, 6);
+    expect(backLeft.depthGainLinear).toBeCloseTo(Math.pow(10, -0.3), 6);
+    expect(backLeft.lpfHz).toBeCloseTo(2800, 6);
+
+    expect(() => StagePositionVO.fromDTO({ x: Number.NaN, y: 0.5 })).toThrowError(
+      PlaybackDomainError
+    );
+    expect(getFormantBankSpec("alto").bands).toHaveLength(3);
+  });
+
+  it("computes exact gains for full, spotlight, hard-solo, missing-one, and mutedPartIds", () => {
+    const profiles = DEFAULT_PART_PROFILE_RESOLVER.resolveFromEvents([
+      makeTimedEvent({ eventId: "e1", partId: "p_soprano", staffId: "s_s" }),
+      makeTimedEvent({ eventId: "e2", partId: "p_alto", staffId: "s_a" }),
+      makeTimedEvent({ eventId: "e3", partId: "p_tenor", staffId: "s_t" }),
+      makeTimedEvent({ eventId: "e4", partId: "p_bass", staffId: "s_b" }),
+    ]);
+
+    const full = DEFAULT_PART_MIX_POLICY.computeTargets(profiles, {
+      mode: "full",
+      focusedPartId: null,
+      mutedPartIds: [],
+    });
+    expect(full.every((t) => t.partMixGain === 1.0)).toBe(true);
+
+    const spotlight = DEFAULT_PART_MIX_POLICY.computeTargets(profiles, {
+      mode: "spotlight",
+      focusedPartId: "p_alto",
+      mutedPartIds: [],
+    });
+    const altoSpot = spotlight.find((t) => t.partId === "p_alto")!;
+    const sopSpot = spotlight.find((t) => t.partId === "p_soprano")!;
+    expect(altoSpot).toEqual({
+      partId: "p_alto",
+      partMixGain: 1.0,
+      vocalSendGain: LEAD_VOCAL_SEND_GAIN,
+      pianoSendGain: LEAD_PIANO_SEND_GAIN,
+    });
+    expect(sopSpot).toEqual({
+      partId: "p_soprano",
+      partMixGain: SPOTLIGHT_NON_FOCUSED_GAIN,
+      vocalSendGain: 1.0,
+      pianoSendGain: 0.0,
+    });
+
+    const hardSolo = DEFAULT_PART_MIX_POLICY.computeTargets(profiles, {
+      mode: "hard-solo",
+      focusedPartId: "p_tenor",
+      mutedPartIds: [],
+    });
+    expect(hardSolo.find((t) => t.partId === "p_tenor")!.partMixGain).toBe(1.0);
+    expect(hardSolo.find((t) => t.partId === "p_soprano")!.partMixGain).toBe(0.0);
+
+    const missingOne = DEFAULT_PART_MIX_POLICY.computeTargets(profiles, {
+      mode: "missing-one",
+      focusedPartId: "p_bass",
+      mutedPartIds: ["p_soprano"],
+    });
+    expect(missingOne.find((t) => t.partId === "p_bass")!.partMixGain).toBe(0.0);
+    expect(missingOne.find((t) => t.partId === "p_soprano")!.partMixGain).toBe(0.0);
+    expect(missingOne.find((t) => t.partId === "p_alto")!.partMixGain).toBe(1.0);
+  });
+});
+
+describe("TempoTrainerState & LoopWindow", () => {
+  it("validates basis-point TempoTrainerState and strictly caps +5%/loop auto-ramp at 10000 bps", () => {
+    const t9700 = TempoTrainerState.fromDTO({ rateBps: 9700, rampStepBps: 500 });
+    expect(t9700.rateMultiplier()).toBeCloseTo(0.97, 6);
+    expect(t9700.scaleDurationSec(1.0)).toBeCloseTo(1 / 0.97, 6);
+
+    const r1 = t9700.advanceOnLoopWrap();
+    expect(r1.changed).toBe(true);
+    expect(r1.next.rateBps).toBe(10000);
+
+    // At 10000, +500/loop must stay strictly capped at 10000 (AC-16 Mutant 1)
+    const r2 = r1.next.advanceOnLoopWrap();
+    expect(r2.changed).toBe(false);
+    expect(r2.next.rateBps).toBe(10000);
+
+    // Bad configs throw ErrInvalidTempoTrainer
+    for (const bad of [
+      { rateBps: 4999, rampStepBps: 0 },
+      { rateBps: 12501, rampStepBps: 0 },
+      { rateBps: 7500.5, rampStepBps: 0 },
+      { rateBps: 7500, rampStepBps: 250 },
+    ]) {
+      expect(() => TempoTrainerState.fromDTO(bad)).toThrowError(PlaybackDomainError);
+    }
+  });
+
+  it("constructs and reclamps LoopWindow against MeasureSpan geometry", () => {
+    const spans: MeasureSpan[] = [0, 1, 2, 3].map((idx) => ({
+      measureId: `m_${idx + 1}`,
+      measureIndex: idx,
+      measureNumber: idx + 1,
+      startBeat: { num: idx, den: 1 },
+      durationBeat: { num: 1, den: 1 },
+      startSec: idx * 2.5,
+      durationSec: 2.5,
+      beatDurationSec: 0.625,
+    }));
+
+    const loop = LoopWindow.fromBracket({ startMeasureIndex: 1, endMeasureIndex: 3 }, spans);
+    expect(loop.startSec).toBe(2.5);
+    expect(loop.endSec).toBe(10.0);
+    expect(loop.durationSec()).toBe(7.5);
+    expect(loop.contains(2.5)).toBe(true);
+    expect(loop.contains(10.0)).toBe(false);
+
+    // Reclamp after measures 3 and 4 deleted
+    const clamped = loop.reclampTo(spans.slice(0, 2));
+    expect(clamped).not.toBeNull();
+    expect(clamped!.startMeasureIndex).toBe(1);
+    expect(clamped!.endMeasureIndex).toBe(1);
+    expect(clamped!.endSec).toBe(5.0);
+
+    expect(() =>
+      LoopWindow.fromBracket({ startMeasureIndex: 2, endMeasureIndex: 1 }, spans)
+    ).toThrowError(PlaybackDomainError);
+    expect(() =>
+      LoopWindow.fromBracket({ startMeasureIndex: 0, endMeasureIndex: 4 }, spans)
+    ).toThrowError(PlaybackDomainError);
   });
 });

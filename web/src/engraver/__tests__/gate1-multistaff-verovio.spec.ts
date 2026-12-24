@@ -1,0 +1,679 @@
+import { readFileSync } from "node:fs";
+import { createServer as createHttpServer, type Server } from "node:http";
+import { dirname, extname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+import { build as esbuild } from "esbuild";
+import type {
+  ClefKind,
+  DynamicLevel,
+  EventDTO,
+  LyricDTO,
+  MeasureDTO,
+  MeasureMetaDTO,
+  PartDTO,
+  PartRole,
+  Pitch,
+  PitchStep,
+  ScoreDTO,
+  SpanDTO,
+} from "../../contracts/score";
+
+const THIS_DIR = dirname(fileURLToPath(import.meta.url));
+const WEB_ROOT = resolve(THIS_DIR, "../../..");
+const SATB_FIXTURES_DIR = resolve(WEB_ROOT, "../docs/epics/satb-choir/fixtures");
+
+function parsePitchToken(token: string, alterOverride?: number): Pitch {
+  const m = /^([A-G])([b#]?)(-?\d+)$/.exec(token);
+  if (!m) throw new Error(`Invalid pitch token: ${token}`);
+  const step = m[1]! as PitchStep;
+  const acc = m[2]!;
+  const octave = Number(m[3]!);
+  const alter = alterOverride !== undefined ? alterOverride : acc === "b" ? -1 : acc === "#" ? 1 : 0;
+  return { step, alter: alter as Pitch["alter"], octave };
+}
+
+function buildAbideWithMeScore(): { score: ScoreDTO; tenorBar4ContId: string } {
+  const raw = JSON.parse(
+    readFileSync(resolve(SATB_FIXTURES_DIR, "abide-with-me-satb.fixture.json"), "utf8")
+  ) as {
+    setup: {
+      title: string;
+      composer: string;
+      keySignature: { fifths: number; mode: "major" | "minor" };
+      timeSignature: { beats: number; beatType: number };
+      tempo: { beatUnit: { num: number; den: number }; bpm: number };
+      parts: Array<{ id: string; name: string; shortName: string; role: PartRole; clef: ClefKind }>;
+    };
+    bars: Array<{
+      bar: number;
+      dynamics?: Array<{ beat: { num: number; den: number }; mark: DynamicLevel }>;
+      lyrics?: Array<{
+        offset: { num: number; den: number };
+        text: string;
+        syllabic: "single" | "begin" | "middle" | "end";
+      }>;
+      voices: Record<
+        string,
+        Array<{
+          kind: "note" | "rest";
+          pitch?: string;
+          alter?: number;
+          offset: { num: number; den: number };
+          duration: { num: number; den: number };
+          slur?: "start" | "end";
+          tieStart?: boolean;
+          tieStop?: boolean;
+        }>
+      >;
+    }>;
+  };
+
+  let id = 1;
+  const mint = (prefix: string) => `${prefix}_${id++}`;
+  const measureMap: MeasureMetaDTO[] = raw.bars.map((bar, i) => ({
+    measureId: `m_${bar.bar}`,
+    index: i,
+    ...(i === 0
+      ? {
+          timeSignature: raw.setup.timeSignature,
+          keySignature: raw.setup.keySignature,
+          tempo: raw.setup.tempo,
+        }
+      : {}),
+  }));
+
+  const spans: SpanDTO[] = [];
+  let tenorBar4ContId = "";
+
+  const parts: PartDTO[] = raw.setup.parts.map((partSpec) => {
+    const partId = `p_${partSpec.id}`;
+    const staffId = `s_${partSpec.id}`;
+    let openSlurStartId: string | null = null;
+    let openTieStartId: string | null = null;
+
+    const measures: MeasureDTO[] = raw.bars.map((bar, barIdx) => {
+      const measureId = measureMap[barIdx]!.measureId;
+      const barEvents = bar.voices[partSpec.id]!;
+      const events: EventDTO[] = barEvents.map((ev, evIdx) => {
+        const eventId = `e_${partSpec.id}_${bar.bar}_${evIdx}`;
+        if (ev.kind === "rest") {
+          return { eventId, kind: "rest", duration: ev.duration };
+        }
+        const pitch = parsePitchToken(ev.pitch!, ev.alter);
+        if (partSpec.id === "tenor" && bar.bar === 4 && evIdx === 1) {
+          tenorBar4ContId = eventId;
+        }
+        if (ev.slur === "start") {
+          openSlurStartId = eventId;
+        } else if (ev.slur === "end" && openSlurStartId) {
+          spans.push({
+            spanId: mint("sl"),
+            kind: "slur",
+            staffId,
+            voiceSlot: 0,
+            startEventId: openSlurStartId,
+            endEventId: eventId,
+          });
+          openSlurStartId = null;
+        }
+        if (ev.tieStart) {
+          openTieStartId = eventId;
+        } else if (ev.tieStop && openTieStartId) {
+          spans.push({
+            spanId: mint("t"),
+            kind: "tie",
+            staffId,
+            voiceSlot: 0,
+            startEventId: openTieStartId,
+            endEventId: eventId,
+          });
+          openTieStartId = null;
+        }
+
+        const matchedLyric = bar.lyrics?.find(
+          (l) => l.offset.num === ev.offset.num && l.offset.den === ev.offset.den
+        );
+        const lyrics: LyricDTO[] | undefined = matchedLyric
+          ? [{ verse: 1, text: matchedLyric.text, syllabic: matchedLyric.syllabic }]
+          : undefined;
+        return {
+          eventId,
+          kind: "note",
+          duration: ev.duration,
+          pitch,
+          ...(lyrics ? { lyrics } : {}),
+        };
+      });
+
+      if (partSpec.id === "soprano" && bar.dynamics) {
+        for (const dyn of bar.dynamics) {
+          spans.push({
+            spanId: mint("dyn"),
+            kind: "dynamic",
+            staffId,
+            startEventId: events[0]!.eventId,
+            level: dyn.mark,
+          });
+        }
+      }
+
+      return { measureId, voices: [{ voiceId: `v_${partSpec.id}_${bar.bar}`, events }] };
+    });
+
+    if (partSpec.id === "soprano") {
+      spans.push(
+        { spanId: mint("hp"), kind: "hairpin", staffId, startEventId: "e_soprano_2_1", endEventId: "e_soprano_3_0", direction: "cresc" },
+        { spanId: mint("hp"), kind: "hairpin", staffId, startEventId: "e_soprano_5_1", endEventId: "e_soprano_6_0", direction: "cresc" },
+        { spanId: mint("hp"), kind: "hairpin", staffId, startEventId: "e_soprano_7_2", endEventId: "e_soprano_8_0", direction: "cresc" }
+      );
+    }
+
+    return {
+      partId,
+      name: partSpec.name,
+      shortName: partSpec.shortName,
+      role: partSpec.role,
+      staves: [{ staffId, clef: partSpec.clef, measures }],
+    };
+  });
+
+  return {
+    score: {
+      schemaVersion: "2.0",
+      nextId: id,
+      metadata: { title: raw.setup.title, composer: raw.setup.composer },
+      measureMap,
+      parts,
+      spans,
+    },
+    tenorBar4ContId,
+  };
+}
+
+function buildSatbPlusPianoScore(): ScoreDTO {
+  const { score: abide } = buildAbideWithMeScore();
+  let id = 900;
+  const mint = (p: string) => `${p}_${id++}`;
+
+  const rhMeasures: MeasureDTO[] = abide.measureMap.map((m, i) => ({
+    measureId: m.measureId,
+    voices: [
+      {
+        voiceId: mint("v"),
+        events: [
+          { eventId: mint("e"), kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "G", alter: 0, octave: 4 } },
+          { eventId: mint("e"), kind: "note", duration: { num: 1, den: 2 }, pitch: { step: i % 2 === 0 ? "F" : "A", alter: 0, octave: 4 } },
+        ],
+      },
+      {
+        voiceId: mint("v"),
+        events: [
+          { eventId: mint("e"), kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "E", alter: -1, octave: 4 } },
+          { eventId: mint("e"), kind: "rest", duration: { num: 1, den: 2 } },
+        ],
+      },
+    ],
+  }));
+
+  const lhMeasures: MeasureDTO[] = abide.measureMap.map((m, i) => ({
+    measureId: m.measureId,
+    voices: [
+      {
+        voiceId: mint("v"),
+        events:
+          i === 7
+            ? [{ eventId: mint("e"), kind: "rest", duration: { num: 1, den: 1 } }]
+            : [{ eventId: mint("e"), kind: "note", duration: { num: 1, den: 1 }, pitch: { step: "E", alter: -1, octave: 3 } }],
+      },
+    ],
+  }));
+
+  const pianoPart: PartDTO = {
+    partId: "p_piano",
+    name: "Piano",
+    shortName: "Pno",
+    role: "piano",
+    staves: [
+      { staffId: "s_piano_rh", clef: "treble", measures: rhMeasures },
+      { staffId: "s_piano_lh", clef: "bass", measures: lhMeasures },
+    ],
+  };
+
+  return {
+    ...abide,
+    nextId: id,
+    metadata: { title: "Abide With Me + Piano", composer: "W. H. Monk" },
+    parts: [...abide.parts, pianoPart],
+  };
+}
+
+function build32BarSatbStressScore(): ScoreDTO {
+  const { score: abide } = buildAbideWithMeScore();
+  const measureMap: MeasureMetaDTO[] = [];
+  const totalBars = 32;
+  for (let i = 0; i < totalBars; i++) {
+    const template = abide.measureMap[i % 8]!;
+    measureMap.push({
+      measureId: `m_stress_${i + 1}`,
+      index: i,
+      ...(i === 0 ? { timeSignature: template.timeSignature, keySignature: template.keySignature, tempo: template.tempo } : {}),
+    });
+  }
+
+  let id = 1;
+  const parts: PartDTO[] = abide.parts.map((part) => {
+    const staff = part.staves[0]!;
+    const measures: MeasureDTO[] = Array.from({ length: totalBars }, (_, i) => {
+      const src = staff.measures[i % 8]!;
+      return {
+        measureId: measureMap[i]!.measureId,
+        voices: src.voices.map((v) => ({
+          voiceId: `v_stress_${id++}`,
+          events: v.events.map((ev) => ({ ...ev, eventId: `e_stress_${id++}` })),
+        })),
+      };
+    });
+    return { ...part, staves: [{ ...staff, measures }] };
+  });
+
+  return {
+    schemaVersion: "2.0",
+    nextId: id,
+    metadata: { title: "32-Bar SATB Stress", composer: "Gate1" },
+    measureMap,
+    parts,
+    spans: [],
+  };
+}
+
+function buildAll5ClefsAndNonDyadicPickupScore(): ScoreDTO {
+  const clefs: Array<{ role: PartRole; name: string; shortName: string; clef: ClefKind; pitch: Pitch }> = [
+    { role: "soprano", name: "Soprano", shortName: "S", clef: "treble", pitch: { step: "G", alter: 0, octave: 4 } },
+    { role: "alto", name: "Alto", shortName: "A", clef: "alto", pitch: { step: "C", alter: 0, octave: 4 } },
+    { role: "tenor", name: "Tenor", shortName: "T", clef: "tenor", pitch: { step: "A", alter: 0, octave: 3 } },
+    { role: "tenor", name: "Tenor8", shortName: "T8", clef: "treble-8vb", pitch: { step: "G", alter: 0, octave: 3 } },
+    { role: "bass", name: "Bass", shortName: "B", clef: "bass", pitch: { step: "C", alter: 0, octave: 3 } },
+  ];
+
+  let id = 1;
+  const mint = (p: string) => `${p}_${id++}`;
+  const measureMap: MeasureMetaDTO[] = [
+    {
+      measureId: "m_p0",
+      index: 0,
+      timeSignature: { beats: 5, beatType: 10 },
+      capacityOverride: { num: 1, den: 10 },
+      keySignature: { fifths: 0, mode: "major" },
+      tempo: { beatUnit: { num: 1, den: 10 }, bpm: 120 },
+    },
+    { measureId: "m_p1", index: 1 },
+  ];
+
+  const parts: PartDTO[] = clefs.map((spec, idx) => ({
+    partId: `p_c_${idx}`,
+    name: spec.name,
+    shortName: spec.shortName,
+    role: spec.role,
+    staves: [
+      {
+        staffId: `s_c_${idx}`,
+        clef: spec.clef,
+        measures: [
+          {
+            measureId: "m_p0",
+            voices: [
+              {
+                voiceId: mint("v"),
+                events: [{ eventId: mint("e"), kind: "note", duration: { num: 1, den: 10 }, pitch: spec.pitch }],
+              },
+            ],
+          },
+          {
+            measureId: "m_p1",
+            voices: [
+              {
+                voiceId: mint("v"),
+                events: [
+                  { eventId: mint("e"), kind: "note", duration: { num: 1, den: 10 }, pitch: spec.pitch },
+                  { eventId: mint("e"), kind: "note", duration: { num: 2, den: 5 }, pitch: spec.pitch },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  }));
+
+  return {
+    schemaVersion: "2.0",
+    nextId: id,
+    metadata: { title: "5 Clefs + 5/10 Pickup", composer: "Gate1" },
+    measureMap,
+    parts,
+    spans: [],
+  };
+}
+
+function p95(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
+  return sorted[idx]!;
+}
+
+let httpServer: Server;
+let baseUrl: string;
+let bundledEngraverJs = "";
+
+const MIME_TYPES: Record<string, string> = {
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".html": "text/html; charset=utf-8",
+};
+
+test.beforeAll(async () => {
+  const result = await esbuild({
+    entryPoints: [resolve(WEB_ROOT, "src/engraver/index.ts")],
+    bundle: true,
+    format: "esm",
+    platform: "browser",
+    target: "es2022",
+    write: false,
+  });
+  bundledEngraverJs = result.outputFiles[0]!.text;
+
+  httpServer = createHttpServer((req, res) => {
+    const reqPath = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    if (reqPath === "/gate1.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html>
+<html lang="en">
+  <head><meta charset="UTF-8" /><title>Gate 1 Multistaff Verovio Harness</title></head>
+  <body>
+    <div id="mount"></div>
+    <script type="module">
+      import { createVerovioEngraver } from "/engraver.js";
+      window.__createVerovioEngraver = createVerovioEngraver;
+    </script>
+  </body>
+</html>`);
+      return;
+    }
+    if (reqPath === "/engraver.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(bundledEngraverJs);
+      return;
+    }
+    if (reqPath.startsWith("/vendor/verovio/")) {
+      const rel = reqPath.slice("/vendor/verovio/".length);
+      if (rel.includes("..")) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
+      const filePath = resolve(WEB_ROOT, "public/vendor/verovio", rel);
+      const data = readFileSync(filePath);
+      res.writeHead(200, {
+        "Content-Type": MIME_TYPES[extname(filePath)] ?? "application/octet-stream",
+      });
+      res.end(data);
+      return;
+    }
+    res.writeHead(404);
+    res.end("Not found");
+  });
+
+  await new Promise<void>((resolveListen) => {
+    httpServer.listen(0, "127.0.0.1", () => resolveListen());
+  });
+  const addr = httpServer.address();
+  if (!addr || typeof addr === "string") {
+    throw new Error("Failed to bind ephemeral HTTP server for Gate #1");
+  }
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+});
+
+test.afterAll(async () => {
+  await new Promise<void>((resolveClose) => httpServer?.close(() => resolveClose()));
+});
+
+test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-Map, CSS Spotlight attrs, and 0-Leak Lifecycle", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+
+  const externalUrls: string[] = [];
+  const runtimeErrors: string[] = [];
+  const runtimeWarnings: string[] = [];
+
+  await page.route("**/*", async (route) => {
+    const reqUrl = route.request().url();
+    const parsed = new URL(reqUrl);
+    if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
+      externalUrls.push(reqUrl);
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+
+  page.on("pageerror", (err) => runtimeErrors.push(`pageerror: ${err.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      runtimeErrors.push(`console.error: ${msg.text()}`);
+    } else if (msg.type() === "warning") {
+      runtimeWarnings.push(`console.warn: ${msg.text()}`);
+    }
+  });
+
+  await page.goto(`${baseUrl}/gate1.html`, { waitUntil: "networkidle" });
+  await page.waitForFunction(
+    () => typeof (window as unknown as { __createVerovioEngraver?: unknown }).__createVerovioEngraver === "function"
+  );
+
+  const { score: abideScore, tenorBar4ContId } = buildAbideWithMeScore();
+  const satbPianoScore = buildSatbPlusPianoScore();
+  const stress32Score = build32BarSatbStressScore();
+  const fiveClefScore = buildAll5ClefsAndNonDyadicPickupScore();
+
+  const report = await page.evaluate(
+    async ({ abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore }) => {
+      const factory = (window as unknown as {
+        __createVerovioEngraver: () => {
+          init(): Promise<void>;
+          render(
+            s: ScoreDTO,
+            o: { pageWidthPx: number; scale?: number; layoutMode?: "continuous" | "paginated" }
+          ): {
+            pages: Array<{ pageIndex: number; viewBox: string; width: number; height: number; svgMarkup: string }>;
+            events: Map<
+              string,
+              {
+                eventId: string;
+                partId: string;
+                staffId: string;
+                voiceId: string;
+                measureId: string;
+                staffN: number;
+                layerN: 1 | 2;
+                pageIndex: number;
+                systemIndex: number;
+                bbox: { x: number; y: number; width: number; height: number };
+                anchorX: number;
+                noteheadCenterY: number;
+                staffTop: number;
+                staffBottom: number;
+              }
+            >;
+            measures: Map<
+              string,
+              {
+                measureId: string;
+                measureNumber: number;
+                pageIndex: number;
+                systemIndex: number;
+                bbox: { x: number; y: number; width: number; height: number };
+                contentStartX: number;
+                contentEndX: number;
+                mNumBBox: { x: number; y: number; width: number; height: number } | null;
+                staffTop: number;
+                staffBottom: number;
+              }
+            >;
+            staves: Array<{ staffN: number; systemIndex: number }>;
+            systems: Array<{ systemIndex: number; pageIndex: number; firstMeasureId: string; lastMeasureId: string }>;
+            staffNByStaffId: Map<string, number>;
+            renderDurationMs: number;
+          };
+          dispose(): void;
+        };
+      }).__createVerovioEngraver;
+
+      const engraver = factory();
+      await engraver.init();
+
+      function verifyRendered(score: ScoreDTO, layoutMode: "continuous" | "paginated" = "continuous") {
+        const res = engraver.render(score, { pageWidthPx: 920, scale: 40, layoutMode });
+        let totalStaffCount = 0;
+        for (const p of score.parts) totalStaffCount += p.staves.length;
+
+        if (res.staves.length !== res.systems.length * totalStaffCount) {
+          throw new Error(
+            `Condensed/missing staves: staves=${res.staves.length}, expected=${res.systems.length * totalStaffCount}`
+          );
+        }
+        if (res.staffNByStaffId.size !== totalStaffCount) {
+          throw new Error(`staffNByStaffId mismatch`);
+        }
+
+        const hasPickup = score.measureMap[0]?.capacityOverride !== undefined;
+        for (let i = 0; i < score.measureMap.length; i++) {
+          const meta = score.measureMap[i]!;
+          const mBox = res.measures.get(meta.measureId);
+          if (!mBox || !(mBox.bbox.width > 0) || !(mBox.staffTop < mBox.staffBottom)) {
+            throw new Error(`Invalid measure box ${meta.measureId}`);
+          }
+          const isPickup = i === 0 && hasPickup;
+          if (!isPickup && (!mBox.mNumBBox || !(mBox.mNumBBox.width > 0))) {
+            throw new Error(`Missing mNumBBox on numbered bar ${meta.measureId}`);
+          }
+        }
+
+        let expectedEvents = 0;
+        for (const p of score.parts) {
+          for (const st of p.staves) {
+            for (const m of st.measures) {
+              for (const v of m.voices) {
+                let prevAnchor = -Infinity;
+                for (const ev of v.events) {
+                  expectedEvents += 1;
+                  const eBox = res.events.get(ev.eventId);
+                  if (!eBox || !Number.isFinite(eBox.noteheadCenterY) || !(eBox.anchorX > prevAnchor)) {
+                    throw new Error(`Invalid or non-monotonic event ${ev.eventId}`);
+                  }
+                  prevAnchor = eBox.anchorX;
+                }
+              }
+            }
+          }
+        }
+        if (res.events.size !== expectedEvents) {
+          throw new Error(`Event coverage mismatch ${res.events.size} !== ${expectedEvents}`);
+        }
+        return res;
+      }
+
+      // Fixture 1: Abide With Me 8-bar SATB
+      const abideRes = verifyRendered(abideScore, "continuous");
+      const abideSvg = abideRes.pages.map((p) => p.svgMarkup).join("\n");
+      const abideHasSpotlightAttrs =
+        abideSvg.includes('data-n="1"') &&
+        abideSvg.includes('data-n="4"') &&
+        abideSvg.includes('data-staff="1"');
+      const tenorContEvent = abideRes.events.get(tenorBar4ContId)!;
+
+      // Fixture 2: 8-bar SATB + Piano (6 staves, 2-layer RH)
+      const satbPianoContinuous = verifyRendered(satbPianoScore, "continuous");
+      const satbPianoTimings: number[] = [];
+      for (let i = 0; i < 50; i++) {
+        satbPianoTimings.push(
+          engraver.render(satbPianoScore, { pageWidthPx: 920, scale: 40, layoutMode: "continuous" }).renderDurationMs
+        );
+      }
+      const satbPianoPaginated = verifyRendered(satbPianoScore, "paginated");
+      const satbPianoBackToCont = verifyRendered(satbPianoScore, "continuous");
+
+      // Fixture 3: 32-bar SATB stress
+      const stress32Res = verifyRendered(stress32Score, "continuous");
+      const stress32Timings: number[] = [];
+      for (let i = 0; i < 30; i++) {
+        stress32Timings.push(
+          engraver.render(stress32Score, { pageWidthPx: 920, scale: 40, layoutMode: "continuous" }).renderDurationMs
+        );
+      }
+
+      // Fixture 4: All 5 clefs + 5/10 non-dyadic + pickup Bar 0
+      const fiveClefRes = verifyRendered(fiveClefScore, "continuous");
+      const pickupMNumBBox = fiveClefRes.measures.get("m_p0")?.mNumBBox ?? null;
+
+      engraver.dispose();
+
+      // Lifecycle check: 10 sequential init -> render -> dispose cycles
+      for (let c = 0; c < 10; c++) {
+        const temp = factory();
+        await temp.init();
+        temp.render(abideScore, { pageWidthPx: 920, scale: 40, layoutMode: "continuous" });
+        temp.dispose();
+      }
+      const leakedHosts = document.querySelectorAll("[data-jiwa-engraver-host]").length;
+
+      return {
+        abideEvents: abideRes.events.size,
+        abideMeasures: abideRes.measures.size,
+        abideHasSpotlightAttrs,
+        tenorContNoteheadYFinite: Number.isFinite(tenorContEvent.noteheadCenterY),
+        satbPianoSystems: satbPianoContinuous.systems.length,
+        satbPianoStaves: satbPianoContinuous.staves.length,
+        satbPianoPagesPaginated: satbPianoPaginated.pages.length,
+        satbPianoBackContSystems: satbPianoBackToCont.systems.length,
+        satbPianoTimings,
+        stress32Events: stress32Res.events.size,
+        stress32Timings,
+        fiveClefEvents: fiveClefRes.events.size,
+        pickupMNumBBox,
+        leakedHosts,
+      };
+    },
+    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore }
+  );
+
+  expect(externalUrls).toEqual([]);
+  expect(runtimeErrors).toEqual([]);
+  expect(runtimeWarnings).toEqual([]);
+
+  const satbPianoP95 = p95(report.satbPianoTimings);
+  const stress32P95 = p95(report.stress32Timings);
+  console.log(
+    `[Gate #1 Multistaff Metrics] satbPianoP95=${satbPianoP95.toFixed(2)}ms stress32P95=${stress32P95.toFixed(2)}ms satbPianoSystems=${report.satbPianoSystems} satbPianoStaves=${report.satbPianoStaves} paginatedPages=${report.satbPianoPagesPaginated}`
+  );
+
+  expect(report.abideMeasures).toBe(8);
+  expect(report.abideEvents).toBeGreaterThan(80);
+  expect(report.abideHasSpotlightAttrs).toBe(true);
+  expect(report.tenorContNoteheadYFinite).toBe(true);
+
+  expect(report.satbPianoSystems).toBeGreaterThanOrEqual(2);
+  expect(report.satbPianoStaves).toBe(report.satbPianoSystems * 6);
+  expect(report.satbPianoPagesPaginated).toBeGreaterThanOrEqual(1);
+  expect(report.satbPianoBackContSystems).toBe(report.satbPianoSystems);
+  expect(satbPianoP95).toBeLessThan(80);
+
+  expect(report.stress32Events).toBeGreaterThan(300);
+  expect(stress32P95).toBeLessThan(180);
+
+  expect(report.fiveClefEvents).toBe(15);
+  expect(report.pickupMNumBBox).toBeNull();
+  expect(report.leakedHosts).toBe(0);
+});

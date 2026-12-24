@@ -4,207 +4,195 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
   tag: K,
-  attrs?: Record<string, string>,
+  attrs: Record<string, string | number>,
 ): SVGElementTagNameMap[K] {
-  const node = document.createElementNS(SVG_NS, tag);
-  if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) {
-      node.setAttribute(k, v);
-    }
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, String(v));
   }
-  return node;
+  return el;
 }
 
 /**
- * Renders unified-viewBox interactive SVG overlays with pre-allocated 60fps playhead nodes.
+ * Unified-viewBox <svg class="jiwa-overlay"> renderer with 0-allocation 60fps playhead updates.
  */
 export class SvgOverlayRenderer {
-  private readonly staticGroup: SVGGElement;
-  private readonly playheadGroup: SVGGElement;
-  private readonly playheadLine: SVGLineElement;
-  private readonly playheadDiamond: SVGPolygonElement;
+  private readonly pageLayers = new Map<
+    number,
+    { readonly svg: SVGSVGElement; readonly staticGroup: SVGGElement; readonly playhead: SVGLineElement }
+  >();
 
-  public constructor(
-    private readonly svg: SVGSVGElement,
-    viewBox: string,
-    private readonly pageIndex: number,
-  ) {
-    this.svg.setAttribute("class", "jiwa-overlay");
-    this.svg.setAttribute("viewBox", viewBox);
-    this.svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
-    this.svg.setAttribute("aria-hidden", "true");
-
-    this.staticGroup = svgEl("g", { class: "jiwa-static-overlay" });
-    this.playheadGroup = svgEl("g", { class: "jiwa-playhead", display: "none" });
-    this.playheadLine = svgEl("line", { "stroke-width": "2.5" });
-    this.playheadDiamond = svgEl("polygon", { "stroke-width": "1.5" });
-    this.playheadGroup.append(this.playheadLine, this.playheadDiamond);
-
-    this.svg.replaceChildren(this.staticGroup, this.playheadGroup);
+  public attachPage(pageIndex: number, container: HTMLElement, viewBox: string): void {
+    const svg = svgEl("svg", { class: "jiwa-overlay", viewBox, "aria-hidden": "true" });
+    svg.style.pointerEvents = "none";
+    const staticGroup = svgEl("g", { class: "jiwa-overlay-static" });
+    const playhead = svgEl("line", {
+      class: "jiwa-playhead",
+      x1: 0,
+      y1: 0,
+      x2: 0,
+      y2: 0,
+      stroke: "#2563EB",
+      "stroke-width": 2,
+      visibility: "hidden",
+    });
+    svg.append(staticGroup, playhead);
+    container.appendChild(svg);
+    this.pageLayers.set(pageIndex, { svg, staticGroup, playhead });
   }
 
-  public setViewBox(viewBox: string): void {
-    this.svg.setAttribute("viewBox", viewBox);
+  public clearAll(): void {
+    this.pageLayers.clear();
   }
 
-  public renderStatic(model: PageOverlayModel | null): void {
-    if (!model) {
-      this.staticGroup.replaceChildren();
-      this.updatePlayhead(null);
-      return;
+  public renderOverlays(models: readonly PageOverlayModel[]): void {
+    for (const model of models) {
+      const layer = this.pageLayers.get(model.pageIndex);
+      if (!layer) continue;
+      layer.svg.setAttribute("viewBox", model.viewBox);
+      const g = layer.staticGroup;
+      g.replaceChildren();
+
+      for (const halo of model.tessituraHalos) {
+        g.appendChild(
+          svgEl("circle", {
+            class: "jiwa-tessitura-halo",
+            "data-lint-halo": halo.id,
+            cx: halo.cx,
+            cy: halo.cy,
+            r: halo.r,
+            fill: "#FFFBEB",
+            "fill-opacity": 0.45,
+            stroke: "#F59E0B",
+            "stroke-width": 2,
+          }),
+        );
+      }
+
+      for (const stem of model.shadowStems) {
+        g.appendChild(
+          svgEl("rect", {
+            class: "jiwa-shadow-stem",
+            x: stem.x - 1,
+            y: stem.yTop,
+            width: 2,
+            height: Math.max(2, stem.yBottom - stem.yTop),
+            fill: "#2563EB",
+            opacity: stem.opacity,
+          }),
+        );
+      }
+
+      for (const rect of model.selectionRects) {
+        g.appendChild(
+          svgEl("rect", {
+            class: "jiwa-selection-rect",
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            rx: 4,
+            fill: "#2563EB",
+            "fill-opacity": 0.14,
+            stroke: "#2563EB",
+            "stroke-width": 1.5,
+          }),
+        );
+      }
+
+      if (model.caret) {
+        g.appendChild(
+          svgEl("line", {
+            class: "jiwa-caret",
+            x1: model.caret.x,
+            y1: model.caret.y1,
+            x2: model.caret.x,
+            y2: model.caret.y2,
+            stroke: model.caret.isChordStack ? "#7C3AED" : "#2563EB",
+            "stroke-width": 2.5,
+          }),
+        );
+      }
+
+      if (model.ghostSlot) {
+        g.appendChild(
+          svgEl("rect", {
+            class: "jiwa-ghost-slot",
+            x: model.ghostSlot.x,
+            y: model.ghostSlot.y,
+            width: model.ghostSlot.width,
+            height: model.ghostSlot.height,
+            fill: "none",
+            stroke: "#2563EB",
+            "stroke-dasharray": "4 3",
+          }),
+        );
+      }
+
+      if (model.overflowBox) {
+        g.appendChild(
+          svgEl("rect", {
+            class: "jiwa-overflow-box",
+            x: model.overflowBox.x,
+            y: model.overflowBox.y,
+            width: model.overflowBox.width,
+            height: model.overflowBox.height,
+            fill: "#F59E0B",
+            "fill-opacity": 0.25,
+            stroke: "#F59E0B",
+          }),
+        );
+      }
+
+      for (const line of model.voiceLeadingHairlines) {
+        const pts = line.points.map((p) => `${p.x},${p.y}`).join(" ");
+        g.appendChild(
+          svgEl("polyline", {
+            class: "jiwa-lint-hairline",
+            "data-lint-hairline": line.id,
+            points: pts,
+            fill: "none",
+            stroke: "#DC2626",
+            "stroke-width": 1.75,
+            "stroke-dasharray": "4 3",
+          }),
+        );
+      }
+
+      for (const loopBracket of model.loopBrackets) {
+        g.appendChild(
+          svgEl("rect", {
+            class: "jiwa-loop-bracket",
+            x: loopBracket.x1,
+            y: loopBracket.y - 1.5,
+            width: Math.max(2, loopBracket.x2 - loopBracket.x1),
+            height: 3,
+            fill: "#2563EB",
+          }),
+        );
+      }
+
+      this.updatePlayhead(model.playhead);
     }
-
-    const nodes: SVGElement[] = [];
-
-    if (model.overflowBox) {
-      const { x, y, width, height } = model.overflowBox.rect;
-      nodes.push(
-        svgEl("rect", {
-          class: "jiwa-overflow-box",
-          x: String(x),
-          y: String(y),
-          width: String(width),
-          height: String(height),
-          rx: "4",
-          fill: "#fef3c7",
-          "fill-opacity": "0.75",
-          stroke: "#b45309",
-          "stroke-width": "1.5",
-          "stroke-dasharray": "4 3",
-        }),
-      );
-    }
-
-    if (model.selectionPill) {
-      const { x, y, width, height } = model.selectionPill.rect;
-      nodes.push(
-        svgEl("rect", {
-          class: "jiwa-selection-pill",
-          x: String(x),
-          y: String(y),
-          width: String(width),
-          height: String(height),
-          rx: String(model.selectionPill.rx),
-          fill: "rgba(2, 132, 199, 0.14)",
-          stroke: "#0369a1",
-          "stroke-width": "2",
-        }),
-      );
-    }
-
-    if (model.lastEnteredHalo) {
-      nodes.push(
-        svgEl("circle", {
-          class: "jiwa-last-entered-halo",
-          cx: String(model.lastEnteredHalo.cx),
-          cy: String(model.lastEnteredHalo.cy),
-          r: String(model.lastEnteredHalo.radius),
-          fill: "#ccfbf1",
-          "fill-opacity": "0.35",
-          stroke: "#0f766e",
-          "stroke-width": "1.5",
-        }),
-      );
-    }
-
-    if (model.caret) {
-      const { x, y1, y2, serifHalfWidth, isOverflow } = model.caret;
-      const stroke = isOverflow ? "#b45309" : "#0f766e";
-      const width = isOverflow ? "3" : "2.5";
-      const caretGroup = svgEl("g", {
-        class: isOverflow ? "jiwa-caret jiwa-caret-overflow" : "jiwa-caret",
-      });
-      caretGroup.append(
-        svgEl("line", {
-          x1: String(x),
-          y1: String(y1),
-          x2: String(x),
-          y2: String(y2),
-          stroke,
-          "stroke-width": width,
-        }),
-        svgEl("line", {
-          x1: String(x - serifHalfWidth),
-          y1: String(y1),
-          x2: String(x + serifHalfWidth),
-          y2: String(y1),
-          stroke,
-          "stroke-width": width,
-        }),
-        svgEl("line", {
-          x1: String(x - serifHalfWidth),
-          y1: String(y2),
-          x2: String(x + serifHalfWidth),
-          y2: String(y2),
-          stroke,
-          "stroke-width": width,
-        }),
-      );
-      nodes.push(caretGroup);
-    }
-
-    if (model.ghostEnd) {
-      const { rect, glyphX, glyphY } = model.ghostEnd;
-      nodes.push(
-        svgEl("rect", {
-          class: "jiwa-ghost-end",
-          x: String(rect.x),
-          y: String(rect.y),
-          width: String(rect.width),
-          height: String(rect.height),
-          rx: "6",
-          fill: "#f0fdfa",
-          stroke: "#0f766e",
-          "stroke-width": "1.5",
-          "stroke-dasharray": "4 3",
-        }),
-      );
-      const text = svgEl("text", {
-        x: String(glyphX),
-        y: String(glyphY + 4),
-        "text-anchor": "middle",
-        fill: "#0f766e",
-        "font-size": "16",
-        "font-weight": "700",
-      });
-      text.textContent = "+";
-      nodes.push(text);
-    }
-
-    this.staticGroup.replaceChildren(...nodes);
-    this.updatePlayhead(model.playhead);
   }
 
-  /**
-   * 0-allocation, 0-reflow 60fps playhead attribute mutation.
-   */
   public updatePlayhead(geometry: PlayheadGeometry | null): void {
-    if (!geometry || geometry.pageIndex !== this.pageIndex) {
-      this.playheadGroup.setAttribute("display", "none");
-      return;
+    for (const [pageIdx, layer] of this.pageLayers.entries()) {
+      if (!geometry || geometry.pageIndex !== pageIdx) {
+        layer.playhead.setAttribute("visibility", "hidden");
+        continue;
+      }
+      layer.playhead.setAttribute("x1", String(geometry.x));
+      layer.playhead.setAttribute("x2", String(geometry.x));
+      layer.playhead.setAttribute("y1", String(geometry.y1));
+      layer.playhead.setAttribute("y2", String(geometry.y2));
+      layer.playhead.setAttribute("stroke", geometry.isPaused ? "#F59E0B" : "#2563EB");
+      if (geometry.isPaused) {
+        layer.playhead.setAttribute("stroke-dasharray", "5 4");
+      } else {
+        layer.playhead.removeAttribute("stroke-dasharray");
+      }
+      layer.playhead.setAttribute("visibility", "visible");
     }
-
-    const color = geometry.isPaused ? "#b45309" : "#0f766e";
-    this.playheadGroup.setAttribute("display", "inline");
-    this.playheadLine.setAttribute("x1", String(geometry.x));
-    this.playheadLine.setAttribute("x2", String(geometry.x));
-    this.playheadLine.setAttribute("y1", String(geometry.y1));
-    this.playheadLine.setAttribute("y2", String(geometry.y2));
-    this.playheadLine.setAttribute("stroke", color);
-
-    if (geometry.isPaused) {
-      this.playheadLine.setAttribute("stroke-dasharray", "5 4");
-      this.playheadDiamond.setAttribute("fill", "#ffffff");
-    } else {
-      this.playheadLine.removeAttribute("stroke-dasharray");
-      this.playheadDiamond.setAttribute("fill", color);
-    }
-
-    const half = geometry.diamondSize / 2;
-    const cx = geometry.x;
-    const cy = geometry.y1;
-    const points = `${cx},${cy - half} ${cx + half},${cy} ${cx},${cy + half} ${cx - half},${cy}`;
-    this.playheadDiamond.setAttribute("points", points);
-    this.playheadDiamond.setAttribute("stroke", color);
   }
 }

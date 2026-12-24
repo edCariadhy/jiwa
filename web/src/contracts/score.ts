@@ -1,11 +1,44 @@
-export interface Fraction { readonly num: number; readonly den: number; }
+export interface Fraction {
+  readonly num: number;
+  readonly den: number;
+}
+
 export type PitchStep = "C" | "D" | "E" | "F" | "G" | "A" | "B";
 export type Alter = -2 | -1 | 0 | 1 | 2;
-export interface Pitch { readonly step: PitchStep; readonly alter: Alter; readonly octave: number; }
 
-export interface TimeSignature { readonly beats: number; readonly beatType: number; }
-export interface KeySignature { readonly fifths: number; readonly mode: "major" | "minor"; }
-export interface Tempo { readonly beatUnit: Fraction; readonly bpm: number; }
+export interface Pitch {
+  readonly step: PitchStep;
+  readonly alter: Alter;
+  readonly octave: number;
+}
+
+export type ClefKind = "treble" | "treble-8vb" | "alto" | "tenor" | "bass";
+export type PartRole = "soprano" | "alto" | "tenor" | "bass" | "piano" | "melody";
+export type EnsemblePreset = "satb-choir" | "satb-piano" | "single-melody";
+export type SyllabicKind = "single" | "begin" | "middle" | "end";
+export type DynamicLevel = "pp" | "p" | "mp" | "mf" | "f" | "ff";
+export type HairpinDirection = "cresc" | "dim";
+
+export interface LyricDTO {
+  readonly verse: 1 | 2 | 3 | 4;
+  readonly text: string;
+  readonly syllabic: SyllabicKind;
+}
+
+export interface TimeSignature {
+  readonly beats: number;
+  readonly beatType: number;
+}
+
+export interface KeySignature {
+  readonly fifths: number;
+  readonly mode: "major" | "minor";
+}
+
+export interface Tempo {
+  readonly beatUnit: Fraction;
+  readonly bpm: number;
+}
 
 export interface MeasureMetaDTO {
   readonly measureId: string;
@@ -21,23 +54,79 @@ export interface NoteEventDTO {
   readonly kind: "note";
   readonly duration: Fraction;
   readonly pitch: Pitch;
+  readonly lyrics?: readonly LyricDTO[];
 }
+
 export interface RestEventDTO {
   readonly eventId: string;
   readonly kind: "rest";
   readonly duration: Fraction;
 }
+
 export type EventDTO = NoteEventDTO | RestEventDTO;
 
-export interface VoiceDTO { readonly voiceId: string; readonly events: readonly EventDTO[]; }
-export interface MeasureDTO { readonly measureId: string; readonly voices: readonly VoiceDTO[]; }
-export interface StaffDTO { readonly staffId: string; readonly clef: "treble"; readonly measures: readonly MeasureDTO[]; }
-export interface PartDTO { readonly partId: string; readonly name: string; readonly staves: readonly StaffDTO[]; }
+export interface VoiceDTO {
+  readonly voiceId: string;
+  readonly events: readonly EventDTO[];
+}
+
+export interface MeasureDTO {
+  readonly measureId: string;
+  readonly voices: readonly VoiceDTO[];
+}
+
+export interface StaffDTO {
+  readonly staffId: string;
+  readonly clef: ClefKind;
+  readonly measures: readonly MeasureDTO[];
+}
+
+export interface PartDTO {
+  readonly partId: string;
+  readonly name: string;
+  readonly shortName: string;
+  readonly role: PartRole;
+  readonly staves: readonly StaffDTO[];
+}
+
+export type SpanDTO =
+  | {
+      readonly spanId: string;
+      readonly kind: "tie";
+      readonly staffId: string;
+      readonly voiceSlot: 0 | 1;
+      readonly startEventId: string;
+      readonly endEventId: string;
+    }
+  | {
+      readonly spanId: string;
+      readonly kind: "slur";
+      readonly staffId: string;
+      readonly voiceSlot: 0 | 1;
+      readonly startEventId: string;
+      readonly endEventId: string;
+    }
+  | {
+      readonly spanId: string;
+      readonly kind: "dynamic";
+      readonly staffId: string;
+      readonly startEventId: string;
+      readonly level: DynamicLevel;
+    }
+  | {
+      readonly spanId: string;
+      readonly kind: "hairpin";
+      readonly staffId: string;
+      readonly startEventId: string;
+      readonly endEventId: string;
+      readonly direction: HairpinDirection;
+    };
 
 export interface ScoreDTO {
-  readonly schemaVersion: "1.0";
+  readonly schemaVersion: "2.0";
   readonly nextId: number;
   readonly metadata: { readonly title: string; readonly composer: string };
   readonly measureMap: readonly MeasureMetaDTO[];
   readonly parts: readonly PartDTO[];
+  readonly spans: readonly SpanDTO[];
 }

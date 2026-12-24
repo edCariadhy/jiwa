@@ -1,0 +1,293 @@
+{
+  "fixtureId": "abide-with-me-satb",
+  "linkedAC": ["AC-1", "AC-4", "AC-11", "AC-13", "AC-17", "AC-18"],
+  "description": "Golden Fixture #1: Abide With Me (Eventide, W. H. Monk, 1861) 8-bar SATB in Eb Major, 4/4, 96 BPM with 0 choral lint diagnostics.",
+  "setup": {
+    "title": "Abide With Me",
+    "composer": "W. H. Monk",
+    "ensemblePreset": "SATB Choir",
+    "keySignature": { "fifths": -3, "mode": "major" },
+    "timeSignature": { "beats": 4, "beatType": 4 },
+    "pickupDuration": null,
+    "tempo": { "beatUnit": { "num": 1, "den": 4 }, "bpm": 96 },
+    "initialMeasures": 8,
+    "parts": [
+      { "id": "soprano", "name": "Soprano", "shortName": "S", "role": "soprano", "clef": "treble" },
+      { "id": "alto", "name": "Alto", "shortName": "A", "role": "alto", "clef": "treble" },
+      { "id": "tenor", "name": "Tenor", "shortName": "T", "role": "tenor", "clef": "treble-8vb" },
+      { "id": "bass", "name": "Bass", "shortName": "B", "role": "bass", "clef": "bass" }
+    ]
+  },
+  "bars": [
+    {
+      "bar": 1,
+      "effectiveCapacity": { "num": 1, "den": 1 },
+      "dynamics": [{ "beat": { "num": 0, "den": 1 }, "mark": "mf", "velocity": 86 }],
+      "lyrics": [
+        { "offset": { "num": 0, "den": 1 }, "text": "A", "syllabic": "begin" },
+        { "offset": { "num": 1, "den": 2 }, "text": "bide", "syllabic": "end" },
+        { "offset": { "num": 3, "den": 4 }, "text": "with", "syllabic": "single" }
+      ],
+      "voices": {
+        "soprano": [
+          { "kind": "note", "pitch": "G4", "midi": 67, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 }, "slur": "start" },
+          { "kind": "note", "pitch": "G4", "midi": 67, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "F4", "midi": 65, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "alto": [
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "D4", "midi": 62, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "D4", "midi": 62, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "tenor": [
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Ab3", "midi": 56, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "bass": [
+          { "kind": "note", "pitch": "Eb3", "midi": 51, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Bb2", "midi": 46, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb2", "midi": 46, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ]
+      }
+    },
+    {
+      "bar": 2,
+      "effectiveCapacity": { "num": 1, "den": 1 },
+      "hairpins": [{ "kind": "cresc", "startBar": 2, "startBeat": { "num": 1, "den": 2 }, "endBar": 3, "endBeat": { "num": 0, "den": 1 } }],
+      "lyrics": [
+        { "offset": { "num": 0, "den": 1 }, "text": "me;", "syllabic": "single", "note": "Bass b2 melisma" },
+        { "offset": { "num": 1, "den": 2 }, "text": "fast", "syllabic": "single" }
+      ],
+      "voices": {
+        "soprano": [
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Bb4", "midi": 70, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 2 }, "slur": "end" }
+        ],
+        "alto": [
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 2 } }
+        ],
+        "tenor": [
+          { "kind": "note", "pitch": "G3", "midi": 55, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 2 } }
+        ],
+        "bass": [
+          { "kind": "note", "pitch": "C3", "midi": 48, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 }, "slur": "start" },
+          { "kind": "note", "pitch": "Bb2", "midi": 46, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 }, "slur": "end", "skipLyric": true },
+          { "kind": "note", "pitch": "G2", "midi": 43, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 2 } }
+        ]
+      }
+    },
+    {
+      "bar": 3,
+      "effectiveCapacity": { "num": 1, "den": 1 },
+      "dynamics": [{ "beat": { "num": 0, "den": 1 }, "mark": "f", "velocity": 102 }],
+      "lyrics": [
+        { "offset": { "num": 0, "den": 1 }, "text": "falls", "syllabic": "single" },
+        { "offset": { "num": 1, "den": 4 }, "text": "the", "syllabic": "single" },
+        { "offset": { "num": 1, "den": 2 }, "text": "e", "syllabic": "begin" },
+        { "offset": { "num": 3, "den": 4 }, "text": "ven", "syllabic": "middle" }
+      ],
+      "voices": {
+        "soprano": [
+          { "kind": "note", "pitch": "C5", "midi": 72, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 }, "slur": "start" },
+          { "kind": "note", "pitch": "Bb4", "midi": 70, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb4", "midi": 70, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Ab4", "midi": 68, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "alto": [
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "D4", "midi": 62, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "D4", "midi": 62, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "tenor": [
+          { "kind": "note", "pitch": "Ab3", "midi": 56, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "G3", "midi": 55, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "F3", "midi": 53, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "bass": [
+          { "kind": "note", "pitch": "Ab2", "midi": 44, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Eb3", "midi": 51, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb2", "midi": 46, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb2", "midi": 46, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ]
+      }
+    },
+    {
+      "bar": 4,
+      "effectiveCapacity": { "num": 1, "den": 1 },
+      "dynamics": [{ "beat": { "num": 0, "den": 1 }, "mark": "mf", "velocity": 86 }],
+      "lyrics": [
+        { "offset": { "num": 0, "den": 1 }, "text": "tide;", "syllabic": "end" }
+      ],
+      "voices": {
+        "soprano": [
+          { "kind": "note", "pitch": "G4", "midi": 67, "offset": { "num": 0, "den": 1 }, "duration": { "num": 3, "den": 4 }, "slur": "end" },
+          { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "alto": [
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 0, "den": 1 }, "duration": { "num": 3, "den": 4 } },
+          { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "tenor": [
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 }, "tieStart": true },
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 }, "tieStop": true, "forbidLyrics": true },
+          { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "bass": [
+          { "kind": "note", "pitch": "Eb3", "midi": 51, "offset": { "num": 0, "den": 1 }, "duration": { "num": 3, "den": 4 } },
+          { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ]
+      }
+    },
+    {
+      "bar": 5,
+      "effectiveCapacity": { "num": 1, "den": 1 },
+      "dynamics": [{ "beat": { "num": 0, "den": 1 }, "mark": "mp", "velocity": 70 }],
+      "hairpins": [{ "kind": "cresc", "startBar": 5, "startBeat": { "num": 1, "den": 2 }, "endBar": 6, "endBeat": { "num": 0, "den": 1 } }],
+      "lyrics": [
+        { "offset": { "num": 0, "den": 1 }, "text": "The", "syllabic": "single" },
+        { "offset": { "num": 1, "den": 2 }, "text": "dark", "syllabic": "begin" },
+        { "offset": { "num": 3, "den": 4 }, "text": "ness", "syllabic": "end" }
+      ],
+      "voices": {
+        "soprano": [
+          { "kind": "note", "pitch": "G4", "midi": 67, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 }, "slur": "start" },
+          { "kind": "note", "pitch": "Ab4", "midi": 68, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb4", "midi": 70, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "alto": [
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "tenor": [
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "C4", "midi": 60, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "bass": [
+          { "kind": "note", "pitch": "Eb3", "midi": 51, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Ab2", "midi": 44, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "G2", "midi": 43, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ]
+      }
+    },
+    {
+      "bar": 6,
+      "effectiveCapacity": { "num": 1, "den": 1 },
+      "dynamics": [{ "beat": { "num": 0, "den": 1 }, "mark": "f", "velocity": 102 }],
+      "lyrics": [
+        { "offset": { "num": 0, "den": 1 }, "text": "deep", "syllabic": "begin" },
+        { "offset": { "num": 1, "den": 2 }, "text": "ens;", "syllabic": "end", "note": "Bass b4.5 melisma" }
+      ],
+      "voices": {
+        "soprano": [
+          { "kind": "note", "pitch": "C5", "midi": 72, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Bb4", "midi": 70, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 2 }, "slur": "end" }
+        ],
+        "alto": [
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 2 } }
+        ],
+        "tenor": [
+          { "kind": "note", "pitch": "Ab3", "midi": 56, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "G3", "midi": 55, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 2 } }
+        ],
+        "bass": [
+          { "kind": "note", "pitch": "Ab2", "midi": 44, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 } },
+          { "kind": "note", "pitch": "Eb3", "midi": 51, "offset": { "num": 1, "den": 2 }, "duration": { "num": 3, "den": 8 }, "slur": "start" },
+          { "kind": "note", "pitch": "D3", "midi": 50, "offset": { "num": 7, "den": 8 }, "duration": { "num": 1, "den": 8 }, "slur": "end", "skipLyric": true }
+        ]
+      }
+    },
+    {
+      "bar": 7,
+      "effectiveCapacity": { "num": 1, "den": 1 },
+      "dynamics": [{ "beat": { "num": 0, "den": 1 }, "mark": "mf", "velocity": 86 }],
+      "hairpins": [{ "kind": "cresc", "startBar": 7, "startBeat": { "num": 1, "den": 2 }, "endBar": 8, "endBeat": { "num": 0, "den": 1 } }],
+      "lyrics": [
+        { "offset": { "num": 0, "den": 1 }, "text": "Lord,", "syllabic": "single" },
+        { "offset": { "num": 1, "den": 4 }, "text": "with", "syllabic": "single" },
+        { "offset": { "num": 1, "den": 2 }, "text": "me", "syllabic": "single" },
+        { "offset": { "num": 3, "den": 4 }, "text": "a", "syllabic": "begin" }
+      ],
+      "voices": {
+        "soprano": [
+          { "kind": "note", "pitch": "Ab4", "midi": 68, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 }, "slur": "start" },
+          { "kind": "note", "pitch": "F4", "midi": 65, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "G4", "midi": 67, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "A4", "alter": 0, "accidentalExplicit": "natural", "midi": 69, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "alto": [
+          { "kind": "note", "pitch": "F4", "midi": 65, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "D4", "midi": 62, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Eb4", "midi": 63, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "tenor": [
+          { "kind": "note", "pitch": "Ab3", "midi": 56, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb3", "midi": 58, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "F3", "midi": 53, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "bass": [
+          { "kind": "note", "pitch": "C3", "midi": 48, "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Bb2", "midi": 46, "offset": { "num": 1, "den": 4 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "Eb3", "midi": 51, "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 } },
+          { "kind": "note", "pitch": "C3", "midi": 48, "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ]
+      }
+    },
+    {
+      "bar": 8,
+      "effectiveCapacity": { "num": 1, "den": 1 },
+      "dynamics": [{ "beat": { "num": 0, "den": 1 }, "mark": "f", "velocity": 102 }],
+      "lyrics": [
+        { "offset": { "num": 0, "den": 1 }, "text": "bide.", "syllabic": "end" }
+      ],
+      "voices": {
+        "soprano": [
+          { "kind": "note", "pitch": "Bb4", "midi": 70, "offset": { "num": 0, "den": 1 }, "duration": { "num": 3, "den": 4 }, "slur": "end" },
+          { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "alto": [
+          { "kind": "note", "pitch": "D4", "midi": 62, "offset": { "num": 0, "den": 1 }, "duration": { "num": 3, "den": 4 } },
+          { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "tenor": [
+          { "kind": "note", "pitch": "F3", "midi": 53, "offset": { "num": 0, "den": 1 }, "duration": { "num": 3, "den": 4 } },
+          { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ],
+        "bass": [
+          { "kind": "note", "pitch": "Bb2", "midi": 46, "offset": { "num": 0, "den": 1 }, "duration": { "num": 3, "den": 4 } },
+          { "kind": "rest", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 } }
+        ]
+      }
+    }
+  ],
+  "expectedOracles": {
+    "fourBarDurationSec": 10.0,
+    "eightBarDurationSec": 20.0,
+    "expectedLintDiagnostics": 0,
+    "expectedMusicXmlWarnings": 0,
+    "expectedTenorBar4TieCoalesce": {
+      "timedEventCount": 1,
+      "midiPitch": 58,
+      "startBeat": { "num": 3, "den": 1 },
+      "durationBeat": { "num": 3, "den": 4 },
+      "startSec": 7.5,
+      "durationSec": 1.875,
+      "playheadSpanCount": 2,
+      "lyricsOnTiedContinuation": 0
+    },
+    "expectedBar7SopranoA4Natural": {
+      "midi": 69,
+      "alter": 0
+    },
+    "expectedRehearsalHashMaxChars": 4096
+  }
+}

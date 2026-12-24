@@ -26,7 +26,22 @@ domains: {
 	}
 	playback: {
 		path:            "pkg/core/playback"
-		allowed_imports: ["measure", "score"]
+		allowed_imports: ["measure", "note", "score"]
+		pure:            true
+	}
+	lint: {
+		path:            "pkg/core/lint"
+		allowed_imports: ["measure", "note", "score"]
+		pure:            true
+	}
+	dsl: {
+		path:            "pkg/core/dsl"
+		allowed_imports: ["measure", "note", "score"]
+		pure:            true
+	}
+	musicxml: {
+		path:            "pkg/core/musicxml"
+		allowed_imports: ["measure", "note", "score"]
 		pure:            true
 	}
 	web_contracts: {
@@ -104,6 +119,21 @@ entities: {
 		kind:           "entity"
 		canonical_path: "pkg/core/note/event.go"
 	}
+	Lyric: {
+		owner:          "note"
+		kind:           "value_object"
+		canonical_path: "pkg/core/note/event.go"
+	}
+	Span: {
+		owner:          "score"
+		kind:           "entity"
+		canonical_path: "pkg/core/score/span.go"
+	}
+	RehearsalLinkCodec: {
+		owner:          "score"
+		kind:           "service"
+		canonical_path: "pkg/core/score/rehearsal_link.go"
+	}
 	Session: {
 		owner:          "session"
 		kind:           "aggregate"
@@ -116,6 +146,26 @@ entities: {
 		owner:          "playback"
 		kind:           "value_object"
 		canonical_path: "pkg/core/playback/playback.go"
+	}
+	Diagnostic: {
+		owner:          "lint"
+		kind:           "value_object"
+		canonical_path: "pkg/core/lint/lint.go"
+	}
+	ChoralLinter: {
+		owner:          "lint"
+		kind:           "service"
+		canonical_path: "pkg/core/lint/lint.go"
+	}
+	DslParser: {
+		owner:          "dsl"
+		kind:           "service"
+		canonical_path: "pkg/core/dsl/dsl.go"
+	}
+	MusicXMLCodec: {
+		owner:          "musicxml"
+		kind:           "service"
+		canonical_path: "pkg/core/musicxml/codec.go"
 	}
 	EditorSession: {
 		owner:          "web_editor"
@@ -158,6 +208,62 @@ invariants: [
 		id:         "INV-CORE-PURE"
 		scope:      "score"
 		rule:       "Score domain must remain stdlib-only with zero external imports"
+		check_kind: "forbid_import"
+		target:     "non-stdlib"
+	},
+	{
+		id:         "INV-RATIONAL-BEATS-SCORE"
+		scope:      "score"
+		rule:       "Exact rational beats only in score; never float64"
+		check_kind: "forbid_type"
+		target:     "float64"
+	},
+	{
+		id:         "INV-RATIONAL-BEATS-LINT"
+		scope:      "lint"
+		rule:       "Exact rational beats only in lint; never float64"
+		check_kind: "forbid_type"
+		target:     "float64"
+	},
+	{
+		id:         "INV-RATIONAL-BEATS-DSL"
+		scope:      "dsl"
+		rule:       "Exact rational beats only in dsl; never float64"
+		check_kind: "forbid_type"
+		target:     "float64"
+	},
+	{
+		id:         "INV-RATIONAL-BEATS-MUSICXML"
+		scope:      "musicxml"
+		rule:       "Exact rational beats only in musicxml; never float64"
+		check_kind: "forbid_type"
+		target:     "float64"
+	},
+	{
+		id:         "INV-LINT-PURE"
+		scope:      "lint"
+		rule:       "Lint domain must remain stdlib-only"
+		check_kind: "forbid_import"
+		target:     "non-stdlib"
+	},
+	{
+		id:         "INV-DSL-PURE"
+		scope:      "dsl"
+		rule:       "DSL domain must remain stdlib-only"
+		check_kind: "forbid_import"
+		target:     "non-stdlib"
+	},
+	{
+		id:         "INV-MUSICXML-PURE"
+		scope:      "musicxml"
+		rule:       "MusicXML domain must remain stdlib-only"
+		check_kind: "forbid_import"
+		target:     "non-stdlib"
+	},
+	{
+		id:         "INV-PLAYBACK-PURE"
+		scope:      "playback"
+		rule:       "Playback domain must remain stdlib-only"
 		check_kind: "forbid_import"
 		target:     "non-stdlib"
 	},
@@ -205,6 +311,50 @@ actions: {
 		mutates: ["Score"]
 	}
 	SetTempoCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	BatchCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	InitEnsemblePresetCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	AddPartCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	RemovePartCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	SetStaffClefCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	AddVoiceCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	RemoveVoiceCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	SetEventLyricsCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	AddSpanCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	RemoveSpanCommand: {
+		owner:   "score"
+		mutates: ["Score"]
+	}
+	ApplyVoicingTransformCommand: {
 		owner:   "score"
 		mutates: ["Score"]
 	}

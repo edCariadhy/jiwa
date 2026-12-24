@@ -57,13 +57,48 @@ func TestWasmProtocolBridge(t *testing.T) {
 		t.Fatalf("expected isDirty:false after MarkClean, got %s", cleanRaw)
 	}
 
-	pbRaw := h.CompilePlayback()
+	pbRaw := h.CompilePlayback(`{"humanize":false}`)
 	var plan playback.Plan
 	if err := json.Unmarshal([]byte(pbRaw), &plan); err != nil {
 		t.Fatalf("unmarshal CompilePlayback: %v", err)
 	}
 	if plan.TotalDurationSec != 8.0 {
 		t.Fatalf("expected 8.0s for 4 bars 4/4 at 120 BPM, got %v", plan.TotalDurationSec)
+	}
+
+	// Epic 2 methods: NewPreset, ParseDslAndApply, Lint, ExportMusicXML/ImportMusicXML, Encode/DecodeRehearsalLink
+	presetRaw := h.NewPreset(`"satb-choir"`)
+	var presetResp DispatchResponse
+	if err := json.Unmarshal([]byte(presetRaw), &presetResp); err != nil || !presetResp.Ok || presetResp.FullScore == nil || len(presetResp.FullScore.Parts) != 4 {
+		t.Fatalf("NewPreset failed: %s (%v)", presetRaw, err)
+	}
+	satbM0 := string(presetResp.FullScore.MeasureMap[0].MeasureID)
+	satbS0 := string(presetResp.FullScore.Parts[0].Staves[0].StaffID)
+	satbV0 := presetResp.FullScore.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+	dslRaw := h.ParseDslAndApply(`{"input":"@mf g4:2 a4:4 f4:4","mode":"note","staffId":"` + satbS0 + `","measureId":"` + satbM0 + `","voiceId":"` + satbV0 + `","offset":{"num":0,"den":1}}`)
+	if !strings.Contains(dslRaw, `"ok":true`) {
+		t.Fatalf("ParseDslAndApply failed: %s", dslRaw)
+	}
+	badDslRaw := h.ParseDslAndApply(`{"input":"g4:3","mode":"note","staffId":"` + satbS0 + `","measureId":"` + satbM0 + `","voiceId":"` + satbV0 + `","offset":{"num":0,"den":1}}`)
+	if !strings.Contains(badDslRaw, `"ErrDslSyntax"`) || !strings.Contains(badDslRaw, `"column":4`) {
+		t.Fatalf("expected DslSyntaxError at col 4, got %s", badDslRaw)
+	}
+	xmlOut := h.ExportMusicXML()
+	if !strings.Contains(xmlOut, "<score-partwise") {
+		t.Fatalf("ExportMusicXML failed: %s", xmlOut)
+	}
+	impOut := h.ImportMusicXML(xmlOut)
+	if !strings.Contains(impOut, `"ok":true`) {
+		t.Fatalf("ImportMusicXML failed: %s", impOut)
+	}
+	encOut := h.EncodeRehearsalLink(`{"mode":"rehearse","focus":"a","loop":{"startBar":1,"endBar":4},"rate":0.8}`)
+	var encRes score.RehearsalLinkEncodeResult
+	if err := json.Unmarshal([]byte(encOut), &encRes); err != nil || !encRes.Ok {
+		t.Fatalf("EncodeRehearsalLink failed: %s", encOut)
+	}
+	decOut := h.DecodeRehearsalLink(encRes.Hash)
+	if !strings.Contains(decOut, `"ok":true`) || !strings.Contains(decOut, `"focus":"a"`) {
+		t.Fatalf("DecodeRehearsalLink failed: %s", decOut)
 	}
 
 	exported := h.ExportJSON()

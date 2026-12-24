@@ -1,8 +1,8 @@
+import type { Rational } from "../../contracts/rational";
 import type { EventDTO, ScoreDTO, TimeSignature } from "../../contracts/score";
 import type { VoiceBeamItem } from "./beaming";
 import type { MeiDocument, RawPageGeometry } from "./errors";
 import type { MetricContext } from "./metricContext";
-import type { Rational } from "../../contracts/rational";
 import type { VerovioRenderOptions } from "./renderConfig";
 
 /** Pure ScoreDTO -> MEI 5.0 XML serializer port (1 method). */
@@ -41,4 +41,10 @@ export interface BeamBucketPolicy {
     events: readonly EventDTO[],
     metricCtx: MetricContext
   ): readonly VoiceBeamItem[];
+}
+
+/** Composable domain Specification predicate (2 methods, ISP). */
+export interface Specification<T> {
+  isSatisfiedBy(candidate: T): boolean;
+  failureReasons(candidate: T): readonly string[];
 }

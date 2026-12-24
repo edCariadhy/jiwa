@@ -29,7 +29,7 @@ function stripCommentsAndStrings(src: string): string {
 describe("Engraver Architecture Boundary & Ratchet Audit", () => {
   it("keeps web/src/engraver/core/** free of adapters, verovio, sibling domains, and DOM APIs and <= 500 LOC per file", () => {
     const coreFiles = listTsFiles(CORE_DIR);
-    expect(coreFiles.length).toBeGreaterThan(0);
+    expect(coreFiles.length).toBeGreaterThanOrEqual(14);
 
     const forbiddenCoreCodeTokens = [
       /\bwindow\b/,
@@ -63,7 +63,7 @@ describe("Engraver Architecture Boundary & Ratchet Audit", () => {
     }
   });
 
-  it("ensures web/src/engraver/** never imports from pkg/core, editor/, playback/, or core-client/ and has 0 external URLs", () => {
+  it("ensures web/src/engraver/** never imports from pkg/core, editor/, playback/, or core-client/, has 0 external URLs, and never duplicates Rational", () => {
     const prodFiles = listTsFiles(ENGRAVER_DIR).filter(
       (f) => !f.includes(`${resolve(ENGRAVER_DIR, "__tests__")}`)
     );
@@ -82,18 +82,29 @@ describe("Engraver Architecture Boundary & Ratchet Audit", () => {
           pattern
         );
       }
+      expect(src, `${file} duplicates Rational class/interface`).not.toMatch(
+        /\b(?:class|interface|type)\s+Rational\b/
+      );
     }
   });
 
-  it("enforces ISP <= 4 methods on every interface in core/ports.ts", () => {
+  it("enforces ISP <= 4 methods on every interface in core/ports.ts and 0 Epic 3/4 deferred stubs (AC-20)", () => {
     const portsSrc = readFileSync(resolve(CORE_DIR, "ports.ts"), "utf8");
     const interfaceBlocks = portsSrc.match(/export interface\s+\w+(?:<[^>]+>)?\s*\{[\s\S]*?\n\}/g) ?? [];
-    expect(interfaceBlocks.length).toBeGreaterThanOrEqual(5);
+    expect(interfaceBlocks.length).toBeGreaterThanOrEqual(6);
 
     for (const block of interfaceBlocks) {
       const body = block.slice(block.indexOf("{") + 1, block.lastIndexOf("}"));
       const methodMatches = body.match(/^\s{2}[a-zA-Z_]\w*\s*\(/gm) ?? [];
       expect(methodMatches.length, `Interface exceeds 4 methods:\n${block}`).toBeLessThanOrEqual(4);
+    }
+
+    const prodFiles = listTsFiles(ENGRAVER_DIR).filter(
+      (f) => !f.includes(`${resolve(ENGRAVER_DIR, "__tests__")}`)
+    );
+    for (const file of prodFiles) {
+      const src = readFileSync(file, "utf8");
+      expect(src, `${file} contains Epic 3/4 stub marker`).not.toMatch(/\b(?:TODO|FIXME|NotImplemented)\b/);
     }
   });
 });

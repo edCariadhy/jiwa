@@ -7,9 +7,11 @@ export interface PlaybackConfig {
   readonly clockProbeMs: number;
   readonly lookaheadIntervalMs: number;
   readonly lookaheadWindowSec: number;
+  readonly minSwapLeadSec: number;
   readonly releaseFadeSec: number;
   readonly silenceThresholdDb: number;
   readonly maxLeadingTrimMs: number;
+  readonly maxLoopDiscontinuity: number;
   readonly logger?: PlaybackLoggerPort;
 }
 
@@ -19,9 +21,11 @@ export const DEFAULT_PLAYBACK_CONFIG: Omit<PlaybackConfig, "forceSynth" | "logge
   clockProbeMs: 100,
   lookaheadIntervalMs: 25,
   lookaheadWindowSec: 0.1,
+  minSwapLeadSec: 0.025,
   releaseFadeSec: 0.015,
   silenceThresholdDb: -54,
   maxLeadingTrimMs: 45,
+  maxLoopDiscontinuity: 0.005,
 };
 
 function readForceSynthFromQuery(search?: string): boolean {
@@ -49,10 +53,13 @@ export function resolvePlaybackConfig(
       overrides?.lookaheadIntervalMs ?? DEFAULT_PLAYBACK_CONFIG.lookaheadIntervalMs,
     lookaheadWindowSec:
       overrides?.lookaheadWindowSec ?? DEFAULT_PLAYBACK_CONFIG.lookaheadWindowSec,
+    minSwapLeadSec: overrides?.minSwapLeadSec ?? DEFAULT_PLAYBACK_CONFIG.minSwapLeadSec,
     releaseFadeSec: overrides?.releaseFadeSec ?? DEFAULT_PLAYBACK_CONFIG.releaseFadeSec,
     silenceThresholdDb:
       overrides?.silenceThresholdDb ?? DEFAULT_PLAYBACK_CONFIG.silenceThresholdDb,
     maxLeadingTrimMs: overrides?.maxLeadingTrimMs ?? DEFAULT_PLAYBACK_CONFIG.maxLeadingTrimMs,
+    maxLoopDiscontinuity:
+      overrides?.maxLoopDiscontinuity ?? DEFAULT_PLAYBACK_CONFIG.maxLoopDiscontinuity,
     logger: overrides?.logger,
   };
 }

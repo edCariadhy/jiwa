@@ -9,13 +9,19 @@ const FORBIDDEN_PATTERNS: readonly RegExp[] = [
   /\bdocument\b/,
   /\bAudioContext\b/,
   /\bwebkitAudioContext\b/,
+  /\bStereoPannerNode\b/,
+  /\bBiquadFilterNode\b/,
+  /\bDynamicsCompressorNode\b/,
   /\bfetch\s*\(/,
   /\brequestAnimationFrame\b/,
   /\bsetInterval\b/,
+  /\bsetTimeout\b/,
   /(?<!["'])\bperformance\b(?!["'])/,
   /\b__jiwaCore\b/,
   /\bengraver\b/,
+  /\beditor\b/,
   /\bScoreDTO\b/,
+  /\binterface\s+Rational\b|\btype\s+Rational\b|\bclass\s+Rational\b/,
 ];
 
 function stripComments(src: string): string {
@@ -37,14 +43,14 @@ function collectCoreSourceFiles(dir: string): string[] {
 }
 
 describe("playback/core static purity gate", () => {
-  it("contains zero forbidden browser, WebAudio, DOM, timer, WASM, engraver, or ScoreDTO references and stays <= 500 LOC", () => {
+  it("contains zero forbidden browser, WebAudio, DOM, timer, WASM, engraver, editor, ScoreDTO, or duplicate Rational references and stays <= 500 LOC", () => {
     const files = collectCoreSourceFiles(CORE_DIR);
     expect(files.length).toBeGreaterThan(0);
 
     for (const file of files) {
       const content = fs.readFileSync(file, "utf8");
       const lineCount = content.split("\n").length;
-      expect(lineCount, `${path.basename(file)} exceeds 500 LOC`).toBeLessThanOrEqual(500);
+      expect(lineCount, `${path.basename(file)} has ${lineCount} lines (exceeds 500 LOC)`).toBeLessThanOrEqual(500);
       const codeOnly = stripComments(content);
 
       for (const pattern of FORBIDDEN_PATTERNS) {

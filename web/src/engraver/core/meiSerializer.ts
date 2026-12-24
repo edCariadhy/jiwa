@@ -1,13 +1,31 @@
-import type { EventDTO, MeasureDTO, MeasureMetaDTO, ScoreDTO } from "../../contracts/score";
+import { Rational } from "../../contracts/rational";
+import type {
+  EventDTO,
+  LyricDTO,
+  MeasureMetaDTO,
+  PartDTO,
+  PartRole,
+  ScoreDTO,
+  StaffDTO,
+} from "../../contracts/score";
 import { BarAccidentalState } from "./accidentals";
 import { MetricBeamPolicy } from "./beaming";
+import { ClefSpec } from "./clef";
 import { DurationSpec } from "./duration";
 import { EngraverError, type MeiDocument } from "./errors";
 import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { BeamBucketPolicy, MeiSerializerPort } from "./ports";
-import { Rational } from "../../contracts/rational";
-import { validateEngraverInput } from "./validate";
+import { SpanIndex, type EventLocation } from "./spanIndex";
+import { EngraverInputSpec } from "./validate";
+
+interface StaffEntry {
+  readonly part: PartDTO;
+  readonly staff: StaffDTO;
+  readonly staffN: number;
+}
+
+const VOCAL_ROLES: ReadonlySet<PartRole> = new Set(["soprano", "alto", "tenor", "bass"]);
 
 function escapeXml(value: string): string {
   return value
@@ -18,42 +36,145 @@ function escapeXml(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
-/** Pure deterministic ScoreDTO -> MEI 5.0 XML serializer (EI-2, EI-3, EI-4, EI-5). */
+function serializeLyricsXml(lyrics: readonly LyricDTO[]): string {
+  const sorted = [...lyrics].sort((a, b) => a.verse - b.verse);
+  return sorted
+    .map((l) => {
+      let attrs = "";
+      if (l.syllabic === "begin") attrs = ' con="d" wordpos="i"';
+      else if (l.syllabic === "middle") attrs = ' con="d" wordpos="m"';
+      else if (l.syllabic === "end") attrs = ' wordpos="t"';
+      return `<verse n="${l.verse}"><syl${attrs}>${escapeXml(l.text)}</syl></verse>`;
+    })
+    .join("");
+}
+
+function buildStaffGroupXml(parts: readonly PartDTO[], staffNByStaffId: ReadonlyMap<string, number>): string[] {
+  const lines: string[] = ["            <staffGrp>"];
+  let idx = 0;
+
+  while (idx < parts.length) {
+    const part = parts[idx]!;
+    if (VOCAL_ROLES.has(part.role)) {
+      lines.push('              <staffGrp symbol="bracket" bar.thru="false">');
+      while (idx < parts.length && VOCAL_ROLES.has(parts[idx]!.role)) {
+        const vocalPart = parts[idx]!;
+        for (const staff of vocalPart.staves) {
+          const staffN = staffNByStaffId.get(staff.staffId)!;
+          const clefAttrs = ClefSpec.fromKind(staff.clef).toMeiAttrs();
+          lines.push(
+            `                <staffDef n="${staffN}" lines="5" ${clefAttrs}><label>${escapeXml(vocalPart.name)}</label><labelAbbr>${escapeXml(vocalPart.shortName)}</labelAbbr></staffDef>`
+          );
+        }
+        idx += 1;
+      }
+      lines.push("              </staffGrp>");
+      continue;
+    }
+
+    if (part.role === "piano") {
+      lines.push('              <staffGrp symbol="brace" bar.thru="true">');
+      lines.push(
+        `                <label>${escapeXml(part.name)}</label><labelAbbr>${escapeXml(part.shortName)}</labelAbbr>`
+      );
+      for (const staff of part.staves) {
+        const staffN = staffNByStaffId.get(staff.staffId)!;
+        const clefAttrs = ClefSpec.fromKind(staff.clef).toMeiAttrs();
+        lines.push(`                <staffDef n="${staffN}" lines="5" ${clefAttrs}/>`);
+      }
+      lines.push("              </staffGrp>");
+      idx += 1;
+      continue;
+    }
+
+    for (const staff of part.staves) {
+      const staffN = staffNByStaffId.get(staff.staffId)!;
+      const clefAttrs = ClefSpec.fromKind(staff.clef).toMeiAttrs();
+      lines.push(
+        `              <staffDef n="${staffN}" lines="5" ${clefAttrs}><label>${escapeXml(part.name)}</label><labelAbbr>${escapeXml(part.shortName)}</labelAbbr></staffDef>`
+      );
+    }
+    idx += 1;
+  }
+
+  lines.push("            </staffGrp>");
+  return lines;
+}
+
+/** Pure deterministic multistaff ScoreDTO -> MEI 5.0 XML serializer (EI-2..EI-7). */
 export class MeiSerializer implements MeiSerializerPort {
   private readonly beamPolicy: BeamBucketPolicy;
+  private readonly inputSpec = new EngraverInputSpec();
 
   constructor(beamPolicy: BeamBucketPolicy = new MetricBeamPolicy()) {
     this.beamPolicy = beamPolicy;
   }
 
   serialize(score: ScoreDTO): MeiDocument {
-    const reasons = validateEngraverInput(score);
+    const reasons = this.inputSpec.failureReasons(score);
     if (reasons.length > 0) {
       throw new EngraverError("ErrInvalidScoreInput", reasons.join("; "), { reasons });
     }
 
+    const staffEntries: StaffEntry[] = [];
+    const staffNByStaffId = new Map<string, number>();
+    const eventLocationById = new Map<string, EventLocation>();
+
+    for (const part of score.parts) {
+      for (const staff of part.staves) {
+        const staffN = staffEntries.length + 1;
+        staffEntries.push({ part, staff, staffN });
+        staffNByStaffId.set(staff.staffId, staffN);
+        for (const measure of staff.measures) {
+          for (let vIdx = 0; vIdx < measure.voices.length; vIdx++) {
+            const voice = measure.voices[vIdx]!;
+            for (const ev of voice.events) {
+              eventLocationById.set(ev.eventId, {
+                measureId: measure.measureId,
+                staffId: staff.staffId,
+                voiceId: voice.voiceId,
+                voiceSlot: vIdx as 0 | 1,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    const spanIndex = SpanIndex.fromScore(score, eventLocationById, staffNByStaffId);
     const firstMeta = score.measureMap[0]!;
-    const keySpec = KeySignatureSpec.fromDTO(firstMeta.keySignature!);
+    const rootKeySpec = KeySignatureSpec.fromDTO(firstMeta.keySignature!);
     const rootTs = firstMeta.timeSignature!;
     const hasPickup = firstMeta.capacityOverride !== undefined;
-    const measures = score.parts[0]!.staves[0]!.measures;
 
-    let accState = BarAccidentalState.initial(keySpec);
+    const accStates = staffEntries.map(() => BarAccidentalState.initial(rootKeySpec));
     let activeTs = rootTs;
-    let totalEvents = 0;
-    const measureXmls: string[] = [];
+    const sectionItems: string[] = [];
 
     for (let i = 0; i < score.measureMap.length; i++) {
       const meta = score.measureMap[i]!;
-      const measure = measures[i]!;
-      if (meta.timeSignature) {
-        activeTs = meta.timeSignature;
+      if (i > 0 && (meta.timeSignature !== undefined || meta.keySignature !== undefined)) {
+        const scoreDefAttrs: string[] = [];
+        if (meta.keySignature !== undefined) {
+          const nextKey = KeySignatureSpec.fromDTO(meta.keySignature);
+          scoreDefAttrs.push(`keysig="${nextKey.toMeiKeySig()}"`);
+          for (let s = 0; s < accStates.length; s++) {
+            accStates[s] = accStates[s]!.resetKeySignature(nextKey);
+          }
+        }
+        if (meta.timeSignature !== undefined) {
+          activeTs = meta.timeSignature;
+          scoreDefAttrs.push(
+            `meter.count="${activeTs.beats}" meter.unit="${activeTs.beatType}"`
+          );
+        }
+        sectionItems.push(`          <scoreDef ${scoreDefAttrs.join(" ")}/>`);
       }
+
       const metricCtx = new MetricContext(meta, activeTs, hasPickup);
-      const serialized = this.serializeMeasure(i, meta, measure, metricCtx, accState);
-      measureXmls.push(serialized.xml);
-      accState = serialized.nextAccState.advanceBar();
-      totalEvents += measure.voices[0]!.events.length;
+      sectionItems.push(
+        this.serializeMeasure(i, meta, metricCtx, staffEntries, accStates, spanIndex, staffNByStaffId)
+      );
     }
 
     const title = escapeXml(score.metadata?.title ?? "");
@@ -70,13 +191,11 @@ export class MeiSerializer implements MeiSerializerPort {
       "    <body>",
       "      <mdiv>",
       "        <score>",
-      `          <scoreDef keysig="${keySpec.toMeiKeySig()}" meter.count="${rootTs.beats}" meter.unit="${rootTs.beatType}">`,
-      "            <staffGrp>",
-      '              <staffDef n="1" lines="5" clef.shape="G" clef.line="2"/>',
-      "            </staffGrp>",
+      `          <scoreDef keysig="${rootKeySpec.toMeiKeySig()}" meter.count="${rootTs.beats}" meter.unit="${rootTs.beatType}">`,
+      ...buildStaffGroupXml(score.parts, staffNByStaffId),
       "          </scoreDef>",
       "          <section>",
-      ...measureXmls,
+      ...sectionItems,
       "          </section>",
       "        </score>",
       "      </mdiv>",
@@ -88,82 +207,112 @@ export class MeiSerializer implements MeiSerializerPort {
     return {
       xml,
       measureCount: score.measureMap.length,
-      eventCount: totalEvents,
+      staffCount: staffEntries.length,
+      eventCount: eventLocationById.size,
+      spanCount: spanIndex.count,
     };
   }
 
   private serializeMeasure(
     index: number,
     meta: MeasureMetaDTO,
-    measure: MeasureDTO,
     metricCtx: MetricContext,
-    initialAccState: BarAccidentalState
-  ): { xml: string; nextAccState: BarAccidentalState } {
-    const events = measure.voices[0]!.events;
+    staffEntries: readonly StaffEntry[],
+    accStates: BarAccidentalState[],
+    spanIndex: SpanIndex,
+    staffNByStaffId: ReadonlyMap<string, number>
+  ): string {
     const barNum = metricCtx.displayBarNumber(index);
     const metconAttr = metricCtx.isPickup() ? ' metcon="false"' : "";
     const measureIdAttr = escapeXml(meta.measureId);
-    let accState = initialAccState;
+    const measureChildren: string[] = [];
 
-    const layerItems: string[] = [];
-    if (metricCtx.isWholeBarMRest(events)) {
-      const mRestId = escapeXml(events[0]!.eventId);
-      layerItems.push(`                <mRest xml:id="${mRestId}"/>`);
-    } else {
-      const partitioned = this.beamPolicy.partitionVoiceEvents(events, metricCtx);
-      for (const item of partitioned) {
-        if (item.kind === "beam") {
-          const children: string[] = [];
-          for (const noteEv of item.events) {
-            const res = this.serializeEvent(noteEv, accState);
-            children.push(`                  ${res.xml}`);
-            accState = res.nextAccState;
-          }
-          layerItems.push(`                <beam>\n${children.join("\n")}\n                </beam>`);
-        } else {
-          const res = this.serializeEvent(item.event, accState);
-          layerItems.push(`                ${res.xml}`);
-          accState = res.nextAccState;
-        }
-      }
+    if (!metricCtx.isPickup()) {
+      measureChildren.push(`              <mNum>${barNum}</mNum>`);
     }
 
-    const xml = [
+    for (let s = 0; s < staffEntries.length; s++) {
+      const entry = staffEntries[s]!;
+      const measure = entry.staff.measures[index]!;
+      const { resolvedByEventId, nextState } = accStates[s]!.resolveMeasureVoices(measure.voices);
+      accStates[s] = nextState.advanceBar();
+
+      const voiceCount = measure.voices.length;
+      const layerXmls: string[] = [];
+
+      for (let v = 0; v < voiceCount; v++) {
+        const voice = measure.voices[v]!;
+        const layerN = v + 1;
+        const stemDir = voiceCount === 2 ? (layerN === 1 ? "up" : "down") : null;
+        const layerItems: string[] = [];
+
+        if (metricCtx.isWholeBarMRest(voice.events, voiceCount)) {
+          layerItems.push(`                  <mRest xml:id="${escapeXml(voice.events[0]!.eventId)}"/>`);
+        } else {
+          const partitioned = this.beamPolicy.partitionVoiceEvents(voice.events, metricCtx);
+          for (const item of partitioned) {
+            if (item.kind === "beam") {
+              const beamChildren = item.events.map(
+                (noteEv) =>
+                  `                    ${this.serializeEvent(noteEv, resolvedByEventId, stemDir, spanIndex)}`
+              );
+              layerItems.push(`                  <beam>\n${beamChildren.join("\n")}\n                  </beam>`);
+            } else {
+              layerItems.push(
+                `                  ${this.serializeEvent(item.event, resolvedByEventId, stemDir, spanIndex)}`
+              );
+            }
+          }
+        }
+
+        layerXmls.push(
+          [`                <layer n="${layerN}">`, ...layerItems, "                </layer>"].join("\n")
+        );
+      }
+
+      measureChildren.push(
+        [`              <staff n="${entry.staffN}">`, ...layerXmls, "              </staff>"].join("\n")
+      );
+    }
+
+    measureChildren.push(...spanIndex.serializeMeasureSpansXml(meta.measureId, staffNByStaffId, "              "));
+
+    return [
       `            <measure xml:id="${measureIdAttr}" n="${barNum}"${metconAttr}>`,
-      '              <staff n="1">',
-      '                <layer n="1">',
-      ...layerItems,
-      "                </layer>",
-      "              </staff>",
+      ...measureChildren,
       "            </measure>",
     ].join("\n");
-
-    return { xml, nextAccState: accState };
   }
 
   private serializeEvent(
     ev: EventDTO,
-    accState: BarAccidentalState
-  ): { xml: string; nextAccState: BarAccidentalState } {
+    resolvedByEventId: ReadonlyMap<string, ReturnType<BarAccidentalState["resolveNote"]>>,
+    stemDir: "up" | "down" | null,
+    spanIndex: SpanIndex
+  ): string {
     const id = escapeXml(ev.eventId);
     const durSpec = DurationSpec.fromRational(Rational.fromFraction(ev.duration));
 
     if (ev.kind === "rest") {
-      return {
-        xml: durSpec.wrapXml(`<rest xml:id="${id}" dur="${durSpec.dur}"/>`),
-        nextAccState: accState,
-      };
+      return durSpec.wrapXml(`<rest xml:id="${id}" ${durSpec.toMeiAttrs()}/>`);
     }
 
-    const resolved = accState.resolveNote(ev.pitch);
+    const resolved = resolvedByEventId.get(ev.eventId);
+    if (!resolved) {
+      throw new EngraverError("ErrInvalidScoreInput", `Missing accidental resolution for note ${ev.eventId}`);
+    }
+    const stemAttr = stemDir ? ` stem.dir="${stemDir}"` : "";
     const accidAttr = resolved.accid ? ` accid="${resolved.accid}"` : "";
     const accidGesAttr = resolved.accidGes ? ` accid.ges="${resolved.accidGes}"` : "";
     const pname = ev.pitch.step.toLowerCase();
-    const noteXml = `<note xml:id="${id}" pname="${pname}" oct="${ev.pitch.octave}" dur="${durSpec.dur}"${accidAttr}${accidGesAttr}/>`;
+    const attrs = `xml:id="${id}" pname="${pname}" oct="${ev.pitch.octave}" ${durSpec.toMeiAttrs()}${stemAttr}${accidAttr}${accidGesAttr}`;
 
-    return {
-      xml: durSpec.wrapXml(noteXml),
-      nextAccState: resolved.nextState,
-    };
+    const hasLyrics =
+      !spanIndex.isTiedContinuation(ev.eventId) && ev.lyrics !== undefined && ev.lyrics.length > 0;
+    const noteXml = hasLyrics
+      ? `<note ${attrs}>${serializeLyricsXml(ev.lyrics!)}</note>`
+      : `<note ${attrs}/>`;
+
+    return durSpec.wrapXml(noteXml);
   }
 }

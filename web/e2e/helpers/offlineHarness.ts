@@ -2,8 +2,45 @@ import { expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+declare global {
+  interface Window {
+    __jiwaMetrics?: Record<string, number>;
+  }
+}
+
 export interface OfflineSessionGuard {
   assertZeroErrors(): void;
+}
+
+export function loadSatbFixtureJson<T>(filename: string): T {
+  const fullPath = resolve(
+    process.cwd(),
+    "..",
+    "docs",
+    "epics",
+    "satb-choir",
+    "fixtures",
+    filename,
+  );
+  return JSON.parse(readFileSync(fullPath, "utf8")) as T;
+}
+
+export async function bootSatbEditorOffline(
+  page: Page,
+  query = "?audio=synth&preset=satb-choir",
+  hash = "",
+): Promise<OfflineSessionGuard> {
+  const guard = await attachOfflineGuard(page);
+  await page.goto(`/${query}${hash}`);
+  await page.locator(".jiwa-header").waitFor({ state: "visible", timeout: 15_000 });
+  if (hash.startsWith("#s=")) {
+    await page.locator(".jiwa-rehearse-dock").waitFor({ state: "visible", timeout: 15_000 });
+  } else if (query.includes("preset=")) {
+    await expect(page.locator(".jiwa-micro-hud")).toContainText("Note Entry", {
+      timeout: 15_000,
+    });
+  }
+  return guard;
 }
 
 export function loadFixtureJson<T>(filename: string): T {
@@ -54,18 +91,21 @@ export async function attachOfflineGuard(page: Page): Promise<OfflineSessionGuar
 
 export async function bootEditorOffline(
   page: Page,
-  query = "?audio=synth",
+  query = "?audio=synth&preset=single-melody",
 ): Promise<OfflineSessionGuard> {
   const guard = await attachOfflineGuard(page);
   await page.goto(`/${query}`);
-  await expect(page.getByTestId("mode-badge")).toHaveText("NOTE ENTRY", {
+  await page.locator(".jiwa-header").waitFor({ state: "visible", timeout: 15_000 });
+  await expect(page.locator(".jiwa-micro-hud")).toContainText("Note Entry", {
     timeout: 15_000,
   });
+  await page.locator(".jiwa-sheet").focus();
   return guard;
 }
 
 export async function exportJiwaJsonText(page: Page): Promise<string> {
   const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "jiwa ▾" }).click();
   await page.getByTestId("save-btn").click();
   const download = await downloadPromise;
   const path = await download.path();
@@ -78,6 +118,7 @@ export async function importJiwaJsonText(
   rawJson: string,
 ): Promise<void> {
   const chooserPromise = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "jiwa ▾" }).click();
   await page.getByTestId("open-btn").click();
   const chooser = await chooserPromise;
   await chooser.setFiles({

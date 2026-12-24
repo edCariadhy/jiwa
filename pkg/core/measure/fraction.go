@@ -232,6 +232,33 @@ func (f Fraction) String() string {
 	return fmt.Sprintf("%d/%d", f.Num, f.Den)
 }
 
+// DecomposeWestern reports whether f represents a single undotted (1/1..1/32),
+// single-dotted (3/2..3/32), or double-dotted (7/8..7/32) Western duration,
+// returning its base denominator and dot count in exact rational arithmetic.
+func (f Fraction) DecomposeWestern() (baseDen int64, dots int, ok bool) {
+	if err := f.Validate(); err != nil || !f.IsPositive() {
+		return 0, 0, false
+	}
+	switch f.Num {
+	case 1:
+		switch f.Den {
+		case 1, 2, 4, 8, 16, 32:
+			return f.Den, 0, true
+		}
+	case 3:
+		switch f.Den {
+		case 2, 4, 8, 16, 32:
+			return f.Den / 2, 1, true
+		}
+	case 7:
+		switch f.Den {
+		case 8, 16, 32:
+			return f.Den / 4, 2, true
+		}
+	}
+	return 0, 0, false
+}
+
 func gcdUint64(a, b uint64) uint64 {
 	for b != 0 {
 		a, b = b, a%b

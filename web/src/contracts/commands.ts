@@ -1,21 +1,152 @@
-import type { Fraction, Pitch, PitchStep } from "./score";
+import type {
+  ClefKind,
+  DynamicLevel,
+  EnsemblePreset,
+  Fraction,
+  HairpinDirection,
+  KeySignature,
+  LyricDTO,
+  PartRole,
+  Pitch,
+  PitchStep,
+  TimeSignature,
+} from "./score";
 
 export interface PitchInput {
-  readonly step: PitchStep; // Nearest-octave & active key-sig alter resolved identically by score-core
+  readonly step: PitchStep;
 }
 
+export type AddSpanPayload =
+  | {
+      readonly kind: "tie";
+      readonly staffId: string;
+      readonly voiceSlot: 0 | 1;
+      readonly startEventId: string;
+      readonly endEventId: string;
+    }
+  | {
+      readonly kind: "slur";
+      readonly staffId: string;
+      readonly voiceSlot: 0 | 1;
+      readonly startEventId: string;
+      readonly endEventId: string;
+    }
+  | {
+      readonly kind: "dynamic";
+      readonly staffId: string;
+      readonly startEventId: string;
+      readonly level: DynamicLevel;
+    }
+  | {
+      readonly kind: "hairpin";
+      readonly staffId: string;
+      readonly startEventId: string;
+      readonly endEventId: string;
+      readonly direction: HairpinDirection;
+    };
+
+export type VoicingTransformKind =
+  | "invert-up"
+  | "invert-down"
+  | "spread-close"
+  | "spread-open";
+
 export type Command =
-  | { readonly type: "PutEvent"; readonly measureId: string; readonly voiceId: string; readonly offset: Fraction; readonly kind: "note" | "rest"; readonly duration: Fraction; readonly pitch?: Pitch; readonly pitchInput?: PitchInput }
-  | { readonly type: "DeleteEvent"; readonly measureId: string; readonly voiceId: string; readonly eventId: string }
-  | { readonly type: "SetEventPitch"; readonly measureId: string; readonly voiceId: string; readonly eventId: string; readonly pitch: Pitch }
-  | { readonly type: "TransposeEvent"; readonly measureId: string; readonly voiceId: string; readonly eventId: string; readonly diatonicSteps?: number; readonly octaves?: number }
-  | { readonly type: "SetEventAccidental"; readonly measureId: string; readonly voiceId: string; readonly eventId: string; readonly alter: -1 | 0 | 1 }
-  | { readonly type: "SetEventDuration"; readonly measureId: string; readonly voiceId: string; readonly eventId: string; readonly duration: Fraction }
+  | {
+      readonly type: "PutEvent";
+      readonly partId?: string;
+      readonly staffId?: string;
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly offset: Fraction;
+      readonly kind: "note" | "rest";
+      readonly duration: Fraction;
+      readonly pitch?: Pitch;
+      readonly pitchInput?: PitchInput;
+      readonly autoTie?: boolean;
+    }
+  | {
+      readonly type: "DeleteEvent";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+    }
+  | {
+      readonly type: "SetEventPitch";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly pitch: Pitch;
+    }
+  | {
+      readonly type: "TransposeEvent";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly diatonicSteps?: number;
+      readonly octaves?: number;
+    }
+  | {
+      readonly type: "SetEventAccidental";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly alter: -1 | 0 | 1;
+    }
+  | {
+      readonly type: "SetEventDuration";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly duration: Fraction;
+    }
   | { readonly type: "AppendMeasure"; readonly afterMeasureId?: string }
-  | { readonly type: "AppendMeasureAndPutEvent"; readonly kind: "note" | "rest"; readonly duration: Fraction; readonly pitch?: Pitch; readonly pitchInput?: PitchInput }
+  | {
+      readonly type: "AppendMeasureAndPutEvent";
+      readonly partId?: string;
+      readonly staffId?: string;
+      readonly voiceSlot?: 0 | 1;
+      readonly kind: "note" | "rest";
+      readonly duration: Fraction;
+      readonly pitch?: Pitch;
+      readonly pitchInput?: PitchInput;
+    }
   | { readonly type: "DeleteMeasure"; readonly measureId: string }
   | { readonly type: "SetTimeSignature"; readonly beats: number; readonly beatType: number }
   | { readonly type: "SetPickupDuration"; readonly capacityOverride: Fraction | null }
-  | { readonly type: "SetKeySignature"; readonly fifths: number; readonly mode: "major" }
+  | { readonly type: "SetKeySignature"; readonly fifths: number; readonly mode: "major" | "minor" }
   | { readonly type: "SetTempo"; readonly bpm: number }
-  | { readonly type: "SetMetadata"; readonly title?: string; readonly composer?: string };
+  | { readonly type: "SetMetadata"; readonly title?: string; readonly composer?: string }
+  | { readonly type: "BatchCommand"; readonly commands: readonly Command[]; readonly label?: string }
+  | {
+      readonly type: "InitEnsemblePreset";
+      readonly preset: EnsemblePreset;
+      readonly measures?: number;
+      readonly timeSignature?: TimeSignature;
+      readonly keySignature?: KeySignature;
+      readonly tempo?: { readonly beatUnit: Fraction; readonly bpm: number };
+      readonly metadata?: { readonly title: string; readonly composer: string };
+    }
+  | {
+      readonly type: "AddPart";
+      readonly role: PartRole;
+      readonly name: string;
+      readonly shortName: string;
+      readonly clefs: readonly ClefKind[];
+    }
+  | { readonly type: "RemovePart"; readonly partId: string }
+  | { readonly type: "SetStaffClef"; readonly staffId: string; readonly clef: ClefKind }
+  | { readonly type: "AddVoice"; readonly staffId: string; readonly measureId: string }
+  | { readonly type: "RemoveVoice"; readonly staffId: string; readonly measureId: string; readonly voiceId: string }
+  | { readonly type: "SetEventLyrics"; readonly eventId: string; readonly lyrics: readonly LyricDTO[] }
+  | { readonly type: "AddSpan"; readonly span: AddSpanPayload }
+  | { readonly type: "RemoveSpan"; readonly spanId: string }
+  | {
+      readonly type: "ApplyVoicingTransform";
+      readonly kind: VoicingTransformKind;
+      readonly measureId: string;
+      readonly offset: Fraction;
+      readonly endMeasureId?: string;
+      readonly endOffset?: Fraction;
+      readonly pedalLock: boolean;
+    };

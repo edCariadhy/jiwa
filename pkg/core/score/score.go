@@ -2,10 +2,71 @@ package score
 
 import (
 	"fmt"
-	"math/big"
 
 	"github.com/jiwa/jiwa/pkg/core/measure"
 	"github.com/jiwa/jiwa/pkg/core/note"
+)
+
+// PartRole identifies the choral/instrumental role of a Part.
+type PartRole string
+
+const (
+	RoleSoprano PartRole = "soprano"
+	RoleAlto    PartRole = "alto"
+	RoleTenor   PartRole = "tenor"
+	RoleBass    PartRole = "bass"
+	RolePiano   PartRole = "piano"
+	RoleMelody  PartRole = "melody"
+)
+
+// IsValid reports whether r is a supported PartRole.
+func (r PartRole) IsValid() bool {
+	switch r {
+	case RoleSoprano, RoleAlto, RoleTenor, RoleBass, RolePiano, RoleMelody:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsVocal reports whether r is an SATB vocal part subject to choral voicing/linting.
+func (r PartRole) IsVocal() bool {
+	switch r {
+	case RoleSoprano, RoleAlto, RoleTenor, RoleBass:
+		return true
+	default:
+		return false
+	}
+}
+
+// ClefKind enumerates the 5 supported musical clefs.
+type ClefKind string
+
+const (
+	ClefTreble    ClefKind = "treble"
+	ClefTreble8vb ClefKind = "treble-8vb"
+	ClefAlto      ClefKind = "alto"
+	ClefTenor     ClefKind = "tenor"
+	ClefBass      ClefKind = "bass"
+)
+
+// IsValid reports whether c is one of the 5 supported clefs.
+func (c ClefKind) IsValid() bool {
+	switch c {
+	case ClefTreble, ClefTreble8vb, ClefAlto, ClefTenor, ClefBass:
+		return true
+	default:
+		return false
+	}
+}
+
+// EnsemblePreset identifies canonical Epic 2 score presets.
+type EnsemblePreset string
+
+const (
+	PresetSATBChoir    EnsemblePreset = "satb-choir"
+	PresetSATBPiano    EnsemblePreset = "satb-piano"
+	PresetSingleMelody EnsemblePreset = "single-melody"
 )
 
 // Metadata holds document-level descriptive properties.
@@ -19,7 +80,7 @@ func (m Metadata) Equal(other Metadata) bool {
 	return m.Title == other.Title && m.Composer == other.Composer
 }
 
-// Tempo maps whole-note beat fractions to wall-clock seconds.
+// Tempo maps whole-note beat fractions to BPM (seconds conversion lives in pkg/core/playback).
 type Tempo struct {
 	BeatUnit measure.Fraction `json:"beatUnit"`
 	BPM      int              `json:"bpm"`
@@ -36,230 +97,6 @@ func (t Tempo) Validate() error {
 	return nil
 }
 
-// BeatToSeconds converts an exact whole-note beat offset to seconds via GCD-reduced math/big.Rat.
-func (t Tempo) BeatToSeconds(beat measure.Fraction) float64 {
-	if beat.IsZero() || t.BPM <= 0 || t.BeatUnit.Num <= 0 {
-		return 0
-	}
-	var beatRat, unitFactor, sec big.Rat
-	beatRat.SetFrac64(beat.Num, beat.Den)
-	unitFactor.SetFrac64(60*t.BeatUnit.Den, int64(t.BPM)*t.BeatUnit.Num)
-	sec.Mul(&beatRat, &unitFactor)
-	f, _ := sec.Float64()
-	return f
-}
-
-// MeasureMeta holds timeline properties for a measure in Score.MeasureMap.
-type MeasureMeta struct {
-	MeasureID        NodeID                 `json:"measureId"`
-	Index            int                    `json:"index"`
-	TimeSignature    *measure.TimeSignature `json:"timeSignature,omitempty"`
-	CapacityOverride *measure.Fraction      `json:"capacityOverride,omitempty"`
-	KeySignature     *note.KeySignature     `json:"keySignature,omitempty"`
-	Tempo            *Tempo                 `json:"tempo,omitempty"`
-}
-
-// EffectiveCapacity returns CapacityOverride when set on measure 0, else ts.BarDuration().
-func (mm MeasureMeta) EffectiveCapacity(ts measure.TimeSignature) measure.Fraction {
-	if mm.Index == 0 && mm.CapacityOverride != nil {
-		return *mm.CapacityOverride
-	}
-	return ts.BarDuration()
-}
-
-// MetricOrigin returns BarDuration - EffectiveCapacity (0 unless pickup measure).
-func (mm MeasureMeta) MetricOrigin(ts measure.TimeSignature) measure.Fraction {
-	full := ts.BarDuration()
-	eff := mm.EffectiveCapacity(ts)
-	diff, err := full.Sub(eff)
-	if err != nil {
-		return measure.Fraction{Num: 0, Den: 1}
-	}
-	return diff
-}
-
-// IsPickup reports whether this measure carries an anacrusis capacity override.
-func (mm MeasureMeta) IsPickup() bool {
-	return mm.Index == 0 && mm.CapacityOverride != nil
-}
-
-// Clone returns a deep copy of MeasureMeta.
-func (mm MeasureMeta) Clone() MeasureMeta {
-	cp := mm
-	if mm.TimeSignature != nil {
-		ts := *mm.TimeSignature
-		cp.TimeSignature = &ts
-	}
-	if mm.CapacityOverride != nil {
-		co := *mm.CapacityOverride
-		cp.CapacityOverride = &co
-	}
-	if mm.KeySignature != nil {
-		ks := *mm.KeySignature
-		cp.KeySignature = &ks
-	}
-	if mm.Tempo != nil {
-		tp := *mm.Tempo
-		cp.Tempo = &tp
-	}
-	return cp
-}
-
-// Measure holds the musical voices for one bar in a Staff.
-type Measure struct {
-	MeasureID NodeID       `json:"measureId"`
-	Voices    []note.Voice `json:"voices"`
-}
-
-// PrimaryVoice returns voice 0 or ErrInvalidScore if empty.
-func (m *Measure) PrimaryVoice() (*note.Voice, error) {
-	if len(m.Voices) == 0 {
-		return nil, NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s has no voices", m.MeasureID))
-	}
-	return &m.Voices[0], nil
-}
-
-// FindVoice locates a voice by NodeID.
-func (m *Measure) FindVoice(id NodeID) (*note.Voice, error) {
-	for i := range m.Voices {
-		if m.Voices[i].VoiceID == string(id) {
-			return &m.Voices[i], nil
-		}
-	}
-	return nil, NewDomainError(ErrInvalidTarget, fmt.Sprintf("voice %s not found in measure %s", id, m.MeasureID))
-}
-
-// Clone returns a deep copy of Measure.
-func (m Measure) Clone() Measure {
-	voices := make([]note.Voice, len(m.Voices))
-	for i, v := range m.Voices {
-		voices[i] = v.Clone()
-	}
-	return Measure{
-		MeasureID: m.MeasureID,
-		Voices:    voices,
-	}
-}
-
-// Validate verifies measure ID, non-empty voices, valid events, and exact bar capacity.
-func (m Measure) Validate(capacity measure.Fraction) error {
-	if err := m.MeasureID.Validate(); err != nil {
-		return err
-	}
-	if len(m.Voices) == 0 {
-		return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s has zero voices", m.MeasureID))
-	}
-	for _, v := range m.Voices {
-		if err := NodeID(v.VoiceID).Validate(); err != nil {
-			return err
-		}
-		if len(v.Events) == 0 {
-			return NewDomainError(ErrInvalidScore, fmt.Sprintf("voice %s has zero events", v.VoiceID))
-		}
-		for _, ev := range v.Events {
-			if err := NodeID(ev.EventID).Validate(); err != nil {
-				return err
-			}
-			if err := ev.Validate(); err != nil {
-				return ToDomainError(err)
-			}
-		}
-		total, err := v.TotalDuration()
-		if err != nil {
-			return ToDomainError(err)
-		}
-		if !total.Equal(capacity) {
-			return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s voice %s duration %s != capacity %s", m.MeasureID, v.VoiceID, total, capacity))
-		}
-	}
-	return nil
-}
-
-// Staff holds one staff of ordered Measures.
-type Staff struct {
-	StaffID  NodeID    `json:"staffId"`
-	Clef     string    `json:"clef"`
-	Measures []Measure `json:"measures"`
-}
-
-// FindMeasure returns a pointer and index for the given MeasureID.
-func (s *Staff) FindMeasure(id NodeID) (*Measure, int, bool) {
-	for i := range s.Measures {
-		if s.Measures[i].MeasureID == id {
-			return &s.Measures[i], i, true
-		}
-	}
-	return nil, -1, false
-}
-
-// Clone returns a deep copy of Staff.
-func (s Staff) Clone() Staff {
-	measures := make([]Measure, len(s.Measures))
-	for i, m := range s.Measures {
-		measures[i] = m.Clone()
-	}
-	return Staff{
-		StaffID:  s.StaffID,
-		Clef:     s.Clef,
-		Measures: measures,
-	}
-}
-
-// Validate verifies StaffID and clef.
-func (s Staff) Validate() error {
-	if err := s.StaffID.Validate(); err != nil {
-		return err
-	}
-	if s.Clef != "treble" {
-		return NewDomainError(ErrInvalidScore, fmt.Sprintf("unsupported clef %q", s.Clef))
-	}
-	return nil
-}
-
-// Part holds one musical part containing one or more staves.
-type Part struct {
-	PartID NodeID  `json:"partId"`
-	Name   string  `json:"name"`
-	Staves []Staff `json:"staves"`
-}
-
-// PrimaryStaff returns staff 0 or ErrInvalidScore if empty.
-func (p *Part) PrimaryStaff() (*Staff, error) {
-	if len(p.Staves) == 0 {
-		return nil, NewDomainError(ErrInvalidScore, fmt.Sprintf("part %s has no staves", p.PartID))
-	}
-	return &p.Staves[0], nil
-}
-
-// Clone returns a deep copy of Part.
-func (p Part) Clone() Part {
-	staves := make([]Staff, len(p.Staves))
-	for i, st := range p.Staves {
-		staves[i] = st.Clone()
-	}
-	return Part{
-		PartID: p.PartID,
-		Name:   p.Name,
-		Staves: staves,
-	}
-}
-
-// Validate verifies PartID and staff presence.
-func (p Part) Validate() error {
-	if err := p.PartID.Validate(); err != nil {
-		return err
-	}
-	if len(p.Staves) == 0 {
-		return NewDomainError(ErrInvalidScore, fmt.Sprintf("part %s has no staves", p.PartID))
-	}
-	for _, st := range p.Staves {
-		if err := st.Validate(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Score is the Aggregate Root owning canonical musical state and monotonic NextID.
 type Score struct {
 	SchemaVersion string        `json:"schemaVersion"`
@@ -267,6 +104,7 @@ type Score struct {
 	Metadata      Metadata      `json:"metadata"`
 	MeasureMap    []MeasureMeta `json:"measureMap"`
 	Parts         []Part        `json:"parts"`
+	Spans         []Span        `json:"spans"`
 }
 
 // MintID allocates a deterministic monotonic NodeID and advances NextID.
@@ -290,6 +128,54 @@ func (s *Score) FindMeasureIndex(id NodeID) (int, bool) {
 		}
 	}
 	return -1, false
+}
+
+// FindStaff locates a Staff by StaffID across all parts.
+func (s *Score) FindStaff(staffID NodeID) (partIdx, staffIdx int, ok bool) {
+	for pIdx := range s.Parts {
+		for sIdx := range s.Parts[pIdx].Staves {
+			if s.Parts[pIdx].Staves[sIdx].StaffID == staffID {
+				return pIdx, sIdx, true
+			}
+		}
+	}
+	return -1, -1, false
+}
+
+// FindVoiceLocation locates a Voice across all parts, staves, and measures.
+func (s *Score) FindVoiceLocation(voiceID NodeID) (partIdx, staffIdx, measureIdx, voiceIdx int, ok bool) {
+	target := string(voiceID)
+	for pIdx := range s.Parts {
+		for sIdx := range s.Parts[pIdx].Staves {
+			for mIdx := range s.Parts[pIdx].Staves[sIdx].Measures {
+				for vIdx := range s.Parts[pIdx].Staves[sIdx].Measures[mIdx].Voices {
+					if s.Parts[pIdx].Staves[sIdx].Measures[mIdx].Voices[vIdx].VoiceID == target {
+						return pIdx, sIdx, mIdx, vIdx, true
+					}
+				}
+			}
+		}
+	}
+	return -1, -1, -1, -1, false
+}
+
+// FindEventLocation locates an Event across all parts, staves, measures, and voices.
+func (s *Score) FindEventLocation(eventID NodeID) (partIdx, staffIdx, measureIdx, voiceIdx, eventIdx int, ok bool) {
+	target := string(eventID)
+	for pIdx := range s.Parts {
+		for sIdx := range s.Parts[pIdx].Staves {
+			for mIdx := range s.Parts[pIdx].Staves[sIdx].Measures {
+				for vIdx := range s.Parts[pIdx].Staves[sIdx].Measures[mIdx].Voices {
+					for eIdx := range s.Parts[pIdx].Staves[sIdx].Measures[mIdx].Voices[vIdx].Events {
+						if s.Parts[pIdx].Staves[sIdx].Measures[mIdx].Voices[vIdx].Events[eIdx].EventID == target {
+							return pIdx, sIdx, mIdx, vIdx, eIdx, true
+						}
+					}
+				}
+			}
+		}
+	}
+	return -1, -1, -1, -1, -1, false
 }
 
 // ActiveTimeSignature resolves the effective TimeSignature at measureIdx.
@@ -356,13 +242,18 @@ func (s *Score) MetricOrigin(measureIdx int) measure.Fraction {
 	return s.MeasureMap[measureIdx].MetricOrigin(s.ActiveTimeSignature(measureIdx))
 }
 
-// ResolveNearestOctave scans backward across rests and barlines to pick the unique
-// minimum-distance octave for step in the active key signature, clamped to [C3..C7].
+// ResolveNearestOctave resolves nearest octave on primary part/staff/voice.
 func (s *Score) ResolveNearestOctave(measureIdx int, offset measure.Fraction, step note.PitchStep) note.Pitch {
+	return s.ResolveNearestOctaveForVoice(0, 0, measureIdx, 0, offset, step)
+}
+
+// ResolveNearestOctaveForVoice scans backward on (partIdx, staffIdx, voiceIdx) and falls back to staff clef octave.
+func (s *Score) ResolveNearestOctaveForVoice(partIdx, staffIdx, measureIdx, voiceIdx int, offset measure.Fraction, step note.PitchStep) note.Pitch {
 	var prev *note.Pitch
-	measures := s.Parts[0].Staves[0].Measures
-	if measureIdx >= 0 && measureIdx < len(measures) {
-		if p, ok := measures[measureIdx].Voices[0].LastNoteBefore(offset); ok {
+	st := s.Parts[partIdx].Staves[staffIdx]
+	measures := st.Measures
+	if measureIdx >= 0 && measureIdx < len(measures) && voiceIdx < len(measures[measureIdx].Voices) {
+		if p, ok := measures[measureIdx].Voices[voiceIdx].LastNoteBefore(offset); ok {
 			prev = &p
 		}
 	}
@@ -371,14 +262,17 @@ func (s *Score) ResolveNearestOctave(measureIdx int, offset measure.Fraction, st
 		startPrev = len(measures) - 1
 	}
 	for i := startPrev; prev == nil && i >= 0; i-- {
-		pv := measures[i].Voices[0]
+		if voiceIdx >= len(measures[i].Voices) {
+			continue
+		}
+		pv := measures[i].Voices[voiceIdx]
 		if cap, err := pv.TotalDuration(); err == nil {
 			if p, ok := pv.LastNoteBefore(cap); ok {
 				prev = &p
 			}
 		}
 	}
-	return note.NearestOctave(prev, step, s.ActiveKeySignature(measureIdx))
+	return note.NearestOctave(prev, step, s.ActiveKeySignature(measureIdx), st.DefaultOctave())
 }
 
 // Clone returns a deep copy of Score for copy-on-write transitions.
@@ -394,122 +288,14 @@ func (s *Score) Clone() *Score {
 	for i, p := range s.Parts {
 		parts[i] = p.Clone()
 	}
+	spans := make([]Span, len(s.Spans))
+	copy(spans, s.Spans)
 	return &Score{
 		SchemaVersion: s.SchemaVersion,
 		NextID:        s.NextID,
 		Metadata:      s.Metadata,
 		MeasureMap:    mm,
 		Parts:         parts,
+		Spans:         spans,
 	}
-}
-
-// Config configures New to construct an invariant-valid initial Score.
-type Config struct {
-	Title          string
-	Composer       string
-	Measures       int
-	TimeSignature  measure.TimeSignature
-	PickupDuration *measure.Fraction
-	KeySignature   note.KeySignature
-	Tempo          Tempo
-}
-
-// Normalized fills zero-valued config fields with canonical defaults.
-func (c Config) Normalized() Config {
-	if c.Measures <= 0 {
-		c.Measures = 4
-	}
-	if c.TimeSignature.Beats <= 0 || c.TimeSignature.BeatType <= 0 {
-		c.TimeSignature = measure.TimeSignature{Beats: 4, BeatType: 4}
-	}
-	if c.KeySignature.Mode == "" {
-		c.KeySignature.Mode = "major"
-	}
-	if c.Tempo.BPM == 0 {
-		c.Tempo = Tempo{BeatUnit: measure.Fraction{Num: 1, Den: 4}, BPM: 120}
-	}
-	if c.Tempo.BeatUnit.Den == 0 {
-		c.Tempo.BeatUnit = measure.Fraction{Num: 1, Den: 4}
-	}
-	return c
-}
-
-// NewDefault creates the canonical 4-bar 4/4 C-major 120 BPM score (NextID=15).
-func NewDefault() *Score {
-	return New(Config{
-		Measures:      4,
-		TimeSignature: measure.TimeSignature{Beats: 4, BeatType: 4},
-		KeySignature:  note.KeySignature{Fifths: 0, Mode: "major"},
-		Tempo:         Tempo{BeatUnit: measure.Fraction{Num: 1, Den: 4}, BPM: 120},
-	})
-}
-
-// New constructs an invariant-valid Score with canonical auto-rest decomposition.
-func New(cfg Config) *Score {
-	c := cfg.Normalized()
-	s := &Score{
-		SchemaVersion: "1.0",
-		NextID:        1,
-		Metadata:      Metadata{Title: c.Title, Composer: c.Composer},
-		MeasureMap:    make([]MeasureMeta, c.Measures),
-	}
-
-	measureIDs := make([]NodeID, c.Measures)
-	for i := 0; i < c.Measures; i++ {
-		measureIDs[i] = s.MintID(PrefixMeasure)
-		meta := MeasureMeta{
-			MeasureID: measureIDs[i],
-			Index:     i,
-		}
-		if i == 0 {
-			ts := c.TimeSignature
-			ks := c.KeySignature
-			tp := c.Tempo
-			meta.TimeSignature = &ts
-			meta.KeySignature = &ks
-			meta.Tempo = &tp
-			if c.PickupDuration != nil {
-				p := *c.PickupDuration
-				meta.CapacityOverride = &p
-			}
-		}
-		s.MeasureMap[i] = meta
-	}
-
-	partID := s.MintID(PrefixPart)
-	staffID := s.MintID(PrefixStaff)
-
-	voiceIDs := make([]NodeID, c.Measures)
-	for i := 0; i < c.Measures; i++ {
-		voiceIDs[i] = s.MintID(PrefixVoice)
-	}
-
-	measures := make([]Measure, c.Measures)
-	for i := 0; i < c.Measures; i++ {
-		cap := s.EffectiveCapacity(i)
-		origin := s.MetricOrigin(i)
-		restDurs := note.DecomposeRests(c.TimeSignature, origin, cap, measure.Fraction{Num: 0, Den: 1}, cap)
-		events := make([]note.Event, len(restDurs))
-		for j, d := range restDurs {
-			events[j] = note.NewRest(string(s.MintID(PrefixEvent)), d)
-		}
-		measures[i] = Measure{
-			MeasureID: measureIDs[i],
-			Voices: []note.Voice{{
-				VoiceID: string(voiceIDs[i]),
-				Events:  events,
-			}},
-		}
-	}
-
-	s.Parts = []Part{{
-		PartID: partID,
-		Name:   "Melody",
-		Staves: []Staff{{
-			StaffID:  staffID,
-			Clef:     "treble",
-			Measures: measures,
-		}},
-	}}
-	return s
 }

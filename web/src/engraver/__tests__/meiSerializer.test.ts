@@ -1,11 +1,22 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { EventDTO, MeasureDTO, MeasureMetaDTO, ScoreDTO } from "../../contracts/score";
+import type {
+  ClefKind,
+  EventDTO,
+  LyricDTO,
+  MeasureDTO,
+  MeasureMetaDTO,
+  PartRole,
+  Pitch,
+  PitchStep,
+  ScoreDTO,
+  SpanDTO,
+} from "../../contracts/score";
 import { EngraverError } from "../core/errors";
 import { MeiSerializer } from "../core/meiSerializer";
 
-function buildScoreFromSummary(
+function buildSingleMelodyScore(
   title: string,
   fifths: number,
   beats: number,
@@ -15,9 +26,11 @@ function buildScoreFromSummary(
     events: Array<{
       kind: "note" | "rest";
       duration: { num: number; den: number };
-      pitch?: { step: "C" | "D" | "E" | "F" | "G" | "A" | "B"; alter: -2 | -1 | 0 | 1 | 2; octave: number } | null;
+      pitch?: Pitch | null;
+      lyrics?: readonly LyricDTO[];
     }>;
-  }>
+  }>,
+  spans: readonly SpanDTO[] = []
 ): ScoreDTO {
   let id = 1;
   const mint = (prefix: string) => `${prefix}_${id++}`;
@@ -48,6 +61,7 @@ function buildScoreFromSummary(
           kind: "note",
           duration: ev.duration,
           pitch: ev.pitch!,
+          ...(ev.lyrics ? { lyrics: ev.lyrics } : {}),
         };
       }
       return {
@@ -62,7 +76,7 @@ function buildScoreFromSummary(
   }
 
   return {
-    schemaVersion: "1.0",
+    schemaVersion: "2.0",
     nextId: id,
     metadata: { title, composer: "Test" },
     measureMap,
@@ -70,16 +84,207 @@ function buildScoreFromSummary(
       {
         partId: "p_1",
         name: "Melody",
+        shortName: "Mel",
+        role: "melody",
         staves: [{ staffId: "s_1", clef: "treble", measures }],
       },
     ],
+    spans,
+  };
+}
+
+function parsePitchToken(token: string, alterOverride?: number): Pitch {
+  const m = /^([A-G])([b#]?)(-?\d+)$/.exec(token);
+  if (!m) throw new Error(`Bad pitch token: ${token}`);
+  const step = m[1]! as PitchStep;
+  const acc = m[2]!;
+  const octave = Number(m[3]!);
+  const alter = alterOverride !== undefined ? alterOverride : acc === "b" ? -1 : acc === "#" ? 1 : 0;
+  return { step, alter: alter as Pitch["alter"], octave };
+}
+
+function buildAbideWithMeScore(): {
+  score: ScoreDTO;
+  tenorBar4ContId: string;
+  bar7SopA4Id: string;
+} {
+  const path = resolve(
+    __dirname,
+    "../../../../docs/epics/satb-choir/fixtures/abide-with-me-satb.fixture.json"
+  );
+  const raw = JSON.parse(readFileSync(path, "utf8")) as {
+    setup: {
+      title: string;
+      composer: string;
+      keySignature: { fifths: number; mode: "major" | "minor" };
+      timeSignature: { beats: number; beatType: number };
+      tempo: { beatUnit: { num: number; den: number }; bpm: number };
+      parts: Array<{ id: string; name: string; shortName: string; role: PartRole; clef: ClefKind }>;
+    };
+    bars: Array<{
+      bar: number;
+      dynamics?: Array<{ beat: { num: number; den: number }; mark: "pp" | "p" | "mp" | "mf" | "f" | "ff" }>;
+      hairpins?: Array<{ kind: "cresc" | "dim"; startBar: number; endBar: number }>;
+      lyrics?: Array<{
+        offset: { num: number; den: number };
+        text: string;
+        syllabic: "single" | "begin" | "middle" | "end";
+      }>;
+      voices: Record<
+        string,
+        Array<{
+          kind: "note" | "rest";
+          pitch?: string;
+          alter?: number;
+          offset: { num: number; den: number };
+          duration: { num: number; den: number };
+          slur?: "start" | "end";
+          tieStart?: boolean;
+          tieStop?: boolean;
+        }>
+      >;
+    }>;
+  };
+
+  let id = 1;
+  const mint = (prefix: string) => `${prefix}_${id++}`;
+  const measureMap: MeasureMetaDTO[] = raw.bars.map((bar, i) => ({
+    measureId: `m_${bar.bar}`,
+    index: i,
+    ...(i === 0
+      ? {
+          timeSignature: raw.setup.timeSignature,
+          keySignature: raw.setup.keySignature,
+          tempo: raw.setup.tempo,
+        }
+      : {}),
+  }));
+
+  const spans: SpanDTO[] = [];
+  let tenorBar4ContId = "";
+  let bar7SopA4Id = "";
+
+  const parts = raw.setup.parts.map((partSpec) => {
+    const partId = `p_${partSpec.id}`;
+    const staffId = `s_${partSpec.id}`;
+    let openSlurStartId: string | null = null;
+    let openTieStartId: string | null = null;
+
+    const measures: MeasureDTO[] = raw.bars.map((bar, barIdx) => {
+      const measureId = measureMap[barIdx]!.measureId;
+      const barEvents = bar.voices[partSpec.id]!;
+      const events: EventDTO[] = barEvents.map((ev, evIdx) => {
+        const eventId = `e_${partSpec.id}_${bar.bar}_${evIdx}`;
+        if (ev.kind === "rest") {
+          return { eventId, kind: "rest", duration: ev.duration };
+        }
+        const pitch = parsePitchToken(ev.pitch!, ev.alter);
+        if (partSpec.id === "soprano" && bar.bar === 7 && evIdx === 3) {
+          bar7SopA4Id = eventId;
+        }
+        if (partSpec.id === "tenor" && bar.bar === 4 && evIdx === 1) {
+          tenorBar4ContId = eventId;
+        }
+
+        if (ev.slur === "start") {
+          openSlurStartId = eventId;
+        } else if (ev.slur === "end" && openSlurStartId) {
+          spans.push({
+            spanId: mint("sl"),
+            kind: "slur",
+            staffId,
+            voiceSlot: 0,
+            startEventId: openSlurStartId,
+            endEventId: eventId,
+          });
+          openSlurStartId = null;
+        }
+
+        if (ev.tieStart) {
+          openTieStartId = eventId;
+        } else if (ev.tieStop && openTieStartId) {
+          spans.push({
+            spanId: mint("t"),
+            kind: "tie",
+            staffId,
+            voiceSlot: 0,
+            startEventId: openTieStartId,
+            endEventId: eventId,
+          });
+          openTieStartId = null;
+        }
+
+        const matchedLyric = bar.lyrics?.find(
+          (l) => l.offset.num === ev.offset.num && l.offset.den === ev.offset.den
+        );
+        // Intentionally also pass a lyric on tenorBar4ContId to verify SpanIndex defensive guard skips it
+        const lyrics: LyricDTO[] | undefined =
+          partSpec.id === "tenor" && bar.bar === 4 && evIdx === 1
+            ? [{ verse: 1, text: "SHOULD_SKIP", syllabic: "single" }]
+            : matchedLyric
+              ? [{ verse: 1, text: matchedLyric.text, syllabic: matchedLyric.syllabic }]
+              : undefined;
+
+        return {
+          eventId,
+          kind: "note",
+          duration: ev.duration,
+          pitch,
+          ...(lyrics ? { lyrics } : {}),
+        };
+      });
+
+      if (partSpec.id === "soprano" && bar.dynamics) {
+        for (const dyn of bar.dynamics) {
+          spans.push({
+            spanId: mint("dyn"),
+            kind: "dynamic",
+            staffId,
+            startEventId: events[0]!.eventId,
+            level: dyn.mark,
+          });
+        }
+      }
+
+      return { measureId, voices: [{ voiceId: `v_${partSpec.id}_${bar.bar}`, events }] };
+    });
+
+    if (partSpec.id === "soprano") {
+      // Bar 2 beat 1/2 -> Bar 3 beat 0 cresc; Bar 5 beat 1/2 -> Bar 6 beat 0 cresc; Bar 7 beat 1/2 -> Bar 8 beat 0 cresc
+      spans.push(
+        { spanId: mint("hp"), kind: "hairpin", staffId, startEventId: "e_soprano_2_1", endEventId: "e_soprano_3_0", direction: "cresc" },
+        { spanId: mint("hp"), kind: "hairpin", staffId, startEventId: "e_soprano_5_1", endEventId: "e_soprano_6_0", direction: "cresc" },
+        { spanId: mint("hp"), kind: "hairpin", staffId, startEventId: "e_soprano_7_2", endEventId: "e_soprano_8_0", direction: "cresc" }
+      );
+    }
+
+    return {
+      partId,
+      name: partSpec.name,
+      shortName: partSpec.shortName,
+      role: partSpec.role,
+      staves: [{ staffId, clef: partSpec.clef, measures }],
+    };
+  });
+
+  return {
+    score: {
+      schemaVersion: "2.0",
+      nextId: id,
+      metadata: { title: raw.setup.title, composer: raw.setup.composer },
+      measureMap,
+      parts,
+      spans,
+    },
+    tenorBar4ContId,
+    bar7SopA4Id,
   };
 }
 
 describe("MeiSerializer", () => {
   const serializer = new MeiSerializer();
 
-  it("serializes Happy Birthday with pickup metcon='false' n='0', beaming, and 26 xml:ids", () => {
+  it("serializes Happy Birthday with pickup metcon='false' n='0', <mNum>1..8, beaming, and 26 xml:ids", () => {
     const hbPath = resolve(
       __dirname,
       "../../../../docs/epics/single-score-mvp/fixtures/happy-birthday.fixture.json"
@@ -93,13 +298,13 @@ describe("MeiSerializer", () => {
           events: Array<{
             kind: "note" | "rest";
             duration: { num: number; den: number };
-            pitch: { step: "C" | "D" | "E" | "F" | "G" | "A" | "B"; alter: 0; octave: number } | null;
+            pitch: Pitch | null;
           }>;
         }>;
       };
     };
 
-    const score = buildScoreFromSummary(
+    const score = buildSingleMelodyScore(
       hb.setup.title,
       0,
       3,
@@ -112,27 +317,28 @@ describe("MeiSerializer", () => {
 
     const doc = serializer.serialize(score);
     expect(doc.measureCount).toBe(9);
+    expect(doc.staffCount).toBe(1);
     expect(doc.eventCount).toBe(26);
     expect(doc.xml).toContain('keysig="0" meter.count="3" meter.unit="4"');
     expect(doc.xml).toContain('n="0" metcon="false"');
-    expect(doc.xml).toContain('n="1"');
-    expect(doc.xml).toContain('n="8"');
+    expect(doc.xml).not.toContain("<mNum>0</mNum>");
+    expect(doc.xml).toContain("<mNum>1</mNum>");
+    expect(doc.xml).toContain("<mNum>8</mNum>");
     expect(doc.xml).toContain("<beam>");
     expect(doc.xml).toContain("<rest xml:id=");
     expect(doc.xml).not.toContain("<mRest");
 
-    // Deterministic output across repeated invocations
     expect(serializer.serialize(score).xml).toBe(doc.xml);
   });
 
-  it("enforces EI-2 <mRest> strictly on full non-pickup 1-rest bars and individual <rest> on 3/4", () => {
-    const score44 = buildScoreFromSummary("Empty 4/4", 0, 4, 4, [
+  it("enforces EI-2 <mRest> strictly on full non-pickup 1-voice bars and individual <rest> on 3/4", () => {
+    const score44 = buildSingleMelodyScore("Empty 4/4", 0, 4, 4, [
       { events: [{ kind: "rest", duration: { num: 1, den: 1 } }] },
     ]);
     const doc44 = serializer.serialize(score44);
     expect(doc44.xml).toContain('<mRest xml:id="e_3"/>');
 
-    const score34 = buildScoreFromSummary("Empty 3/4", 0, 3, 4, [
+    const score34 = buildSingleMelodyScore("Empty 3/4", 0, 3, 4, [
       {
         events: [
           { kind: "rest", duration: { num: 1, den: 2 } },
@@ -147,7 +353,7 @@ describe("MeiSerializer", () => {
   });
 
   it("serializes G major key-sig accidentals and cautionary natural/sharp across barline (AC-6)", () => {
-    const score = buildScoreFromSummary("G Major & <XML>", 1, 4, 4, [
+    const score = buildSingleMelodyScore("G Major & <XML>", 1, 4, 4, [
       {
         events: [
           { kind: "note", duration: { num: 1, den: 4 }, pitch: { step: "F", alter: 1, octave: 4 } },
@@ -171,12 +377,11 @@ describe("MeiSerializer", () => {
     expect(doc.xml).toContain('pname="f" oct="4" dur="4" accid.ges="s"/>');
     expect(doc.xml).toContain('pname="f" oct="4" dur="4" accid="n"/>');
     expect(doc.xml).toContain('pname="f" oct="4" dur="4" accid="f"/>');
-    // Cautionary sharp on first F#4 in bar 2
     expect(doc.xml).toContain('pname="f" oct="4" dur="4" accid="s"/>');
   });
 
   it("serializes non-dyadic 5/10 and 8/10 with exact <tuplet num='5' numbase='4'>", () => {
-    const score510 = buildScoreFromSummary("5/10 Meter", 0, 5, 10, [
+    const score510 = buildSingleMelodyScore("5/10 Meter", 0, 5, 10, [
       {
         events: [
           { kind: "note", duration: { num: 1, den: 10 }, pitch: { step: "C", alter: 0, octave: 4 } },
@@ -191,7 +396,7 @@ describe("MeiSerializer", () => {
     expect(doc510.xml).toContain('<tuplet num="5" numbase="3" bracket.visible="false" num.visible="false"><rest xml:id="e_5" dur="2"/></tuplet>');
     expect(doc510.xml).not.toContain("<beam>");
 
-    const score810 = buildScoreFromSummary("8/10 Empty", 0, 8, 10, [
+    const score810 = buildSingleMelodyScore("8/10 Empty", 0, 8, 10, [
       { events: [{ kind: "rest", duration: { num: 4, den: 5 } }] },
     ]);
     const doc810 = serializer.serialize(score810);
@@ -199,8 +404,202 @@ describe("MeiSerializer", () => {
     expect(doc810.xml).toContain('<mRest xml:id="e_3"/>');
   });
 
+  it("serializes Abide With Me 8-bar SATB with bracket, 4 clefs, dotted notes, origin-measure spans, Bar 7 A♮4, and tied-continuation lyric skip", () => {
+    const { score, tenorBar4ContId, bar7SopA4Id } = buildAbideWithMeScore();
+    const doc = serializer.serialize(score);
+
+    expect(doc.staffCount).toBe(4);
+    expect(doc.measureCount).toBe(8);
+    expect(doc.spanCount).toBe(score.spans.length);
+
+    expect(doc.xml).toContain('<staffGrp symbol="bracket" bar.thru="false">');
+    expect(doc.xml).toContain("<label>Soprano</label><labelAbbr>S</labelAbbr>");
+    expect(doc.xml).toContain('clef.shape="G" clef.line="2" clef.dis="8" clef.dis.place="below"');
+    expect(doc.xml).toContain('clef.shape="F" clef.line="4"');
+    expect(doc.xml).toContain("<mNum>1</mNum>");
+    expect(doc.xml).toContain("<mNum>8</mNum>");
+
+    // Dotted half (3/4) & Bass Bar 6 dotted quarter (3/8) emit @dots="1", never <tuplet>
+    expect(doc.xml).toContain('dur="2" dots="1"');
+    expect(doc.xml).toContain('dur="4" dots="1"');
+    expect(doc.xml).not.toContain("<tuplet");
+
+    // Bar 7 Soprano A♮4 emits accid="n"
+    expect(doc.xml).toContain(`xml:id="${bar7SopA4Id}" pname="a" oct="4" dur="4" accid="n"`);
+
+    // Origin-measure spans: tie, slur, dynam, hairpin form="cres"
+    expect(doc.xml).toContain('<tie xml:id="');
+    expect(doc.xml).toContain('<slur xml:id="');
+    expect(doc.xml).toContain('<dynam xml:id="');
+    expect(doc.xml).toContain('<hairpin xml:id="');
+    expect(doc.xml).toContain('form="cres"');
+    expect(doc.xml).not.toContain('form="cresc"');
+
+    // Lyrics & defensive tied-continuation skip on Tenor Bar 4 Beat 3
+    expect(doc.xml).toContain('<verse n="1"><syl con="d" wordpos="i">A</syl></verse>');
+    expect(doc.xml).toContain('<verse n="1"><syl wordpos="t">bide</syl></verse>');
+    expect(doc.xml).toContain(`<note xml:id="${tenorBar4ContId}" pname="b" oct="3" dur="4" accid.ges="f"/>`);
+    expect(doc.xml).not.toContain("SHOULD_SKIP");
+  });
+
+  it("serializes SATB + Piano 6-staff with brace, all 5 clefs, 2-layer stems/cross-layer accidentals/no-<mRest>, and mid-score key/meter change", () => {
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 100,
+      metadata: { title: "SATB + Piano", composer: "Test" },
+      measureMap: [
+        {
+          measureId: "m_1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          keySignature: { fifths: 0, mode: "major" },
+        },
+        {
+          measureId: "m_2",
+          index: 1,
+          timeSignature: { beats: 3, beatType: 4 },
+          keySignature: { fifths: 1, mode: "major" },
+        },
+      ],
+      parts: [
+        {
+          partId: "p_s",
+          name: "Soprano",
+          shortName: "S",
+          role: "soprano",
+          staves: [
+            {
+              staffId: "s_s",
+              clef: "treble",
+              measures: [
+                { measureId: "m_1", voices: [{ voiceId: "v_s1", events: [{ eventId: "e_s1", kind: "rest", duration: { num: 1, den: 1 } }] }] },
+                { measureId: "m_2", voices: [{ voiceId: "v_s2", events: [{ eventId: "e_s2", kind: "note", duration: { num: 3, den: 4 }, pitch: { step: "F", alter: 1, octave: 4 } }] }] },
+              ],
+            },
+          ],
+        },
+        {
+          partId: "p_a",
+          name: "Alto",
+          shortName: "A",
+          role: "alto",
+          staves: [
+            {
+              staffId: "s_a",
+              clef: "alto",
+              measures: [
+                { measureId: "m_1", voices: [{ voiceId: "v_a1", events: [{ eventId: "e_a1", kind: "rest", duration: { num: 1, den: 1 } }] }] },
+                { measureId: "m_2", voices: [{ voiceId: "v_a2", events: [{ eventId: "e_a2", kind: "rest", duration: { num: 3, den: 4 } }] }] },
+              ],
+            },
+          ],
+        },
+        {
+          partId: "p_t",
+          name: "Tenor",
+          shortName: "T",
+          role: "tenor",
+          staves: [
+            {
+              staffId: "s_t",
+              clef: "tenor",
+              measures: [
+                { measureId: "m_1", voices: [{ voiceId: "v_t1", events: [{ eventId: "e_t1", kind: "rest", duration: { num: 1, den: 1 } }] }] },
+                { measureId: "m_2", voices: [{ voiceId: "v_t2", events: [{ eventId: "e_t2", kind: "rest", duration: { num: 3, den: 4 } }] }] },
+              ],
+            },
+          ],
+        },
+        {
+          partId: "p_b",
+          name: "Bass",
+          shortName: "B",
+          role: "bass",
+          staves: [
+            {
+              staffId: "s_b",
+              clef: "bass",
+              measures: [
+                { measureId: "m_1", voices: [{ voiceId: "v_b1", events: [{ eventId: "e_b1", kind: "rest", duration: { num: 1, den: 1 } }] }] },
+                { measureId: "m_2", voices: [{ voiceId: "v_b2", events: [{ eventId: "e_b2", kind: "rest", duration: { num: 3, den: 4 } }] }] },
+              ],
+            },
+          ],
+        },
+        {
+          partId: "p_pno",
+          name: "Piano",
+          shortName: "Pno",
+          role: "piano",
+          staves: [
+            {
+              staffId: "s_rh",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m_1",
+                  voices: [
+                    {
+                      voiceId: "v_rh1",
+                      events: [
+                        { eventId: "e_rh1_1", kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "F", alter: 1, octave: 4 } },
+                        { eventId: "e_rh1_2", kind: "rest", duration: { num: 1, den: 2 } },
+                      ],
+                    },
+                    {
+                      voiceId: "v_rh2",
+                      events: [
+                        { eventId: "e_rh2_1", kind: "rest", duration: { num: 1, den: 4 } },
+                        { eventId: "e_rh2_2", kind: "note", duration: { num: 3, den: 4 }, pitch: { step: "F", alter: 1, octave: 4 } },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  measureId: "m_2",
+                  voices: [
+                    { voiceId: "v_rh2_m2_1", events: [{ eventId: "e_rh2_m2_1", kind: "rest", duration: { num: 3, den: 4 } }] },
+                    { voiceId: "v_rh2_m2_2", events: [{ eventId: "e_rh2_m2_2", kind: "rest", duration: { num: 3, den: 4 } }] },
+                  ],
+                },
+              ],
+            },
+            {
+              staffId: "s_lh",
+              clef: "bass",
+              measures: [
+                { measureId: "m_1", voices: [{ voiceId: "v_lh1", events: [{ eventId: "e_lh1", kind: "rest", duration: { num: 1, den: 1 } }] }] },
+                { measureId: "m_2", voices: [{ voiceId: "v_lh2", events: [{ eventId: "e_lh2", kind: "rest", duration: { num: 3, den: 4 } }] }] },
+              ],
+            },
+          ],
+        },
+      ],
+      spans: [],
+    };
+
+    const doc = serializer.serialize(score);
+    expect(doc.staffCount).toBe(6);
+    expect(doc.xml).toContain('<staffGrp symbol="bracket" bar.thru="false">');
+    expect(doc.xml).toContain('<staffGrp symbol="brace" bar.thru="true">');
+    expect(doc.xml).toContain('clef.shape="C" clef.line="3"');
+    expect(doc.xml).toContain('clef.shape="C" clef.line="4"');
+
+    // 2-layer RH stems + cross-layer F#4 inheritance (layer 2 omits redundant accid="s", uses accid.ges="s")
+    expect(doc.xml).toContain('<note xml:id="e_rh1_1" pname="f" oct="4" dur="2" stem.dir="up" accid="s"/>');
+    expect(doc.xml).toContain('<note xml:id="e_rh2_2" pname="f" oct="4" dur="2" dots="1" stem.dir="down" accid.ges="s"/>');
+
+    // 2-voice staff in m_2 MUST NOT emit <mRest>, must emit explicit <rest>
+    expect(doc.xml).toContain('<rest xml:id="e_rh2_m2_1" dur="2" dots="1"/>');
+    expect(doc.xml).toContain('<rest xml:id="e_rh2_m2_2" dur="2" dots="1"/>');
+
+    // Mid-score key/meter change emits <scoreDef> and resets Soprano BarAccidentalState to G major (no cautionary sharp on F#4)
+    expect(doc.xml).toContain('<scoreDef keysig="1s" meter.count="3" meter.unit="4"/>');
+    expect(doc.xml).toContain('<note xml:id="e_s2" pname="f" oct="4" dur="2" dots="1" accid.ges="s"/>');
+  });
+
   it("rejects malformed score inputs with ErrInvalidScoreInput", () => {
-    const broken = buildScoreFromSummary("Broken", 0, 4, 4, [
+    const broken = buildSingleMelodyScore("Broken", 0, 4, 4, [
       { events: [{ kind: "rest", duration: { num: 1, den: 2 } }] },
     ]);
     expect(() => serializer.serialize(broken)).toThrowError(EngraverError);

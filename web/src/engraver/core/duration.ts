@@ -1,5 +1,5 @@
-import { EngraverError } from "./errors";
 import { Rational } from "../../contracts/rational";
+import { EngraverError } from "./errors";
 
 export type MeiDur = "1" | "2" | "4" | "8" | "16" | "32";
 
@@ -17,17 +17,21 @@ const DYADIC_DENOMINATORS: readonly (readonly [number, MeiDur])[] = [
   [32, "32"],
 ];
 
-/** Value object mapping any positive Rational duration to MEI @dur + optional exact <tuplet>. */
+const DEN_TO_DUR: ReadonlyMap<number, MeiDur> = new Map(DYADIC_DENOMINATORS);
+
+/** Value object mapping any positive Rational duration to plain/@dots MEI @dur or exact <tuplet>. */
 export class DurationSpec {
   readonly dur: MeiDur;
+  readonly dots: 0 | 1 | 2;
   readonly tuplet: TupletRatio | null;
 
-  private constructor(dur: MeiDur, tuplet: TupletRatio | null) {
+  private constructor(dur: MeiDur, dots: 0 | 1 | 2, tuplet: TupletRatio | null) {
     this.dur = dur;
+    this.dots = dots;
     this.tuplet = tuplet;
   }
 
-  /** Converts a positive Rational into a plain dyadic @dur or exact non-dyadic tuplet wrapper. */
+  /** Resolves plain dyadic, single-dotted, double-dotted, or exact non-dyadic tuplet in strict priority order. */
   static fromRational(duration: Rational): DurationSpec {
     if (!duration.isPositive()) {
       throw new EngraverError("ErrInvalidScoreInput", "Event duration must be positive", {
@@ -35,14 +39,31 @@ export class DurationSpec {
       });
     }
 
-    if (duration.isDyadic()) {
-      const match = DYADIC_DENOMINATORS.find(([den]) => den === duration.den);
-      if (match) {
-        return new DurationSpec(match[1], null);
+    // 1. Plain dyadic: 1 / 2^k (k in 0..5)
+    if (duration.num === 1) {
+      const dur = DEN_TO_DUR.get(duration.den);
+      if (dur) {
+        return new DurationSpec(dur, 0, null);
       }
     }
 
-    // Smallest dyadic base b = 1 / 2^k >= duration (clamped k in 0..5).
+    // 2. Single-dotted dyadic: 3 / 2^(k+1) -> baseDen = den / 2 in {1..32}
+    if (duration.num === 3 && duration.den % 2 === 0) {
+      const dur = DEN_TO_DUR.get(duration.den / 2);
+      if (dur) {
+        return new DurationSpec(dur, 1, null);
+      }
+    }
+
+    // 3. Double-dotted dyadic: 7 / 2^(k+2) -> baseDen = den / 4 in {1..32}
+    if (duration.num === 7 && duration.den % 4 === 0) {
+      const dur = DEN_TO_DUR.get(duration.den / 4);
+      if (dur) {
+        return new DurationSpec(dur, 2, null);
+      }
+    }
+
+    // 4. Non-dyadic fallback: smallest dyadic base b = 1 / 2^k >= duration (k in 0..5).
     let chosenDen = 1;
     let chosenDur: MeiDur = "1";
     for (const [den, label] of DYADIC_DENOMINATORS) {
@@ -55,11 +76,19 @@ export class DurationSpec {
     }
 
     const ratio = Rational.of(duration.den, duration.num * chosenDen);
-    return new DurationSpec(chosenDur, { num: ratio.num, numbase: ratio.den });
+    return new DurationSpec(chosenDur, 0, { num: ratio.num, numbase: ratio.den });
   }
 
   isTuplet(): boolean {
     return this.tuplet !== null;
+  }
+
+  isFlagged(): boolean {
+    return this.tuplet === null && (this.dur === "8" || this.dur === "16" || this.dur === "32");
+  }
+
+  toMeiAttrs(): string {
+    return this.dots > 0 ? `dur="${this.dur}" dots="${this.dots}"` : `dur="${this.dur}"`;
   }
 
   wrapXml(innerXml: string): string {

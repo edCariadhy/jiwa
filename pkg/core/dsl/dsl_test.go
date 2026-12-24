@@ -1,0 +1,171 @@
+package dsl_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/jiwa/jiwa/pkg/core/dsl"
+	"github.com/jiwa/jiwa/pkg/core/measure"
+	"github.com/jiwa/jiwa/pkg/core/note"
+	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/core/session"
+)
+
+func TestDslParserAndLyricStrip(t *testing.T) {
+	parser := dsl.DslParser{}
+
+	t.Run("abs pitch with sticky duration and barline", func(t *testing.T) {
+		s := score.New(score.Config{Measures: 2})
+		sess := session.NewFromScore(s)
+		req := dsl.ParseRequest{
+			Input:     "g4:8 g | a:4 b:4.",
+			Mode:      "auto",
+			StaffID:   s.Parts[0].Staves[0].StaffID,
+			MeasureID: s.MeasureMap[0].MeasureID,
+			VoiceID:   score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID),
+			Offset:    measure.MustFraction(0, 1),
+		}
+		batch, err := parser.Parse(sess.Snapshot(), req)
+		if err != nil {
+			t.Fatalf("Parse failed: %v", err)
+		}
+		if _, err := sess.Dispatch(batch); err != nil {
+			t.Fatalf("Dispatch(batch) failed: %v", err)
+		}
+		snap := sess.Snapshot()
+		bar0 := snap.Parts[0].Staves[0].Measures[0].Voices[0].Events
+		if bar0[0].Pitch.MIDI() != 67 || !bar0[0].Duration.Equal(measure.MustFraction(1, 8)) ||
+			bar0[1].Pitch.MIDI() != 67 || !bar0[1].Duration.Equal(measure.MustFraction(1, 8)) {
+			t.Fatalf("unexpected bar0 events: %+v", bar0)
+		}
+		bar1 := snap.Parts[0].Staves[0].Measures[1].Voices[0].Events
+		if bar1[0].Pitch.Step != note.StepA || !bar1[0].Duration.Equal(measure.MustFraction(1, 4)) ||
+			bar1[1].Pitch.Step != note.StepB || !bar1[1].Duration.Equal(measure.MustFraction(3, 8)) {
+			t.Fatalf("unexpected bar1 events: %+v", bar1)
+		}
+		if _, err := sess.Undo(); err != nil {
+			t.Fatalf("Undo failed: %v", err)
+		}
+		if sess.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].Events[0].IsNote() {
+			t.Fatalf("1-step undo did not revert DSL batch")
+		}
+	})
+
+	t.Run("scale degrees in Eb major with dynamic and tie", func(t *testing.T) {
+		s := score.New(score.Config{
+			Measures:     1,
+			KeySignature: note.KeySignature{Fifths: -3, Mode: "major"},
+		})
+		sess := session.NewFromScore(s)
+		batch, err := parser.Parse(sess.Snapshot(), dsl.ParseRequest{
+			Input:     "@mf 3:2~ 3:4 r:4",
+			Mode:      "note",
+			StaffID:   s.Parts[0].Staves[0].StaffID,
+			MeasureID: s.MeasureMap[0].MeasureID,
+			VoiceID:   score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID),
+			Offset:    measure.MustFraction(0, 1),
+		})
+		if err != nil {
+			t.Fatalf("Parse failed: %v", err)
+		}
+		if _, err := sess.Dispatch(batch); err != nil {
+			t.Fatalf("Dispatch failed: %v", err)
+		}
+		snap := sess.Snapshot()
+		evs := snap.Parts[0].Staves[0].Measures[0].Voices[0].Events
+		if evs[0].Pitch.MIDI() != 67 || evs[1].Pitch.MIDI() != 67 || !evs[2].IsRest() {
+			t.Fatalf("unexpected Eb major scale degree events: %+v", evs)
+		}
+		if len(snap.Spans) != 2 {
+			t.Fatalf("expected 1 dynamic + 1 tie span, got %+v", snap.Spans)
+		}
+	})
+
+	t.Run("lyric strip skips rests and tied continuations", func(t *testing.T) {
+		s := score.New(score.Config{Measures: 2})
+		sess := session.NewFromScore(s)
+		m0 := s.MeasureMap[0].MeasureID
+		v0 := score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
+		m1 := s.MeasureMap[1].MeasureID
+		v1 := score.NodeID(s.Parts[0].Staves[0].Measures[1].Voices[0].VoiceID)
+		stID := s.Parts[0].Staves[0].StaffID
+		g4 := note.Pitch{Step: note.StepG, Octave: 4}
+		q := measure.MustFraction(1, 4)
+
+		r1, _ := sess.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: v0, Offset: measure.MustFraction(0, 1), Kind: note.KindNote, Duration: q, Pitch: &g4})
+		// offset 1/4 left as Rest
+		r3, _ := sess.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: v0, Offset: measure.MustFraction(1, 2), Kind: note.KindNote, Duration: q, Pitch: &g4})
+		r4, _ := sess.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: v0, Offset: measure.MustFraction(3, 4), Kind: note.KindNote, Duration: q, Pitch: &g4})
+		_, _ = sess.Dispatch(score.AddSpanCommand{Span: score.Span{
+			Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0,
+			StartEventID: score.NodeID(r3.CreatedEventID), EndEventID: score.NodeID(r4.CreatedEventID),
+		}})
+		r5, _ := sess.Dispatch(score.PutEventCommand{MeasureID: m1, VoiceID: v1, Offset: measure.MustFraction(0, 1), Kind: note.KindNote, Duration: q, Pitch: &g4})
+		r6, _ := sess.Dispatch(score.PutEventCommand{MeasureID: m1, VoiceID: v1, Offset: q, Kind: note.KindNote, Duration: q, Pitch: &g4})
+
+		batch, err := parser.Parse(sess.Snapshot(), dsl.ParseRequest{
+			Input:     "L: A-bide with me;",
+			Mode:      "auto",
+			StaffID:   stID,
+			MeasureID: m0,
+			VoiceID:   v0,
+			Offset:    measure.MustFraction(0, 1),
+		})
+		if err != nil {
+			t.Fatalf("lyric Parse failed: %v", err)
+		}
+		if _, err := sess.Dispatch(batch); err != nil {
+			t.Fatalf("lyric Dispatch failed: %v", err)
+		}
+		snap := sess.Snapshot()
+		findLyrics := func(id string) []note.Lyric {
+			_, _, mi, vi, ei, _ := snap.FindEventLocation(score.NodeID(id))
+			return snap.Parts[0].Staves[0].Measures[mi].Voices[vi].Events[ei].Lyrics
+		}
+		if l1 := findLyrics(r1.CreatedEventID); len(l1) != 1 || l1[0].Text != "A" || l1[0].Syllabic != note.SyllabicBegin {
+			t.Fatalf("unexpected r1 lyrics: %+v", l1)
+		}
+		if l3 := findLyrics(r3.CreatedEventID); len(l3) != 1 || l3[0].Text != "bide" || l3[0].Syllabic != note.SyllabicEnd {
+			t.Fatalf("unexpected r3 lyrics: %+v", l3)
+		}
+		if l4 := findLyrics(r4.CreatedEventID); len(l4) != 0 {
+			t.Fatalf("tied continuation r4 must have 0 lyrics, got %+v", l4)
+		}
+		if l5 := findLyrics(r5.CreatedEventID); len(l5) != 1 || l5[0].Text != "with" {
+			t.Fatalf("unexpected r5 lyrics: %+v", l5)
+		}
+		if l6 := findLyrics(r6.CreatedEventID); len(l6) != 1 || l6[0].Text != "me;" {
+			t.Fatalf("unexpected r6 lyrics: %+v", l6)
+		}
+	})
+
+	t.Run("syntax error leaves zero mutation and exact column", func(t *testing.T) {
+		s := score.New(score.Config{Measures: 1})
+		before, _ := score.EncodeJSON(s)
+		for _, tc := range []struct {
+			input   string
+			wantCol int
+			wantTok string
+		}{
+			{"g4:3 a4:4", 4, "g4:3"},
+			{"@fff c4:4", 1, "@fff"},
+		} {
+			_, err := parser.Parse(s, dsl.ParseRequest{
+				Input:     tc.input,
+				Mode:      "note",
+				StaffID:   s.Parts[0].Staves[0].StaffID,
+				MeasureID: s.MeasureMap[0].MeasureID,
+				VoiceID:   score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID),
+				Offset:    measure.MustFraction(0, 1),
+			})
+			var synErr *dsl.SyntaxError
+			if !errors.As(err, &synErr) || synErr.Column != tc.wantCol || synErr.Token != tc.wantTok {
+				t.Fatalf("input %q: got err=%v, want col=%d tok=%q", tc.input, err, tc.wantCol, tc.wantTok)
+			}
+		}
+		after, _ := score.EncodeJSON(s)
+		if string(before) != string(after) {
+			t.Fatalf("Score mutated on failed DSL parse")
+		}
+	})
+}

@@ -1,15 +1,46 @@
-import type { Fraction } from "./score";
+import type { Fraction, PartRole } from "./score";
+
+export type InstrumentKind = "vocal" | "piano";
 
 export interface TimedEvent {
   readonly eventId: string;
+  readonly tiedEventIds?: readonly string[];
+  readonly partId: string;
+  readonly staffId: string;
+  readonly voiceSlot: 0 | 1;
   readonly measureId: string;
-  readonly startBeat: Fraction;     // Exact whole-note rational offset from score start
-  readonly durationBeat: Fraction;  // Exact whole-note rational duration
-  readonly startSec: number;        // Gapless: ev[i].startSec + ev[i].durationSec === ev[i+1].startSec
+  readonly instrument: InstrumentKind;
+  readonly startBeat: Fraction;
+  readonly durationBeat: Fraction;
+  readonly startSec: number;
   readonly durationSec: number;
-  readonly isRest: boolean;
-  readonly midiPitch: number;       // 48..96 for notes; -1 for rests
-  readonly velocity: number;        // 90 for notes; 0 for rests
+  readonly timingOffsetUs: number;
+  readonly midiPitch: number;
+  readonly velocity: number;
+  readonly endVelocity: number;
+}
+
+export interface PlayheadSpan {
+  readonly eventId: string;
+  readonly tiedFromId?: string;
+  readonly partId: string;
+  readonly staffId: string;
+  readonly measureId: string;
+  readonly startBeat: Fraction;
+  readonly durationBeat: Fraction;
+  readonly startSec: number;
+  readonly durationSec: number;
+}
+
+export interface MeasureSpan {
+  readonly measureId: string;
+  readonly measureIndex: number;
+  readonly measureNumber: number;
+  readonly startBeat: Fraction;
+  readonly durationBeat: Fraction;
+  readonly startSec: number;
+  readonly durationSec: number;
+  readonly beatDurationSec: number;
 }
 
 export interface PlaybackPlan {
@@ -18,27 +49,61 @@ export interface PlaybackPlan {
   readonly totalDurationBeat: Fraction;
   readonly totalDurationSec: number;
   readonly events: readonly TimedEvent[];
+  readonly playheadSpans: readonly PlayheadSpan[];
+  readonly measureSpans: readonly MeasureSpan[];
 }
 
-export type AudioBackendMode = "idle" | "loading" | "piano" | "synth-fallback";
+export type AudioBackendMode = "idle" | "loading" | "hybrid-samples" | "synth-fallback";
 export type TransportState = "stopped" | "playing" | "paused";
+export type MixMode = "full" | "spotlight" | "hard-solo" | "missing-one";
+
+export interface MixState {
+  readonly mode: MixMode;
+  readonly focusedPartId: string | null;
+  readonly mutedPartIds: readonly string[];
+}
+
+export interface StagePosition {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface LoopBracket {
+  readonly startMeasureIndex: number;
+  readonly endMeasureIndex: number;
+}
+
+export interface TempoTrainerConfig {
+  readonly rateBps: number;
+  readonly rampStepBps: number;
+}
 
 export interface PlayheadFrame {
   readonly timeSec: number;
-  readonly activeEventId: string | null;
+  readonly effectiveRateBps: number;
   readonly activeMeasureId: string | null;
-  readonly progressInEvent: number; // [0..1] for smooth linear interpolation to next anchorX
+  readonly activeEventIdsByStaff: Readonly<Record<string, string>>;
+  readonly progressInMeasure: number;
+  readonly activeEventId: string | null;
+  readonly progressInEvent: number;
 }
 
 export interface PlaybackPort {
-  unlock(): void; // MUST be called synchronously inside user gesture handler
+  unlock(): void;
   loadPlan(plan: PlaybackPlan): void;
+  hotSwapPlan(plan: PlaybackPlan): void;
   play(fromSec?: number): Promise<void>;
-  pause(): number; // Returns frozen pausedSec
+  pause(): number;
   stop(): void;
+  setMixState(mix: MixState): void;
+  setStagePosition(partId: string, pos: StagePosition): void;
+  setLoopBracket(loop: LoopBracket | null): void;
+  setTempoTrainer(config: TempoTrainerConfig): void;
+  auditionChord(pitches: readonly number[], partRole?: PartRole): void;
   getBackendMode(): AudioBackendMode;
   getTransportState(): TransportState;
   onPlayhead(cb: (frame: PlayheadFrame) => void): () => void;
+  onRateChange(cb: (rateBps: number) => void): () => void;
   onEnded(cb: () => void): () => void;
   onBackendChange(cb: (mode: AudioBackendMode) => void): () => void;
   dispose(): void;

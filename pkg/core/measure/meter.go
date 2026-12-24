@@ -48,3 +48,17 @@ func (ts TimeSignature) BeatUnit() Fraction {
 func (ts TimeSignature) IsDyadic() bool {
 	return ts.BeatType > 0 && (ts.BeatType&(ts.BeatType-1)) == 0
 }
+
+// IsCompound reports whether ts is a compound duple/triple/quadruple meter (6/8, 9/8, 12/8).
+func (ts TimeSignature) IsCompound() bool {
+	return ts.BeatType == 8 && ts.Beats >= 6 && ts.Beats%3 == 0
+}
+
+// CompoundBeatUnit returns the dotted-quarter beat unit (3/8) for compound meters,
+// or the regular BeatUnit() for simple meters.
+func (ts TimeSignature) CompoundBeatUnit() Fraction {
+	if ts.IsCompound() {
+		return Fraction{Num: 3, Den: 8}
+	}
+	return ts.BeatUnit()
+}

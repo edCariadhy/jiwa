@@ -118,4 +118,31 @@ describe("MetricBeamPolicy", () => {
     expect(items[2]).toMatchObject({ kind: "single", event: { eventId: "e_3" } });
     expect(items[3]?.kind).toBe("beam");
   });
+
+  it("beams dotted-8th (3/16) + 16th (1/16) inside 1/4 and 1/2 buckets, and never beams dotted-quarter (3/8)", () => {
+    const ctx44 = new MetricContext({ measureId: "m_1", index: 0 }, { beats: 4, beatType: 4 }, false);
+    const items44 = policy.partitionVoiceEvents(
+      [
+        note("e_1", 3, 16),
+        note("e_2", 1, 16),
+        note("e_3", 3, 8),
+        note("e_4", 1, 8),
+        note("e_5", 3, 16),
+        note("e_6", 1, 16),
+      ],
+      ctx44
+    );
+
+    // 3/16 + 1/16 in bucket 0 [0..1/2] -> beamed; 3/8 in bucket 0 -> single (not flagged); 1/8 + 3/16 + 1/16 in bucket 1 [1/2..1] -> beamed
+    expect(items44).toHaveLength(3);
+    expect(items44[0]?.kind).toBe("beam");
+    if (items44[0]?.kind === "beam") {
+      expect(items44[0].events.map((e) => e.eventId)).toEqual(["e_1", "e_2"]);
+    }
+    expect(items44[1]).toMatchObject({ kind: "single", event: { eventId: "e_3" } });
+    expect(items44[2]?.kind).toBe("beam");
+    if (items44[2]?.kind === "beam") {
+      expect(items44[2].events.map((e) => e.eventId)).toEqual(["e_4", "e_5", "e_6"]);
+    }
+  });
 });

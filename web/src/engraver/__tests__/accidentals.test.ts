@@ -94,4 +94,51 @@ describe("BarAccidentalState (AC-6)", () => {
     expect(f4InBar2.accid).toBeNull();
     expect(f4InBar2.isCautionary).toBe(false);
   });
+
+  it("resolves 2-layer voices chronologically so Layer 2 observes Layer 1 accidentals and clears on resetKeySignature", () => {
+    const cMaj = KeySignatureSpec.fromDTO({ fifths: 0, mode: "major" });
+    const state = BarAccidentalState.initial(cMaj);
+
+    // Layer 1 has F#4 at beat 0 (1/2) then F#4 at beat 1/2 (1/2)
+    // Layer 2 has rest (1/4), then F#4 at beat 1/4 (1/4), then F♮4 at beat 1/2 (1/2)
+    const { resolvedByEventId, nextState } = state.resolveMeasureVoices([
+      {
+        voiceId: "v_1",
+        events: [
+          { eventId: "e_l1_0", kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "F", alter: 1, octave: 4 } },
+          { eventId: "e_l1_1", kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "F", alter: 1, octave: 4 } },
+        ],
+      },
+      {
+        voiceId: "v_2",
+        events: [
+          { eventId: "e_l2_r", kind: "rest", duration: { num: 1, den: 4 } },
+          { eventId: "e_l2_1", kind: "note", duration: { num: 1, den: 4 }, pitch: { step: "F", alter: 1, octave: 4 } },
+          { eventId: "e_l2_2", kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "F", alter: 0, octave: 4 } },
+        ],
+      },
+    ]);
+
+    // Chronological order:
+    // 1. onset 0, layer 1: e_l1_0 (F#4) -> accid="s"
+    // 2. onset 1/4, layer 2: e_l2_1 (F#4) -> observes Layer 1 F#4 -> accid=null, accidGes="s"
+    // 3. onset 1/2, layer 1: e_l1_1 (F#4) -> still F#4 -> accid=null, accidGes="s"
+    // 4. onset 1/2, layer 2: e_l2_2 (F♮4) -> cancels back to natural -> accid="n"
+    expect(resolvedByEventId.get("e_l1_0")?.accid).toBe("s");
+    expect(resolvedByEventId.get("e_l2_1")?.accid).toBeNull();
+    expect(resolvedByEventId.get("e_l2_1")?.accidGes).toBe("s");
+    expect(resolvedByEventId.get("e_l1_1")?.accid).toBeNull();
+    expect(resolvedByEventId.get("e_l1_1")?.accidGes).toBe("s");
+    expect(resolvedByEventId.get("e_l2_2")?.accid).toBe("n");
+    expect(resolvedByEventId.get("e_l2_r")).toBeUndefined();
+
+    // Advance bar then reset key signature to G major (1s): clears cautionary F♮4 and adopts F# default
+    const afterBar = nextState.advanceBar();
+    const gMaj = KeySignatureSpec.fromDTO({ fifths: 1, mode: "major" });
+    const reset = afterBar.resetKeySignature(gMaj);
+    const fSharpInGMaj = reset.resolveNote({ step: "F", alter: 1, octave: 4 });
+    expect(fSharpInGMaj.accid).toBeNull();
+    expect(fSharpInGMaj.accidGes).toBe("s");
+    expect(fSharpInGMaj.isCautionary).toBe(false);
+  });
 });

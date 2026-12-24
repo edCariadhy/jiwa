@@ -18,50 +18,61 @@ func (s *Score) applyAppendMeasure(c AppendMeasureCommand) (*Score, Patch, []str
 	}
 
 	next := cloneScoreShallow(s)
-	beforeNextID := next.NextID
+	beforeNextID := s.NextID
 	beforeMetas := cloneMeasureMetas(s.MeasureMap)
+	insOp := insertSynchronizedMeasure(next, s.ActiveTimeSignature(insertIdx-1), insertIdx)
 
-	newMeasure, newMeta := buildEmptyMeasure(next, s.ActiveTimeSignature(insertIdx-1), insertIdx)
-	insertMeasureAt(next, insertIdx, newMeta, newMeasure)
-
-	insertedCopy := newMeasure.Clone()
 	patch := Patch{
 		BeforeNextID:        beforeNextID,
 		AfterNextID:         next.NextID,
 		MeasureOrderChanged: true,
 		BeforeMeasureMap:    beforeMetas,
 		AfterMeasureMap:     cloneMeasureMetas(next.MeasureMap),
-		InsertedIndex:       insertIdx,
-		InsertedMeasure:     &insertedCopy,
+		Inserted:            []MeasureInsertOp{insOp},
 	}
-	return next, patch, []string{string(newMeasure.MeasureID)}, true, nil
+	return next, patch, []string{string(insOp.Meta.MeasureID)}, true, nil
 }
 
 func (s *Score) applyAppendMeasureAndPut(c AppendMeasureAndPutEventCommand) (*Score, Patch, []string, string, bool, error) {
+	pIdx, sIdx := 0, 0
+	if c.StaffID != "" {
+		var ok bool
+		pIdx, sIdx, ok = s.FindStaff(c.StaffID)
+		if !ok {
+			return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("staff %s not found", c.StaffID))
+		}
+		if c.PartID != "" && s.Parts[pIdx].PartID != c.PartID {
+			return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("staff %s does not belong to part %s", c.StaffID, c.PartID))
+		}
+	} else if c.PartID != "" {
+		found := false
+		for i, p := range s.Parts {
+			if p.PartID == c.PartID {
+				pIdx = i
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("part %s not found", c.PartID))
+		}
+	}
+
 	lastIdx := len(s.MeasureMap) - 1
 	ts := s.ActiveTimeSignature(lastIdx)
 	barDur := ts.BarDuration()
 	if c.Duration.Cmp(barDur) > 0 {
 		return nil, Patch{}, nil, "", false, NewBarOverflowError(
 			fmt.Sprintf("duration %s exceeds new measure capacity %s", c.Duration, barDur),
-			BarOverflowDetails{
-				MeasureID:         "",
-				VoiceID:           "",
-				Offset:            measure.Fraction{Num: 0, Den: 1},
-				AttemptedDuration: c.Duration,
-				RemainingCapacity: barDur,
-			},
+			BarOverflowDetails{Offset: measure.Fraction{Num: 0, Den: 1}, AttemptedDuration: c.Duration, RemainingCapacity: barDur},
 		)
 	}
 
 	next := cloneScoreShallow(s)
-	beforeNextID := next.NextID
+	beforeNextID := s.NextID
 	beforeMetas := cloneMeasureMetas(s.MeasureMap)
-
 	insertIdx := len(next.MeasureMap)
-	mID := next.MintID(PrefixMeasure)
-	vID := next.MintID(PrefixVoice)
-	meta := MeasureMeta{MeasureID: mID, Index: insertIdx}
+	insOp := insertSynchronizedMeasure(next, ts, insertIdx)
 
 	var resolvedPitch *note.Pitch
 	if c.Kind == note.KindNote {
@@ -69,41 +80,46 @@ func (s *Score) applyAppendMeasureAndPut(c AppendMeasureAndPutEventCommand) (*Sc
 			p := *c.Pitch
 			resolvedPitch = &p
 		} else {
-			p := s.ResolveNearestOctave(insertIdx, measure.Fraction{Num: 0, Den: 1}, c.PitchInput.Step)
+			p := s.ResolveNearestOctaveForVoice(pIdx, sIdx, insertIdx, c.VoiceSlot, measure.Fraction{Num: 0, Den: 1}, c.PitchInput.Step)
 			resolvedPitch = &p
 		}
+	}
+
+	targetStaff := &next.Parts[pIdx].Staves[sIdx]
+	targetM := &targetStaff.Measures[insertIdx]
+	for len(targetM.Voices) <= c.VoiceSlot {
+		vID := next.MintID(PrefixVoice)
+		rests := buildEmptyRests(next, ts, measure.Fraction{Num: 0, Den: 1}, barDur)
+		targetM.Voices = append(targetM.Voices, note.Voice{VoiceID: string(vID), Events: rests})
 	}
 
 	newEventID := next.MintID(PrefixEvent)
 	pinned := []note.PinnedSpan{{
 		Offset: measure.Fraction{Num: 0, Den: 1},
-		Event: note.Event{
-			EventID:  string(newEventID),
-			Kind:     c.Kind,
-			Duration: c.Duration,
-			Pitch:    resolvedPitch,
-		},
+		Event:  note.Event{EventID: string(newEventID), Kind: c.Kind, Duration: c.Duration, Pitch: resolvedPitch},
 	}}
-	voice, err := (note.Voice{VoiceID: string(vID)}).NormalizeGaps(ts, measure.Fraction{Num: 0, Den: 1}, barDur, pinned, func() string {
+	voice, err := targetM.Voices[c.VoiceSlot].NormalizeGaps(ts, measure.Fraction{Num: 0, Den: 1}, barDur, pinned, func() string {
 		return string(next.MintID(PrefixEvent))
 	})
 	if err != nil {
 		return nil, Patch{}, nil, "", false, err
 	}
-	newMeasure := Measure{MeasureID: mID, Voices: []note.Voice{voice}}
-	insertMeasureAt(next, insertIdx, meta, newMeasure)
+	targetM.Voices[c.VoiceSlot] = voice
+	for k := range insOp.StaffMeasures {
+		if insOp.StaffMeasures[k].StaffID == targetStaff.StaffID {
+			insOp.StaffMeasures[k].Measure = targetM.Clone()
+		}
+	}
 
-	insertedCopy := newMeasure.Clone()
 	patch := Patch{
 		BeforeNextID:        beforeNextID,
 		AfterNextID:         next.NextID,
 		MeasureOrderChanged: true,
 		BeforeMeasureMap:    beforeMetas,
 		AfterMeasureMap:     cloneMeasureMetas(next.MeasureMap),
-		InsertedIndex:       insertIdx,
-		InsertedMeasure:     &insertedCopy,
+		Inserted:            []MeasureInsertOp{insOp},
 	}
-	return next, patch, []string{string(mID)}, string(newEventID), true, nil
+	return next, patch, []string{string(insOp.Meta.MeasureID)}, string(newEventID), true, nil
 }
 
 func (s *Score) applyDeleteMeasure(c DeleteMeasureCommand) (*Score, Patch, []string, bool, error) {
@@ -117,16 +133,22 @@ func (s *Score) applyDeleteMeasure(c DeleteMeasureCommand) (*Score, Patch, []str
 
 	next := cloneScoreShallow(s)
 	beforeMetas := cloneMeasureMetas(s.MeasureMap)
-	removed := s.Parts[0].Staves[0].Measures[idx].Clone()
+	remOp := MeasureRemoveOp{Index: idx, Meta: s.MeasureMap[idx].Clone()}
+	for _, p := range s.Parts {
+		for _, st := range p.Staves {
+			remOp.StaffMeasures = append(remOp.StaffMeasures, StaffMeasurePatch{
+				PartID:  p.PartID,
+				StaffID: st.StaffID,
+				Measure: st.Measures[idx].Clone(),
+			})
+		}
+	}
 
 	next.MeasureMap = append(next.MeasureMap[:idx], next.MeasureMap[idx+1:]...)
-	measures := next.Parts[0].Staves[0].Measures
-	next.Parts[0].Staves[0].Measures = append(measures[:idx], measures[idx+1:]...)
+	removeStaffMeasuresAt(next, idx)
 
 	if idx == 0 {
-		ts := s.ActiveTimeSignature(0)
-		ks := s.ActiveKeySignature(0)
-		tp := s.ActiveTempo(0)
+		ts, ks, tp := s.ActiveTimeSignature(0), s.ActiveKeySignature(0), s.ActiveTempo(0)
 		if next.MeasureMap[0].TimeSignature == nil {
 			next.MeasureMap[0].TimeSignature = &ts
 		}
@@ -148,8 +170,7 @@ func (s *Score) applyDeleteMeasure(c DeleteMeasureCommand) (*Score, Patch, []str
 		MeasureOrderChanged: true,
 		BeforeMeasureMap:    beforeMetas,
 		AfterMeasureMap:     cloneMeasureMetas(next.MeasureMap),
-		RemovedIndex:        idx,
-		RemovedMeasure:      &removed,
+		Removed:             []MeasureRemoveOp{remOp},
 	}
 	affected := []string{string(c.MeasureID)}
 	if idx == 0 && len(next.MeasureMap) > 0 {
@@ -160,8 +181,7 @@ func (s *Score) applyDeleteMeasure(c DeleteMeasureCommand) (*Score, Patch, []str
 
 func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, Patch, []string, bool, error) {
 	newTS := measure.TimeSignature{Beats: c.Beats, BeatType: c.BeatType}
-	curTS := s.ActiveTimeSignature(0)
-	if curTS == newTS {
+	if s.ActiveTimeSignature(0) == newTS {
 		return s, Patch{}, nil, false, nil
 	}
 	newBarDur := newTS.BarDuration()
@@ -169,13 +189,7 @@ func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, Patch,
 		vID := s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
 		return nil, Patch{}, nil, false, NewBarOverflowError(
 			fmt.Sprintf("existing pickup %s >= new bar duration %s", *s.MeasureMap[0].CapacityOverride, newBarDur),
-			BarOverflowDetails{
-				MeasureID:         string(s.MeasureMap[0].MeasureID),
-				VoiceID:           vID,
-				Offset:            measure.Fraction{Num: 0, Den: 1},
-				AttemptedDuration: *s.MeasureMap[0].CapacityOverride,
-				RemainingCapacity: newBarDur,
-			},
+			BarOverflowDetails{MeasureID: string(s.MeasureMap[0].MeasureID), VoiceID: vID, AttemptedDuration: *s.MeasureMap[0].CapacityOverride, RemainingCapacity: newBarDur},
 		)
 	}
 
@@ -184,55 +198,51 @@ func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, Patch,
 		if i == 0 && s.MeasureMap[0].CapacityOverride != nil {
 			newCap = *s.MeasureMap[0].CapacityOverride
 		}
-		v := s.Parts[0].Staves[0].Measures[i].Voices[0]
-		if past, off, ev := v.HasNotesPast(newCap); past {
-			end, _ := off.Add(ev.Duration)
-			return nil, Patch{}, nil, false, NewBarOverflowError(
-				fmt.Sprintf("note in measure %s extends to %s past new capacity %s", s.MeasureMap[i].MeasureID, end, newCap),
-				BarOverflowDetails{
-					MeasureID:         string(s.MeasureMap[i].MeasureID),
-					VoiceID:           v.VoiceID,
-					Offset:            off,
-					AttemptedDuration: ev.Duration,
-					RemainingCapacity: newCap,
-				},
-			)
+		for _, p := range s.Parts {
+			for _, st := range p.Staves {
+				for _, v := range st.Measures[i].Voices {
+					if past, off, ev := v.HasNotesPast(newCap); past {
+						end, _ := off.Add(ev.Duration)
+						return nil, Patch{}, nil, false, NewBarOverflowError(
+							fmt.Sprintf("note in measure %s extends to %s past new capacity %s", s.MeasureMap[i].MeasureID, end, newCap),
+							BarOverflowDetails{MeasureID: string(s.MeasureMap[i].MeasureID), VoiceID: v.VoiceID, Offset: off, AttemptedDuration: ev.Duration, RemainingCapacity: newCap},
+						)
+					}
+				}
+			}
 		}
 	}
 
 	next := cloneScoreShallow(s)
-	beforeNextID := next.NextID
+	beforeNextID := s.NextID
 	next.MeasureMap[0].TimeSignature = &newTS
 
-	var touched []MeasureDeltaEntry
+	var touched []StaffMeasureDeltaEntry
 	var affected []string
 	for i := range next.MeasureMap {
-		origM := s.Parts[0].Staves[0].Measures[i]
-		origV := origM.Voices[0]
-		pinned := collectSurvivingNotes(origV, measure.Fraction{}, measure.Fraction{}, "")
-		normV, err := normalizeMeasureVoice(next, i, origV, pinned)
-		if err != nil {
-			return nil, Patch{}, nil, false, err
+		affected = append(affected, string(s.MeasureMap[i].MeasureID))
+		for pIdx := range next.Parts {
+			for sIdx := range next.Parts[pIdx].Staves {
+				origM := s.Parts[pIdx].Staves[sIdx].Measures[i]
+				afterM := origM.Clone()
+				for vIdx, origV := range origM.Voices {
+					pinned := collectSurvivingNotes(origV, measure.Fraction{}, measure.Fraction{}, "")
+					normV, err := normalizeMeasureVoice(next, i, origV, pinned)
+					if err != nil {
+						return nil, Patch{}, nil, false, err
+					}
+					afterM.Voices[vIdx] = normV
+				}
+				next.Parts[pIdx].Staves[sIdx].Measures[i] = afterM
+				touched = append(touched, StaffMeasureDeltaEntry{
+					PartIdx: pIdx, StaffIdx: sIdx, MeasureIdx: i,
+					BeforeMeta: s.MeasureMap[i].Clone(), AfterMeta: next.MeasureMap[i].Clone(),
+					BeforeMeasure: origM.Clone(), AfterMeasure: afterM.Clone(),
+				})
+			}
 		}
-		afterM := origM.Clone()
-		afterM.Voices[0] = normV
-		next.Parts[0].Staves[0].Measures[i] = afterM
-		touched = append(touched, MeasureDeltaEntry{
-			Index:         i,
-			BeforeMeta:    s.MeasureMap[i].Clone(),
-			AfterMeta:     next.MeasureMap[i].Clone(),
-			BeforeMeasure: origM.Clone(),
-			AfterMeasure:  afterM.Clone(),
-		})
-		affected = append(affected, string(origM.MeasureID))
 	}
-
-	patch := Patch{
-		BeforeNextID: beforeNextID,
-		AfterNextID:  next.NextID,
-		Touched:      touched,
-	}
-	return next, patch, affected, true, nil
+	return next, Patch{BeforeNextID: beforeNextID, AfterNextID: next.NextID, Touched: touched}, affected, true, nil
 }
 
 func (s *Score) applySetPickupDuration(c SetPickupDurationCommand) (*Score, Patch, []string, bool, error) {
@@ -240,29 +250,27 @@ func (s *Score) applySetPickupDuration(c SetPickupDurationCommand) (*Score, Patc
 	if (cur == nil && c.CapacityOverride == nil) || (cur != nil && c.CapacityOverride != nil && cur.Equal(*c.CapacityOverride)) {
 		return s, Patch{}, nil, false, nil
 	}
-
 	barDur := s.ActiveTimeSignature(0).BarDuration()
 	if c.CapacityOverride != nil {
 		if c.CapacityOverride.Cmp(barDur) >= 0 {
 			return nil, Patch{}, nil, false, NewDomainError(ErrInvalidPickup, fmt.Sprintf("pickup %s must be < bar duration %s", *c.CapacityOverride, barDur))
 		}
-		v := s.Parts[0].Staves[0].Measures[0].Voices[0]
-		if past, off, ev := v.HasNotesPast(*c.CapacityOverride); past {
-			return nil, Patch{}, nil, false, NewBarOverflowError(
-				fmt.Sprintf("existing note at %s exceeds pickup capacity %s", off, *c.CapacityOverride),
-				BarOverflowDetails{
-					MeasureID:         string(s.MeasureMap[0].MeasureID),
-					VoiceID:           v.VoiceID,
-					Offset:            off,
-					AttemptedDuration: ev.Duration,
-					RemainingCapacity: *c.CapacityOverride,
-				},
-			)
+		for _, p := range s.Parts {
+			for _, st := range p.Staves {
+				for _, v := range st.Measures[0].Voices {
+					if past, off, ev := v.HasNotesPast(*c.CapacityOverride); past {
+						return nil, Patch{}, nil, false, NewBarOverflowError(
+							fmt.Sprintf("existing note at %s exceeds pickup capacity %s", off, *c.CapacityOverride),
+							BarOverflowDetails{MeasureID: string(s.MeasureMap[0].MeasureID), VoiceID: v.VoiceID, Offset: off, AttemptedDuration: ev.Duration, RemainingCapacity: *c.CapacityOverride},
+						)
+					}
+				}
+			}
 		}
 	}
 
 	next := cloneScoreShallow(s)
-	beforeNextID := next.NextID
+	beforeNextID := s.NextID
 	if c.CapacityOverride != nil {
 		cp := *c.CapacityOverride
 		next.MeasureMap[0].CapacityOverride = &cp
@@ -270,15 +278,28 @@ func (s *Score) applySetPickupDuration(c SetPickupDurationCommand) (*Score, Patc
 		next.MeasureMap[0].CapacityOverride = nil
 	}
 
-	origM := s.Parts[0].Staves[0].Measures[0]
-	origV := origM.Voices[0]
-	pinned := collectSurvivingNotes(origV, measure.Fraction{}, measure.Fraction{}, "")
-	normV, err := normalizeMeasureVoice(next, 0, origV, pinned)
-	if err != nil {
-		return nil, Patch{}, nil, false, err
+	var touched []StaffMeasureDeltaEntry
+	for pIdx := range next.Parts {
+		for sIdx := range next.Parts[pIdx].Staves {
+			origM := s.Parts[pIdx].Staves[sIdx].Measures[0]
+			afterM := origM.Clone()
+			for vIdx, origV := range origM.Voices {
+				pinned := collectSurvivingNotes(origV, measure.Fraction{}, measure.Fraction{}, "")
+				normV, err := normalizeMeasureVoice(next, 0, origV, pinned)
+				if err != nil {
+					return nil, Patch{}, nil, false, err
+				}
+				afterM.Voices[vIdx] = normV
+			}
+			next.Parts[pIdx].Staves[sIdx].Measures[0] = afterM
+			touched = append(touched, StaffMeasureDeltaEntry{
+				PartIdx: pIdx, StaffIdx: sIdx, MeasureIdx: 0,
+				BeforeMeta: s.MeasureMap[0].Clone(), AfterMeta: next.MeasureMap[0].Clone(),
+				BeforeMeasure: origM.Clone(), AfterMeasure: afterM.Clone(),
+			})
+		}
 	}
-	out, patch, affected, _, changed, err := finalizeSingleMeasureEdit(s, next, beforeNextID, 0, origM, normV, "")
-	return out, patch, affected, changed, err
+	return next, Patch{BeforeNextID: beforeNextID, AfterNextID: next.NextID, Touched: touched}, []string{string(s.MeasureMap[0].MeasureID)}, true, nil
 }
 
 func (s *Score) applySetKeySignature(c SetKeySignatureCommand) (*Score, Patch, []string, bool, error) {
@@ -288,19 +309,7 @@ func (s *Score) applySetKeySignature(c SetKeySignatureCommand) (*Score, Patch, [
 	}
 	next := cloneScoreShallow(s)
 	next.MeasureMap[0].KeySignature = &newKS
-	origM := s.Parts[0].Staves[0].Measures[0]
-	patch := Patch{
-		BeforeNextID: s.NextID,
-		AfterNextID:  next.NextID,
-		Touched: []MeasureDeltaEntry{{
-			Index:         0,
-			BeforeMeta:    s.MeasureMap[0].Clone(),
-			AfterMeta:     next.MeasureMap[0].Clone(),
-			BeforeMeasure: origM.Clone(),
-			AfterMeasure:  origM.Clone(),
-		}},
-	}
-	return next, patch, []string{string(origM.MeasureID)}, true, nil
+	return next, buildBar0MetaPatch(s, next), []string{string(s.MeasureMap[0].MeasureID)}, true, nil
 }
 
 func (s *Score) applySetTempo(c SetTempoCommand) (*Score, Patch, []string, bool, error) {
@@ -310,19 +319,7 @@ func (s *Score) applySetTempo(c SetTempoCommand) (*Score, Patch, []string, bool,
 	}
 	next := cloneScoreShallow(s)
 	next.MeasureMap[0].Tempo = &newTempo
-	origM := s.Parts[0].Staves[0].Measures[0]
-	patch := Patch{
-		BeforeNextID: s.NextID,
-		AfterNextID:  next.NextID,
-		Touched: []MeasureDeltaEntry{{
-			Index:         0,
-			BeforeMeta:    s.MeasureMap[0].Clone(),
-			AfterMeta:     next.MeasureMap[0].Clone(),
-			BeforeMeasure: origM.Clone(),
-			AfterMeasure:  origM.Clone(),
-		}},
-	}
-	return next, patch, []string{string(origM.MeasureID)}, true, nil
+	return next, buildBar0MetaPatch(s, next), []string{string(s.MeasureMap[0].MeasureID)}, true, nil
 }
 
 func (s *Score) applySetMetadata(c SetMetadataCommand) (*Score, Patch, []string, bool, error) {
@@ -338,43 +335,5 @@ func (s *Score) applySetMetadata(c SetMetadataCommand) (*Score, Patch, []string,
 	}
 	next := cloneScoreShallow(s)
 	next.Metadata = nextMD
-	patch := Patch{
-		BeforeNextID:    s.NextID,
-		AfterNextID:     next.NextID,
-		MetadataChanged: true,
-		BeforeMetadata:  s.Metadata,
-		AfterMetadata:   nextMD,
-	}
-	return next, patch, []string{}, true, nil
-}
-
-func buildEmptyMeasure(next *Score, ts measure.TimeSignature, index int) (Measure, MeasureMeta) {
-	mID := next.MintID(PrefixMeasure)
-	vID := next.MintID(PrefixVoice)
-	barDur := ts.BarDuration()
-	durs := note.DecomposeRests(ts, measure.Fraction{Num: 0, Den: 1}, barDur, measure.Fraction{Num: 0, Den: 1}, barDur)
-	events := make([]note.Event, len(durs))
-	for i, d := range durs {
-		events[i] = note.NewRest(string(next.MintID(PrefixEvent)), d)
-	}
-	return Measure{MeasureID: mID, Voices: []note.Voice{{VoiceID: string(vID), Events: events}}},
-		MeasureMeta{MeasureID: mID, Index: index}
-}
-
-func insertMeasureAt(next *Score, idx int, meta MeasureMeta, m Measure) {
-	mm := make([]MeasureMeta, 0, len(next.MeasureMap)+1)
-	mm = append(mm, next.MeasureMap[:idx]...)
-	mm = append(mm, meta)
-	mm = append(mm, next.MeasureMap[idx:]...)
-	for i := range mm {
-		mm[i].Index = i
-	}
-	next.MeasureMap = mm
-
-	oldM := next.Parts[0].Staves[0].Measures
-	ms := make([]Measure, 0, len(oldM)+1)
-	ms = append(ms, oldM[:idx]...)
-	ms = append(ms, m)
-	ms = append(ms, oldM[idx:]...)
-	next.Parts[0].Staves[0].Measures = ms
+	return next, Patch{BeforeNextID: s.NextID, AfterNextID: next.NextID, MetadataChanged: true, BeforeMetadata: s.Metadata, AfterMetadata: nextMD}, []string{}, true, nil
 }

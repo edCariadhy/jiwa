@@ -29,6 +29,20 @@ type historyEntry struct {
 	patch     score.Patch
 }
 
+// SessionLifecycle defines read/reset lifecycle queries (<= 4 methods).
+type SessionLifecycle interface {
+	Snapshot() *score.Score
+	HistoryMeta() HistoryMeta
+	MarkClean() HistoryMeta
+}
+
+// CommandDispatcher defines atomic editorial mutations (<= 4 methods).
+type CommandDispatcher interface {
+	Dispatch(cmd score.Command) (DispatchOutcome, error)
+	Undo() (DispatchOutcome, error)
+	Redo() (DispatchOutcome, error)
+}
+
 // Session manages mutable editorial history, revisions, and clean tracking
 // over pure score.Score transitions.
 type Session struct {
@@ -45,6 +59,19 @@ func New() *Session {
 	return NewFromScore(score.NewDefault())
 }
 
+// NewPreset initializes a clean Session for an EnsemblePreset.
+func NewPreset(preset score.EnsemblePreset, cfg ...score.Config) (*Session, error) {
+	var c score.Config
+	if len(cfg) > 0 {
+		c = cfg[0]
+	}
+	s, err := score.NewPreset(preset, c)
+	if err != nil {
+		return nil, err
+	}
+	return NewFromScore(s), nil
+}
+
 // NewFromScore initializes a clean Session wrapping an existing validated Score.
 func NewFromScore(s *score.Score) *Session {
 	if s == nil {
@@ -53,6 +80,19 @@ func NewFromScore(s *score.Score) *Session {
 	return &Session{
 		score: s.Clone(),
 	}
+}
+
+// ResetPreset replaces the active score with a fresh EnsemblePreset and resets history.
+func (s *Session) ResetPreset(preset score.EnsemblePreset, cfg ...score.Config) (DispatchOutcome, error) {
+	var c score.Config
+	if len(cfg) > 0 {
+		c = cfg[0]
+	}
+	next, err := score.NewPreset(preset, c)
+	if err != nil {
+		return DispatchOutcome{History: s.HistoryMeta()}, err
+	}
+	return s.LoadScore(next)
 }
 
 // Snapshot returns the current active Score.
@@ -107,6 +147,7 @@ func (s *Session) Dispatch(cmd score.Command) (DispatchOutcome, error) {
 		AffectedMeasures: affected,
 		CreatedEventID:   createdID,
 		Patch:            patch,
+		FullScoreReset:   patch.StructureChanged,
 		Changed:          true,
 	}, nil
 }
@@ -136,6 +177,7 @@ func (s *Session) Undo() (DispatchOutcome, error) {
 		History:          s.HistoryMeta(),
 		AffectedMeasures: affected,
 		Patch:            entry.patch,
+		FullScoreReset:   entry.patch.StructureChanged,
 		Changed:          true,
 	}, nil
 }
@@ -165,6 +207,7 @@ func (s *Session) Redo() (DispatchOutcome, error) {
 		History:          s.HistoryMeta(),
 		AffectedMeasures: affected,
 		Patch:            entry.patch,
+		FullScoreReset:   entry.patch.StructureChanged,
 		Changed:          true,
 	}, nil
 }

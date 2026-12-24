@@ -13,6 +13,10 @@ const (
 	PrefixStaff   = "s"
 	PrefixVoice   = "v"
 	PrefixEvent   = "e"
+	PrefixTie     = "t"
+	PrefixSlur    = "sl"
+	PrefixDynamic = "dyn"
+	PrefixHairpin = "hp"
 )
 
 // NodeID is a validated structural identifier matching ^[a-z]+_[1-9][0-9]*$.

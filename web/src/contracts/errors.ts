@@ -11,7 +11,12 @@ export type DomainErrorCode =
   | "ErrOutOfRange"
   | "ErrInvalidTarget"
   | "ErrSchemaVersion"
-  | "ErrInvalidScore";
+  | "ErrInvalidScore"
+  | "ErrInvalidSpan"
+  | "ErrInvalidClef"
+  | "ErrDslSyntax"
+  | "ErrPayloadTooLarge"
+  | "ErrUnsupportedMusicXML";
 
 export interface BarOverflowDetails {
   readonly measureId: string;
@@ -24,5 +29,5 @@ export interface BarOverflowDetails {
 export interface DomainError {
   readonly code: DomainErrorCode;
   readonly message: string;
-  readonly overflow?: BarOverflowDetails; // Present iff code === "ErrBarOverflow"
+  readonly overflow?: BarOverflowDetails;
 }

@@ -1,303 +1,252 @@
-import type { PlaybackPlan, PlayheadFrame, TimedEvent } from "../../contracts/playback";
-import type { PitchZoneId } from "../ports";
+import type {
+  LoopBracket,
+  MeasureSpan,
+  PlaybackPlan,
+  PlayheadFrame,
+  PlayheadSpan,
+  TimedEvent,
+} from "../../contracts/playback";
+import {
+  AudioZoneCatalog,
+  DEFAULT_AUDIO_ZONE_CATALOG,
+  type RequiredAudioZones,
+} from "./audioCatalog";
 import { PlaybackDomainError } from "./errors";
-import { DEFAULT_PITCH_ZONE_CATALOG, type PitchZoneCatalog } from "./pitchZones";
-
-const EPSILON_SEC = 1e-6;
-const MIN_TEMPO_BPM = 40;
-const MAX_TEMPO_BPM = 240;
+import {
+  DEFAULT_PART_PROFILE_RESOLVER,
+  type PartProfile,
+  PartProfileResolver,
+} from "./mixAndStage";
+import { validatePlaybackPlanDTO } from "./planValidation";
+import { LoopWindow } from "./tempoAndLoop";
 
 export interface ResolvedFrameResult {
   readonly frame: PlayheadFrame;
-  readonly eventIndex: number;
+  readonly measureIndex: number;
+  readonly spanIndicesByStaff: Readonly<Record<string, number>>;
 }
 
 /**
- * Self-validating Value Object guaranteeing INV-1 (gapless, monotonic, valid PlaybackPlan)
- * and providing O(1) amortized / O(log N) binary-search frame resolution.
+ * Self-validating Value Object guaranteeing INV-1 and O(1) amortized / O(log N) lookup.
  */
 export class ValidatedPlaybackPlan {
   readonly scoreRevision: number;
   readonly tempoBpm: number;
   readonly totalDurationSec: number;
   readonly events: readonly TimedEvent[];
+  readonly playheadSpans: readonly PlayheadSpan[];
+  readonly measureSpans: readonly MeasureSpan[];
+
+  private readonly staffIds: readonly string[];
+  private readonly spansByStaff: ReadonlyMap<string, readonly PlayheadSpan[]>;
+  private readonly primaryStaffByPart: ReadonlyMap<string, string>;
 
   private constructor(
     scoreRevision: number,
     tempoBpm: number,
     totalDurationSec: number,
-    events: readonly TimedEvent[]
+    events: readonly TimedEvent[],
+    playheadSpans: readonly PlayheadSpan[],
+    measureSpans: readonly MeasureSpan[],
+    spansByStaff: ReadonlyMap<string, readonly PlayheadSpan[]>,
+    primaryStaffByPart: ReadonlyMap<string, string>
   ) {
     this.scoreRevision = scoreRevision;
     this.tempoBpm = tempoBpm;
     this.totalDurationSec = totalDurationSec;
     this.events = events;
+    this.playheadSpans = playheadSpans;
+    this.measureSpans = measureSpans;
+    this.staffIds = Array.from(spansByStaff.keys());
+    this.spansByStaff = spansByStaff;
+    this.primaryStaffByPart = primaryStaffByPart;
   }
 
   static fromDTO(plan: PlaybackPlan): ValidatedPlaybackPlan {
-    if (!plan || typeof plan !== "object" || !Array.isArray(plan.events)) {
-      throw new PlaybackDomainError(
-        "ErrInvalidPlaybackPlan",
-        "PlaybackPlan must be an object with an events array."
-      );
-    }
-
-    if (!Number.isInteger(plan.scoreRevision) || plan.scoreRevision < 0) {
-      throw new PlaybackDomainError(
-        "ErrInvalidPlaybackPlan",
-        `Invalid scoreRevision: ${String(plan.scoreRevision)}`,
-        { scoreRevision: plan.scoreRevision }
-      );
-    }
-
-    if (
-      !Number.isFinite(plan.tempoBpm) ||
-      plan.tempoBpm < MIN_TEMPO_BPM ||
-      plan.tempoBpm > MAX_TEMPO_BPM
-    ) {
-      throw new PlaybackDomainError(
-        "ErrInvalidPlaybackPlan",
-        `tempoBpm must be finite in [${MIN_TEMPO_BPM}..${MAX_TEMPO_BPM}], got ${String(plan.tempoBpm)}`,
-        { tempoBpm: plan.tempoBpm }
-      );
-    }
-
-    if (!Number.isFinite(plan.totalDurationSec) || plan.totalDurationSec < 0) {
-      throw new PlaybackDomainError(
-        "ErrInvalidPlaybackPlan",
-        `totalDurationSec must be finite and >= 0, got ${String(plan.totalDurationSec)}`,
-        { totalDurationSec: plan.totalDurationSec }
-      );
-    }
-
-    const events = plan.events;
-    if (events.length === 0) {
-      if (Math.abs(plan.totalDurationSec) > EPSILON_SEC) {
-        throw new PlaybackDomainError(
-          "ErrInvalidPlaybackPlan",
-          `Empty plan must have totalDurationSec === 0, got ${plan.totalDurationSec}`
-        );
-      }
-      return new ValidatedPlaybackPlan(plan.scoreRevision, plan.tempoBpm, 0, []);
-    }
-
-    for (let i = 0; i < events.length; i++) {
-      const ev = events[i]!;
-      ValidatedPlaybackPlan.validateEvent(ev, i, i > 0 ? events[i - 1]! : undefined);
-    }
-
-    const last = events[events.length - 1]!;
-    const computedTotal = last.startSec + last.durationSec;
-    if (Math.abs(computedTotal - plan.totalDurationSec) > EPSILON_SEC) {
-      throw new PlaybackDomainError(
-        "ErrInvalidPlaybackPlan",
-        `totalDurationSec (${plan.totalDurationSec}) diverges from final event end (${computedTotal})`,
-        { totalDurationSec: plan.totalDurationSec, computedTotal }
-      );
-    }
-
-    // Defensive shallow copy of event sequence
+    const { spansByStaff, primaryStaffByPart } = validatePlaybackPlanDTO(plan);
     return new ValidatedPlaybackPlan(
       plan.scoreRevision,
       plan.tempoBpm,
       plan.totalDurationSec,
-      events.slice()
+      plan.events.slice(),
+      plan.playheadSpans.slice(),
+      plan.measureSpans.slice(),
+      spansByStaff,
+      primaryStaffByPart
     );
   }
 
-  private static validateEvent(
-    ev: TimedEvent,
-    index: number,
-    prev: TimedEvent | undefined
-  ): void {
-    if (!ev.eventId || typeof ev.eventId !== "string") {
-      throw new PlaybackDomainError(
-        "ErrInvalidPlaybackPlan",
-        `Event[${index}] missing valid eventId`
-      );
-    }
-    if (!ev.measureId || typeof ev.measureId !== "string") {
-      throw new PlaybackDomainError(
-        "ErrInvalidPlaybackPlan",
-        `Event[${index}] (${ev.eventId}) missing valid measureId`
-      );
-    }
-    if (!Number.isFinite(ev.startSec) || ev.startSec < 0) {
-      throw new PlaybackDomainError(
-        "ErrInvalidPlaybackPlan",
-        `Event[${index}] (${ev.eventId}) has invalid startSec: ${String(ev.startSec)}`
-      );
-    }
-    if (!Number.isFinite(ev.durationSec) || ev.durationSec <= 0) {
-      throw new PlaybackDomainError(
-        "ErrInvalidPlaybackPlan",
-        `Event[${index}] (${ev.eventId}) must have durationSec > 0, got ${String(ev.durationSec)}`
-      );
-    }
-
-    if (!prev) {
-      if (Math.abs(ev.startSec) > EPSILON_SEC) {
-        throw new PlaybackDomainError(
-          "ErrInvalidPlaybackPlan",
-          `First event (${ev.eventId}) must start at 0s, got ${ev.startSec}`
-        );
-      }
-    } else {
-      if (ev.startSec < prev.startSec) {
-        throw new PlaybackDomainError(
-          "ErrInvalidPlaybackPlan",
-          `Non-monotonic startSec at index ${index} (${ev.eventId}): ${ev.startSec} < ${prev.startSec}`
-        );
-      }
-      const prevEnd = prev.startSec + prev.durationSec;
-      if (Math.abs(prevEnd - ev.startSec) > EPSILON_SEC) {
-        throw new PlaybackDomainError(
-          "ErrInvalidPlaybackPlan",
-          `Gap or overlap between ${prev.eventId} (end=${prevEnd}) and ${ev.eventId} (start=${ev.startSec})`
-        );
-      }
-    }
-
-    if (ev.isRest) {
-      if (ev.midiPitch !== -1 || ev.velocity !== 0) {
-        throw new PlaybackDomainError(
-          "ErrInvalidPlaybackPlan",
-          `Rest event (${ev.eventId}) must have midiPitch=-1 and velocity=0`,
-          { midiPitch: ev.midiPitch, velocity: ev.velocity }
-        );
-      }
-    } else {
-      if (
-        !Number.isInteger(ev.midiPitch) ||
-        ev.midiPitch < 0 ||
-        ev.midiPitch > 127 ||
-        !Number.isFinite(ev.velocity) ||
-        ev.velocity < 1 ||
-        ev.velocity > 127
-      ) {
-        throw new PlaybackDomainError(
-          "ErrInvalidPlaybackPlan",
-          `Note event (${ev.eventId}) has invalid midiPitch=${ev.midiPitch} or velocity=${ev.velocity}`,
-          { midiPitch: ev.midiPitch, velocity: ev.velocity }
-        );
-      }
-    }
-  }
-
   isEmpty(): boolean {
-    return this.events.length === 0 || this.totalDurationSec <= 0;
+    return this.measureSpans.length === 0 || this.totalDurationSec <= 0;
   }
 
   clampTime(sec: number): number {
     if (!Number.isFinite(sec)) {
-      throw new PlaybackDomainError(
-        "ErrInvalidSeekTime",
-        `Seek time must be finite, got ${String(sec)}`
-      );
+      throw new PlaybackDomainError("ErrInvalidSeekTime", `Seek time must be finite, got ${String(sec)}`);
     }
     if (sec <= 0) return 0;
     if (sec >= this.totalDurationSec) return this.totalDurationSec;
     return sec;
   }
 
-  requiredZoneIds(catalog: PitchZoneCatalog = DEFAULT_PITCH_ZONE_CATALOG): readonly PitchZoneId[] {
+  requiredAudioZones(catalog: AudioZoneCatalog = DEFAULT_AUDIO_ZONE_CATALOG): RequiredAudioZones {
     return catalog.requiredZonesFor(this.events);
   }
 
-  /**
-   * Returns the first event index whose startSec >= fromSec - epsilon.
-   * Used when starting or resuming playback so already-passed notes are not re-triggered.
-   */
+  partProfiles(resolver: PartProfileResolver = DEFAULT_PART_PROFILE_RESOLVER): readonly PartProfile[] {
+    return resolver.resolveFromPlan(this.playheadSpans, this.events);
+  }
+
+  resolveLoopWindow(bracket: LoopBracket): LoopWindow {
+    return LoopWindow.fromBracket(bracket, this.measureSpans);
+  }
+
   findScheduleStartIndex(fromSec: number): number {
     const t = this.clampTime(fromSec);
     if (this.events.length === 0 || t >= this.totalDurationSec - 1e-9) {
       return this.events.length;
     }
-
     let lo = 0;
     let hi = this.events.length;
     const threshold = t - 1e-9;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (this.events[mid]!.startSec < threshold) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
+      if (this.events[mid]!.startSec < threshold) lo = mid + 1;
+      else hi = mid;
     }
     return lo;
   }
 
-  /**
-   * Resolves the active PlayheadFrame at songTimeSec using O(1) hint check first,
-   * falling back to O(log N) binary search for seeks or multi-hundred-bar jumps.
-   */
-  resolveFrameAt(songTimeSec: number, hintIndex = 0): ResolvedFrameResult {
-    if (this.events.length === 0) {
+  findNextBeatBoundary(afterSongSec: number): number {
+    if (this.isEmpty() || afterSongSec >= this.totalDurationSec - 1e-9) {
+      return this.totalDurationSec;
+    }
+    const t = Math.max(0, afterSongSec);
+    const mIdx = this.findSpanIndex(this.measureSpans, t, 0);
+    const m = this.measureSpans[mIdx]!;
+    const mEnd = m.startSec + m.durationSec;
+    const beatIndex = Math.ceil((Math.max(0, t - m.startSec) - 1e-9) / m.beatDurationSec);
+    const candidate = m.startSec + beatIndex * m.beatDurationSec;
+    if (candidate >= mEnd - 1e-6) return Math.min(this.totalDurationSec, mEnd);
+    return Math.min(this.totalDurationSec, candidate);
+  }
+
+  resolveFrameAt(
+    songTimeSec: number,
+    rateBps: number,
+    measureHint = 0,
+    spanHints: Readonly<Record<string, number>> = {},
+    focusedPartId: string | null = null
+  ): ResolvedFrameResult {
+    if (this.isEmpty()) {
       return {
         frame: {
           timeSec: 0,
-          activeEventId: null,
+          effectiveRateBps: rateBps,
           activeMeasureId: null,
+          activeEventIdsByStaff: {},
+          progressInMeasure: 0,
+          activeEventId: null,
           progressInEvent: 0,
         },
-        eventIndex: 0,
+        measureIndex: 0,
+        spanIndicesByStaff: {},
       };
     }
 
     const t = Math.max(0, Math.min(this.totalDurationSec, songTimeSec));
+    const measureIndex = this.findSpanIndex(this.measureSpans, t, measureHint);
+    const m = this.measureSpans[measureIndex]!;
+    const progressInMeasure = Math.max(0, Math.min(1, (t - m.startSec) / m.durationSec));
 
-    // O(1) amortized fast path: check hintIndex and hintIndex + 1
-    const clampedHint = Math.max(0, Math.min(this.events.length - 1, hintIndex));
-    if (this.matchesEventAt(clampedHint, t)) {
-      return this.buildResult(clampedHint, t);
-    }
-    if (clampedHint + 1 < this.events.length && this.matchesEventAt(clampedHint + 1, t)) {
-      return this.buildResult(clampedHint + 1, t);
-    }
+    const activeEventIdsByStaff: Record<string, string> = {};
+    const spanIndicesByStaff: Record<string, number> = {};
+    const primaryStaff =
+      (focusedPartId ? this.primaryStaffByPart.get(focusedPartId) : undefined) ?? this.staffIds[0];
 
-    // O(log N) binary search fallback
-    let lo = 0;
-    let hi = this.events.length - 1;
-    let found = this.events.length - 1;
+    let activeEventId: string | null = null;
+    let progressInEvent = 0;
 
-    while (lo <= hi) {
-      const mid = (lo + hi) >>> 1;
-      const ev = this.events[mid]!;
-      const evEnd = ev.startSec + ev.durationSec;
+    for (const staffId of this.staffIds) {
+      const spans = this.spansByStaff.get(staffId)!;
+      const idx = this.findSpanIndex(spans, t, spanHints[staffId] ?? 0);
+      const span = spans[idx]!;
+      activeEventIdsByStaff[staffId] = span.eventId;
+      spanIndicesByStaff[staffId] = idx;
 
-      if (t < ev.startSec - 1e-9) {
-        hi = mid - 1;
-      } else if (t >= evEnd - 1e-9 && mid < this.events.length - 1) {
-        lo = mid + 1;
-      } else {
-        found = mid;
-        break;
+      if (staffId === primaryStaff) {
+        activeEventId = span.eventId;
+        progressInEvent = Math.max(0, Math.min(1, (t - span.startSec) / span.durationSec));
       }
     }
 
-    return this.buildResult(found, t);
-  }
-
-  private matchesEventAt(index: number, t: number): boolean {
-    const ev = this.events[index]!;
-    if (t < ev.startSec - 1e-9) return false;
-    if (index === this.events.length - 1) return true;
-    return t < ev.startSec + ev.durationSec - 1e-9;
-  }
-
-  private buildResult(index: number, t: number): ResolvedFrameResult {
-    const ev = this.events[index]!;
-    const rawProgress = (t - ev.startSec) / ev.durationSec;
-    const progressInEvent = Math.max(0, Math.min(1, rawProgress));
     return {
       frame: {
         timeSec: t,
-        activeEventId: ev.eventId,
-        activeMeasureId: ev.measureId,
+        effectiveRateBps: rateBps,
+        activeMeasureId: m.measureId,
+        activeEventIdsByStaff,
+        progressInMeasure,
+        activeEventId,
         progressInEvent,
       },
-      eventIndex: index,
+      measureIndex,
+      spanIndicesByStaff,
     };
+  }
+
+  private spansToSyntheticEvents(spans: readonly PlayheadSpan[]): TimedEvent[] {
+    return spans.map((s) => ({
+      eventId: s.eventId,
+      partId: s.partId,
+      staffId: s.staffId,
+      voiceSlot: 0,
+      measureId: s.measureId,
+      instrument: "vocal",
+      startBeat: s.startBeat,
+      durationBeat: s.durationBeat,
+      startSec: s.startSec,
+      durationSec: s.durationSec,
+      timingOffsetUs: 0,
+      midiPitch: 60,
+      velocity: 80,
+      endVelocity: 80,
+    }));
+  }
+
+  private findSpanIndex<T extends { readonly startSec: number; readonly durationSec: number }>(
+    list: readonly T[],
+    t: number,
+    hint: number
+  ): number {
+    const lastIdx = list.length - 1;
+    const clampedHint = Math.max(0, Math.min(lastIdx, hint));
+    if (this.matchesSpanAt(list, clampedHint, t)) return clampedHint;
+    if (clampedHint + 1 < list.length && this.matchesSpanAt(list, clampedHint + 1, t)) {
+      return clampedHint + 1;
+    }
+
+    let lo = 0;
+    let hi = lastIdx;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const item = list[mid]!;
+      const end = item.startSec + item.durationSec;
+      if (t < item.startSec - 1e-9) hi = mid - 1;
+      else if (t >= end - 1e-9 && mid < lastIdx) lo = mid + 1;
+      else return mid;
+    }
+    return lastIdx;
+  }
+
+  private matchesSpanAt<T extends { readonly startSec: number; readonly durationSec: number }>(
+    list: readonly T[],
+    idx: number,
+    t: number
+  ): boolean {
+    const item = list[idx]!;
+    if (t < item.startSec - 1e-9) return false;
+    if (idx === list.length - 1) return true;
+    return t < item.startSec + item.durationSec - 1e-9;
   }
 }

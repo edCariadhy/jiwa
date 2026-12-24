@@ -1,6 +1,6 @@
 import type { EventDTO, MeasureMetaDTO, TimeSignature } from "../../contracts/score";
-import { EngraverError } from "./errors";
 import { Rational } from "../../contracts/rational";
+import { EngraverError } from "./errors";
 
 /** Encapsulates meter, pickup anacrusis capacity, metric origin, and <mRest> rules for a measure. */
 export class MetricContext {
@@ -81,9 +81,9 @@ export class MetricContext {
     return this.hasPickupInScore ? index : index + 1;
   }
 
-  /** EI-2 strict 1:1 <mRest> predicate: non-pickup single rest matching effectiveCapacity. */
-  isWholeBarMRest(events: readonly EventDTO[]): boolean {
-    if (this.isPickup() || events.length !== 1) {
+  /** EI-2 strict multi-voice <mRest> predicate: single voice, non-pickup, single full-bar rest. */
+  isWholeBarMRest(events: readonly EventDTO[], voiceCount = 1): boolean {
+    if (voiceCount !== 1 || this.isPickup() || events.length !== 1) {
       return false;
     }
     const only = events[0];

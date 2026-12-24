@@ -22,6 +22,112 @@ export interface FrameSchedulerPort {
   stopPlayheadLoop(): void;
 }
 
+export type PianoZoneId = 42 | 48 | 51 | 54 | 57 | 60 | 63 | 66 | 69 | 72 | 75 | 78 | 81 | 84;
+export type VocalZoneId = 40 | 48 | 60 | 72;
+
+export interface DecodedAudioAsset {
+  readonly kind: "piano" | "vocal";
+  readonly zoneId: PianoZoneId | VocalZoneId;
+  readonly sampleRate: number;
+  readonly durationSec: number;
+  readonly trimmedLeadingSamples: number;
+  readonly loopStartSec: number;
+  readonly loopEndSec: number;
+  readonly audioBuffer: AudioBuffer;
+}
+
+export type SampleDecodeResult =
+  | { readonly ok: true; readonly decodedCount: number; readonly elapsedMs: number }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "timeout"
+        | "fetch-error"
+        | "decode-error"
+        | "no-context"
+        | "loop-discontinuity";
+      readonly detail: string;
+    };
+
+export interface SampleLoaderPort {
+  ensurePianoZonesDecoded(
+    zoneIds: readonly PianoZoneId[],
+    timeoutMs: number
+  ): Promise<SampleDecodeResult>;
+  ensureVocalZonesDecoded(
+    zoneIds: readonly VocalZoneId[],
+    timeoutMs: number
+  ): Promise<SampleDecodeResult>;
+  getDecodedAsset(
+    kind: "piano" | "vocal",
+    zoneId: PianoZoneId | VocalZoneId
+  ): DecodedAudioAsset | undefined;
+  dispose(): void;
+}
+
+export interface ScheduledNoteCommand {
+  readonly voiceId: string;
+  readonly eventId: string;
+  readonly partId: string;
+  readonly staffId: string;
+  readonly voiceSlot: 0 | 1;
+  readonly instrument: "vocal" | "piano";
+  readonly midiPitch: number;
+  readonly pianoRootMidi: PianoZoneId;
+  readonly pianoPlaybackRate: number;
+  readonly vocalRootMidi: VocalZoneId;
+  readonly vocalPlaybackRate: number;
+  readonly velocity: number;
+  readonly endVelocity: number;
+  readonly audioStartSec: number;
+  readonly durationSec: number;
+}
+
+export interface VoiceRendererPort {
+  scheduleNote(cmd: ScheduledNoteCommand): void;
+  cancelVoicesFrom(audioStartSec: number): void;
+  fadeOutVoice(voiceId: string, atAudioSec: number, fadeSec: number): void;
+  stopAll(fadeOutSec: number): void;
+}
+
+export interface PartMixTarget {
+  readonly partId: string;
+  readonly partMixGain: number;
+  readonly vocalSendGain: number;
+  readonly pianoSendGain: number;
+}
+
+export interface StageAcousticParams {
+  readonly pan: number;
+  readonly depthGainLinear: number;
+  readonly lpfHz: number;
+}
+
+export type PlaybackPartRole = "soprano" | "alto" | "tenor" | "bass" | "piano" | "melody";
+
+export interface PartMixBusPort {
+  ensurePartBus(partId: string, role: PlaybackPartRole): void;
+  applyMixTargets(targets: readonly PartMixTarget[], rampSec: number): void;
+  applyStageParams(partId: string, params: StageAcousticParams, rampSec: number): void;
+  dispose(): void;
+}
+
+export interface AuditionNoteCommand {
+  readonly midiPitch: number;
+  readonly pianoRootMidi: PianoZoneId;
+  readonly pianoPlaybackRate: number;
+  readonly vocalRootMidi: VocalZoneId;
+  readonly vocalPlaybackRate: number;
+  readonly role: PlaybackPartRole;
+  readonly velocity: number;
+  readonly durationSec: number;
+}
+
+export interface AuditionVoicePort {
+  playChord(commands: readonly AuditionNoteCommand[]): void;
+  stopAll(fadeOutSec: number): void;
+}
+
 export interface PlaybackLogEvent {
   readonly level: "info" | "warn" | "error";
   readonly event: string;
@@ -31,44 +137,4 @@ export interface PlaybackLogEvent {
 export interface PlaybackLoggerPort {
   log(entry: PlaybackLogEvent): void;
   isEnabled(): boolean;
-}
-
-export type PitchZoneId = 48 | 51 | 54 | 57 | 60 | 63 | 66 | 69 | 72 | 75 | 78 | 81 | 84;
-
-export interface DecodedZoneBuffer {
-  readonly zoneId: PitchZoneId;
-  readonly sampleRate: number;
-  readonly durationSec: number;
-  readonly trimmedLeadingSamples: number;
-  readonly audioBuffer: AudioBuffer;
-}
-
-export type SampleDecodeResult =
-  | { readonly ok: true; readonly decodedCount: number; readonly elapsedMs: number }
-  | {
-      readonly ok: false;
-      readonly reason: "timeout" | "fetch-error" | "decode-error" | "no-context";
-      readonly detail: string;
-    };
-
-export interface SampleLoaderPort {
-  ensureZonesDecoded(zoneIds: readonly PitchZoneId[], timeoutMs: number): Promise<SampleDecodeResult>;
-  getDecodedBuffer(zoneId: PitchZoneId): DecodedZoneBuffer | undefined;
-  dispose(): void;
-}
-
-export interface ScheduledNoteCommand {
-  readonly eventId: string;
-  readonly midiPitch: number;
-  readonly rootMidi: number;
-  readonly playbackRate: number;
-  readonly velocity: number;
-  readonly audioStartSec: number;
-  readonly durationSec: number;
-}
-
-export interface VoiceRendererPort {
-  scheduleNote(cmd: ScheduledNoteCommand): void;
-  stopAll(fadeOutSec: number): void;
-  mode(): "piano" | "synth-fallback";
 }

@@ -2,36 +2,53 @@ package score
 
 import "fmt"
 
-// Validate enforces all canonical structural, ID, capacity, and pitch invariants on s.
-func (s *Score) Validate() error {
-	if err := s.validateHeader(); err != nil {
-		return err
-	}
-	if err := s.validateUniqueIDs(); err != nil {
-		return err
-	}
-	return s.validateMeasures()
+// Specification defines the composable pure-domain invariant contract (<= 1 method).
+type Specification[T any] interface {
+	IsSatisfiedBy(candidate T) error
 }
 
-func (s *Score) validateHeader() error {
+// CompositeSpec evaluates a sequence of Specifications in order.
+type CompositeSpec[T any] struct {
+	Specs []Specification[T]
+}
+
+// IsSatisfiedBy returns the first failing specification error, if any.
+func (c CompositeSpec[T]) IsSatisfiedBy(candidate T) error {
+	for _, spec := range c.Specs {
+		if err := spec.IsSatisfiedBy(candidate); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// HeaderSpec verifies schemaVersion, MeasureMap alignment, and Part/Staff headers.
+type HeaderSpec struct{}
+
+// IsSatisfiedBy validates score header, measureMap, and multistaff alignment invariants.
+func (HeaderSpec) IsSatisfiedBy(s *Score) error {
 	if s == nil {
 		return NewDomainError(ErrInvalidScore, "score is nil")
 	}
-	if s.SchemaVersion != "1.0" {
-		return NewDomainError(ErrSchemaVersion, fmt.Sprintf("unsupported schemaVersion %q; expected \"1.0\"", s.SchemaVersion))
+	if s.SchemaVersion != "2.0" {
+		return NewDomainError(ErrSchemaVersion, fmt.Sprintf("unsupported schemaVersion %q; expected \"2.0\"", s.SchemaVersion))
 	}
 	if len(s.MeasureMap) < 1 {
 		return NewDomainError(ErrInvalidScore, "score must contain at least 1 measure")
 	}
-	if len(s.Parts) != 1 {
-		return NewDomainError(ErrInvalidScore, fmt.Sprintf("expected 1 part in Epic 1, got %d", len(s.Parts)))
+	if len(s.Parts) < 1 {
+		return NewDomainError(ErrInvalidScore, "score must contain at least 1 part")
 	}
-	if err := s.Parts[0].Validate(); err != nil {
-		return err
-	}
-	staff := s.Parts[0].Staves[0]
-	if len(staff.Measures) != len(s.MeasureMap) {
-		return NewDomainError(ErrInvalidScore, fmt.Sprintf("measureMap length (%d) != staff measures length (%d)", len(s.MeasureMap), len(staff.Measures)))
+
+	for _, p := range s.Parts {
+		if err := p.Validate(); err != nil {
+			return err
+		}
+		for _, st := range p.Staves {
+			if len(st.Measures) != len(s.MeasureMap) {
+				return NewDomainError(ErrInvalidScore, fmt.Sprintf("measureMap length (%d) != staff %s measures length (%d)", len(s.MeasureMap), st.StaffID, len(st.Measures)))
+			}
+		}
 	}
 
 	m0 := s.MeasureMap[0]
@@ -58,8 +75,12 @@ func (s *Score) validateHeader() error {
 		if meta.Index != i {
 			return NewDomainError(ErrInvalidScore, fmt.Sprintf("measureMap[%d].index = %d; expected %d", i, meta.Index, i))
 		}
-		if meta.MeasureID != staff.Measures[i].MeasureID {
-			return NewDomainError(ErrInvalidScore, fmt.Sprintf("measureMap[%d].measureId %s != staff measureId %s", i, meta.MeasureID, staff.Measures[i].MeasureID))
+		for _, p := range s.Parts {
+			for _, st := range p.Staves {
+				if meta.MeasureID != st.Measures[i].MeasureID {
+					return NewDomainError(ErrInvalidScore, fmt.Sprintf("measureMap[%d].measureId %s != staff %s measureId %s", i, meta.MeasureID, st.StaffID, st.Measures[i].MeasureID))
+				}
+			}
 		}
 		if meta.TimeSignature != nil {
 			if err := meta.TimeSignature.Validate(); err != nil {
@@ -92,7 +113,11 @@ func (s *Score) validateHeader() error {
 	return nil
 }
 
-func (s *Score) validateUniqueIDs() error {
+// UniqueIDSpec enforces monotonic NodeID syntax, uniqueness, and < NextID bounds.
+type UniqueIDSpec struct{}
+
+// IsSatisfiedBy verifies all structural and span IDs are unique and < NextID.
+func (UniqueIDSpec) IsSatisfiedBy(s *Score) error {
 	seen := make(map[NodeID]struct{})
 	checkID := func(id NodeID) error {
 		if err := id.Validate(); err != nil {
@@ -144,15 +169,138 @@ func (s *Score) validateUniqueIDs() error {
 			}
 		}
 	}
-	return nil
-}
-
-func (s *Score) validateMeasures() error {
-	staff := s.Parts[0].Staves[0]
-	for i, m := range staff.Measures {
-		if err := m.Validate(s.EffectiveCapacity(i)); err != nil {
+	for _, sp := range s.Spans {
+		if sp.SpanID == "" {
+			return NewDomainError(ErrInvalidSpan, "span missing spanId")
+		}
+		if err := checkID(sp.SpanID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// MultistaffCapacitySpec verifies every measure across every part and staff sums to EffectiveCapacity.
+type MultistaffCapacitySpec struct{}
+
+// IsSatisfiedBy validates every voice in every staff measure.
+func (MultistaffCapacitySpec) IsSatisfiedBy(s *Score) error {
+	for _, p := range s.Parts {
+		for _, st := range p.Staves {
+			for i, m := range st.Measures {
+				if err := m.Validate(s.EffectiveCapacity(i)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// SpanIntegritySpec validates tie, slur, dynamic, and hairpin invariants and lyrics rules.
+type SpanIntegritySpec struct{}
+
+// IsSatisfiedBy verifies every Span against the exact rational event timeline.
+func (SpanIntegritySpec) IsSatisfiedBy(s *Score) error {
+	if len(s.Spans) == 0 {
+		return nil
+	}
+	tl := buildEventTimelineIndex(s)
+	tieOut := make(map[NodeID]bool)
+	tieIn := make(map[NodeID]bool)
+	seenDyn := make(map[dynKey]bool)
+	hairpinsByStaff := make(map[NodeID][]hairpinInterval)
+
+	for _, sp := range s.Spans {
+		if err := sp.Validate(); err != nil {
+			return err
+		}
+		startSlot, okStart := tl[sp.StartEventID]
+		if !okStart {
+			return NewDomainError(ErrInvalidSpan, fmt.Sprintf("span %s startEventId %s not found", sp.SpanID, sp.StartEventID))
+		}
+		if startSlot.staffID != sp.StaffID {
+			return NewDomainError(ErrInvalidSpan, fmt.Sprintf("span %s startEventId %s does not belong to staff %s", sp.SpanID, sp.StartEventID, sp.StaffID))
+		}
+		switch sp.Kind {
+		case SpanTie:
+			endSlot, okEnd := tl[sp.EndEventID]
+			if !okEnd || endSlot.staffID != sp.StaffID {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s endEventId %s invalid on staff %s", sp.SpanID, sp.EndEventID, sp.StaffID))
+			}
+			if startSlot.voiceSlot != sp.VoiceSlot || endSlot.voiceSlot != sp.VoiceSlot {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s voiceSlot mismatch", sp.SpanID))
+			}
+			if !startSlot.event.IsNote() || !endSlot.event.IsNote() || startSlot.event.Pitch == nil || endSlot.event.Pitch == nil {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s endpoints must be pitched notes", sp.SpanID))
+			}
+			if startSlot.event.Pitch.MIDI() != endSlot.event.Pitch.MIDI() {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s pitch mismatch (%d != %d)", sp.SpanID, startSlot.event.Pitch.MIDI(), endSlot.event.Pitch.MIDI()))
+			}
+			if !startSlot.endBeat.Equal(endSlot.onsetBeat) {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s endpoints not contiguous (%s != %s)", sp.SpanID, startSlot.endBeat, endSlot.onsetBeat))
+			}
+			if tieOut[sp.StartEventID] || tieIn[sp.EndEventID] {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s branches on already-tied endpoint", sp.SpanID))
+			}
+			if len(endSlot.event.Lyrics) > 0 {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tied continuation event %s cannot carry lyrics", sp.EndEventID))
+			}
+			tieOut[sp.StartEventID] = true
+			tieIn[sp.EndEventID] = true
+
+		case SpanSlur:
+			endSlot, okEnd := tl[sp.EndEventID]
+			if !okEnd || endSlot.staffID != sp.StaffID {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s endEventId %s invalid on staff %s", sp.SpanID, sp.EndEventID, sp.StaffID))
+			}
+			if startSlot.voiceSlot != sp.VoiceSlot || endSlot.voiceSlot != sp.VoiceSlot {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s voiceSlot mismatch", sp.SpanID))
+			}
+			if !startSlot.event.IsNote() || !endSlot.event.IsNote() {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s endpoints must be pitched notes", sp.SpanID))
+			}
+			if startSlot.onsetBeat.Cmp(endSlot.onsetBeat) >= 0 {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s start must precede end", sp.SpanID))
+			}
+
+		case SpanDynamic:
+			key := dynKey{staffID: sp.StaffID, eventID: sp.StartEventID}
+			if seenDyn[key] {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("duplicate dynamic on staff %s event %s", sp.StaffID, sp.StartEventID))
+			}
+			seenDyn[key] = true
+
+		case SpanHairpin:
+			endSlot, okEnd := tl[sp.EndEventID]
+			if !okEnd || endSlot.staffID != sp.StaffID {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("hairpin %s endEventId %s invalid on staff %s", sp.SpanID, sp.EndEventID, sp.StaffID))
+			}
+			if startSlot.onsetBeat.Cmp(endSlot.onsetBeat) >= 0 {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("hairpin %s start must precede end", sp.SpanID))
+			}
+			cand := hairpinInterval{start: startSlot.onsetBeat, end: endSlot.endBeat}
+			for _, prev := range hairpinsByStaff[sp.StaffID] {
+				if cand.start.Cmp(prev.end) < 0 && prev.start.Cmp(cand.end) < 0 {
+					return NewDomainError(ErrInvalidSpan, fmt.Sprintf("hairpin %s overlaps another hairpin on staff %s", sp.SpanID, sp.StaffID))
+				}
+			}
+			hairpinsByStaff[sp.StaffID] = append(hairpinsByStaff[sp.StaffID], cand)
+		}
+	}
+	return nil
+}
+
+var scoreValidationSpec = CompositeSpec[*Score]{
+	Specs: []Specification[*Score]{
+		HeaderSpec{},
+		UniqueIDSpec{},
+		MultistaffCapacitySpec{},
+		SpanIntegritySpec{},
+	},
+}
+
+// Validate enforces all canonical structural, ID, capacity, pitch, and span invariants on s.
+func (s *Score) Validate() error {
+	return scoreValidationSpec.IsSatisfiedBy(s)
 }

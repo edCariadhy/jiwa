@@ -1,0 +1,263 @@
+package musicxml
+
+import (
+	"bytes"
+	"encoding/xml"
+	"strconv"
+	"strings"
+
+	"github.com/jiwa/jiwa/pkg/core/measure"
+	"github.com/jiwa/jiwa/pkg/core/note"
+	"github.com/jiwa/jiwa/pkg/core/score"
+)
+
+type xmlScorePartwise struct {
+	XMLName        xml.Name           `xml:"score-partwise"`
+	Work           *xmlWork           `xml:"work"`
+	Identification *xmlIdentification `xml:"identification"`
+	PartList       xmlPartList        `xml:"part-list"`
+	Parts          []xmlPart          `xml:"part"`
+}
+
+type xmlWork struct {
+	WorkTitle string `xml:"work-title"`
+}
+
+type xmlIdentification struct {
+	Creators []xmlCreator `xml:"creator"`
+}
+
+type xmlCreator struct {
+	Type string `xml:"type,attr"`
+	Text string `xml:",chardata"`
+}
+
+type xmlPartList struct {
+	ScoreParts []xmlScorePart `xml:"score-part"`
+}
+
+type xmlScorePart struct {
+	ID         string `xml:"id,attr"`
+	PartName   string `xml:"part-name"`
+	PartAbbrev string `xml:"part-abbreviation"`
+}
+
+type xmlPart struct {
+	ID       string       `xml:"id,attr"`
+	Measures []xmlMeasure `xml:"measure"`
+}
+
+type xmlMeasure struct {
+	Number   string       `xml:"number,attr"`
+	Implicit string       `xml:"implicit,attr"`
+	Items    []xmlAnyItem `xml:",any"`
+}
+
+type xmlAnyItem struct {
+	XMLName xml.Name
+	Attrs   []xml.Attr `xml:",any,attr"`
+	Inner   []byte     `xml:",innerxml"`
+}
+
+type xmlAttributes struct {
+	Divisions *int64        `xml:"divisions"`
+	Keys      []xmlKey      `xml:"key"`
+	Times     []xmlTime     `xml:"time"`
+	Staves    *int          `xml:"staves"`
+	Clefs     []xmlClef     `xml:"clef"`
+	Transpose *xmlTranspose `xml:"transpose"`
+}
+
+type xmlKey struct {
+	Fifths int    `xml:"fifths"`
+	Mode   string `xml:"mode"`
+}
+
+type xmlTime struct {
+	Beats    int `xml:"beats"`
+	BeatType int `xml:"beat-type"`
+}
+
+type xmlClef struct {
+	Number        int    `xml:"number,attr"`
+	Sign          string `xml:"sign"`
+	Line          int    `xml:"line"`
+	ClefOctaveChg int    `xml:"clef-octave-change"`
+}
+
+type xmlTranspose struct {
+	Chromatic    int `xml:"chromatic"`
+	OctaveChange int `xml:"octave-change"`
+}
+
+type xmlDirection struct {
+	DirectionTypes []xmlDirectionType `xml:"direction-type"`
+	Sound          *xmlSound          `xml:"sound"`
+	Staff          int                `xml:"staff"`
+}
+
+type xmlDirectionType struct {
+	Dynamics *xmlDynamics `xml:"dynamics"`
+	Wedge    *xmlWedge    `xml:"wedge"`
+}
+
+type xmlDynamics struct {
+	Children []xmlAnyItem `xml:",any"`
+}
+
+type xmlWedge struct {
+	Type   string `xml:"type,attr"`
+	Number int    `xml:"number,attr"`
+}
+
+type xmlSound struct {
+	Tempo string `xml:"tempo,attr"`
+}
+
+type xmlBackupForward struct {
+	Duration int64 `xml:"duration"`
+}
+
+type xmlNote struct {
+	Grace     *struct{}     `xml:"grace"`
+	Chord     *struct{}     `xml:"chord"`
+	Rest      *struct{}     `xml:"rest"`
+	Pitch     *xmlPitch     `xml:"pitch"`
+	Duration  int64         `xml:"duration"`
+	Voice     int           `xml:"voice"`
+	Staff     int           `xml:"staff"`
+	Ties      []xmlTie      `xml:"tie"`
+	Notations *xmlNotations `xml:"notations"`
+	Lyrics    []xmlLyric    `xml:"lyric"`
+}
+
+type xmlPitch struct {
+	Step   string `xml:"step"`
+	Alter  int    `xml:"alter"`
+	Octave int    `xml:"octave"`
+}
+
+type xmlTie struct {
+	Type string `xml:"type,attr"`
+}
+
+type xmlNotations struct {
+	Ties  []xmlTie     `xml:"tied"`
+	Slurs []xmlSlur    `xml:"slur"`
+	Other []xmlAnyItem `xml:",any"`
+}
+
+type xmlSlur struct {
+	Type   string `xml:"type,attr"`
+	Number int    `xml:"number,attr"`
+}
+
+type xmlLyric struct {
+	Number   int    `xml:"number,attr"`
+	Syllabic string `xml:"syllabic"`
+	Text     string `xml:"text"`
+}
+
+type pendingNote struct {
+	offset    measure.Fraction
+	ev        note.Event
+	tieStart  bool
+	tieStop   bool
+	slurStart []int
+	slurStop  []int
+}
+
+func defaultShortName(role score.PartRole, name string) string {
+	switch role {
+	case score.RoleSoprano:
+		return "S"
+	case score.RoleAlto:
+		return "A"
+	case score.RoleTenor:
+		return "T"
+	case score.RoleBass:
+		return "B"
+	case score.RolePiano:
+		return "Pno"
+	default:
+		if len(name) >= 3 {
+			return name[:3]
+		}
+		return "Mel"
+	}
+}
+
+func defaultClefForRole(role score.PartRole) string {
+	switch role {
+	case score.RoleTenor:
+		return string(score.ClefTreble8vb)
+	case score.RoleBass:
+		return string(score.ClefBass)
+	default:
+		return string(score.ClefTreble)
+	}
+}
+
+func decodeXMLClef(cl xmlClef) string {
+	sign := strings.ToUpper(strings.TrimSpace(cl.Sign))
+	switch {
+	case sign == "G" && cl.ClefOctaveChg == -1:
+		return string(score.ClefTreble8vb)
+	case sign == "C" && cl.Line == 3:
+		return string(score.ClefAlto)
+	case sign == "C" && cl.Line == 4:
+		return string(score.ClefTenor)
+	case sign == "F" && cl.Line == 4:
+		return string(score.ClefBass)
+	default:
+		return string(score.ClefTreble)
+	}
+}
+
+func mapXMLDynamic(tag string) (score.DynamicLevel, bool) {
+	t := strings.ToLower(strings.TrimSpace(tag))
+	lvl := score.DynamicLevel(t)
+	if lvl.IsValid() {
+		return lvl, false
+	}
+	switch t {
+	case "ppp", "pppp":
+		return score.DynPP, true
+	case "fff", "ffff", "sfz", "sf", "fz", "sffz":
+		return score.DynFF, true
+	case "fp", "sfp", "rf", "rfz":
+		return score.DynF, true
+	default:
+		return score.DynMF, true
+	}
+}
+
+func parseTempoInt(s string) int {
+	s = strings.TrimSpace(s)
+	if dot := strings.IndexByte(s, '.'); dot >= 0 {
+		s = s[:dot]
+	}
+	v, _ := strconv.Atoi(s)
+	return v
+}
+
+func attrValue(attrs []xml.Attr, name string) string {
+	for _, a := range attrs {
+		if a.Name.Local == name {
+			return a.Value
+		}
+	}
+	return ""
+}
+
+func wrapXML(tag string, inner []byte) []byte {
+	var buf bytes.Buffer
+	buf.WriteByte('<')
+	buf.WriteString(tag)
+	buf.WriteByte('>')
+	buf.Write(inner)
+	buf.WriteString("</")
+	buf.WriteString(tag)
+	buf.WriteByte('>')
+	return buf.Bytes()
+}

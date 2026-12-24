@@ -161,4 +161,34 @@ func TestFractionInvariants(t *testing.T) {
 			t.Fatalf("expected division by zero error, got %v", err)
 		}
 	})
+
+	t.Run("DecomposeWestern dotted and undotted rationals", func(t *testing.T) {
+		cases := []struct {
+			f    measure.Fraction
+			den  int64
+			dots int
+			ok   bool
+		}{
+			{measure.MustFraction(1, 1), 1, 0, true},
+			{measure.MustFraction(1, 4), 4, 0, true},
+			{measure.MustFraction(1, 32), 32, 0, true},
+			{measure.MustFraction(3, 2), 1, 1, true},
+			{measure.MustFraction(3, 4), 2, 1, true},
+			{measure.MustFraction(3, 8), 4, 1, true},
+			{measure.MustFraction(3, 16), 8, 1, true},
+			{measure.MustFraction(3, 32), 16, 1, true},
+			{measure.MustFraction(7, 8), 2, 2, true},
+			{measure.MustFraction(7, 16), 4, 2, true},
+			{measure.MustFraction(7, 32), 8, 2, true},
+			{measure.MustFraction(5, 8), 0, 0, false},
+			{measure.MustFraction(1, 10), 0, 0, false},
+		}
+		for _, tc := range cases {
+			den, dots, ok := tc.f.DecomposeWestern()
+			if ok != tc.ok || den != tc.den || dots != tc.dots {
+				t.Fatalf("DecomposeWestern(%s) = (%d, %d, %v); want (%d, %d, %v)",
+					tc.f, den, dots, ok, tc.den, tc.dots, tc.ok)
+			}
+		}
+	})
 }

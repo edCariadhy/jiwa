@@ -12,8 +12,8 @@ import (
 
 const coreModulePrefix = "github.com/jiwa/jiwa/pkg/core/"
 
-// TestStaticCorePurity enforces AGENTS.md purity invariants and domain boundaries
-// across every package under pkg/core/.
+// TestStaticCorePurity enforces AGENTS.md purity invariants, 8-domain DAG boundaries,
+// ISP <= 4 methods, anti-anemic receiver counts, and rational float bans across pkg/core/.
 func TestStaticCorePurity(t *testing.T) {
 	forbiddenImports := map[string]bool{
 		"syscall/js":   true,
@@ -27,36 +27,59 @@ func TestStaticCorePurity(t *testing.T) {
 		"time":         true,
 	}
 
-	// Explicit acyclic domain dependency DAG:
+	// Explicit 8-domain acyclic dependency DAG:
 	//   session  -> score -> note -> measure
-	//   playback -> score, measure
+	//   playback -> measure, note, score
+	//   lint     -> measure, note, score
+	//   dsl      -> measure, note, score
+	//   musicxml -> measure, note, score
 	allowedDomainImports := map[string]map[string]bool{
 		"measure":  {},
 		"note":     {"measure": true},
 		"score":    {"measure": true, "note": true},
 		"session":  {"score": true},
-		"playback": {"measure": true, "score": true},
+		"playback": {"measure": true, "note": true, "score": true},
+		"lint":     {"measure": true, "note": true, "score": true},
+		"dsl":      {"measure": true, "note": true, "score": true},
+		"musicxml": {"measure": true, "note": true, "score": true},
 	}
 
 	floatFieldAllowlist := map[string]map[string]bool{
-		"Plan":       {"TotalDurationSec": true},
-		"TimedEvent": {"StartSec": true, "DurationSec": true},
+		"Plan":         {"TotalDurationSec": true},
+		"TimedEvent":   {"StartSec": true, "DurationSec": true},
+		"PlayheadSpan": {"StartSec": true, "DurationSec": true},
+		"MeasureSpan":  {"StartSec": true, "DurationSec": true, "BeatDurationSec": true},
 	}
 
 	requiredMethodTypes := map[string]bool{
-		"measure.Fraction":      true,
-		"measure.TimeSignature": true,
-		"note.Pitch":            true,
-		"note.KeySignature":     true,
-		"note.Event":            true,
-		"note.Voice":            true,
-		"score.Score":           true,
-		"score.Measure":         true,
-		"score.MeasureMeta":     true,
-		"score.Tempo":           true,
-		"score.NodeID":          true,
-		"score.Patch":           true,
-		"session.Session":       true,
+		"measure.Fraction":          true,
+		"measure.TimeSignature":     true,
+		"note.Pitch":                true,
+		"note.KeySignature":         true,
+		"note.Event":                true,
+		"note.Lyric":                true,
+		"note.Voice":                true,
+		"score.Score":               true,
+		"score.Part":                true,
+		"score.Staff":               true,
+		"score.Measure":             true,
+		"score.MeasureMeta":         true,
+		"score.Span":                true,
+		"score.Tempo":               true,
+		"score.NodeID":              true,
+		"score.Patch":               true,
+		"score.RehearsalLinkCodec":  true,
+		"session.Session":           true,
+		"playback.Plan":             true,
+		"playback.TimedEvent":       true,
+		"playback.PlayheadSpan":     true,
+		"playback.MeasureSpan":      true,
+		"lint.Diagnostic":           true,
+		"lint.ChoralLinter":         true,
+		"dsl.DslParser":             true,
+		"dsl.SyntaxError":           true,
+		"musicxml.MusicXMLCodec":    true,
+		"musicxml.Warning":          true,
 	}
 	methodCounts := make(map[string]int)
 
@@ -72,7 +95,7 @@ func TestStaticCorePurity(t *testing.T) {
 		domain := filepath.Dir(path)
 		allowedDeps, knownDomain := allowedDomainImports[domain]
 		if !knownDomain {
-			t.Fatalf("unexpected non-test Go file %s outside declared domains (measure, note, score, session, playback)", path)
+			t.Fatalf("unexpected non-test Go file %s outside declared 8 domains", path)
 		}
 
 		file, err := parser.ParseFile(fset, filepath.Clean(path), nil, parser.ParseComments)
@@ -98,7 +121,16 @@ func TestStaticCorePurity(t *testing.T) {
 			}
 		}
 
-		// 2 & 3. Inspect type declarations (float fields + interface ISP <= 4 methods).
+		// 2. Enforce zero float32/float64 outside playback's allowlisted seconds output fields.
+		ast.Inspect(file, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if ok && (id.Name == "float32" || id.Name == "float64") && domain != "playback" {
+				t.Fatalf("%s (%s): forbidden float type %s in pure rational domain", path, domain, id.Name)
+			}
+			return true
+		})
+
+		// 3. Inspect type declarations (float fields + interface ISP <= 4 methods).
 		for _, decl := range file.Decls {
 			switch d := decl.(type) {
 			case *ast.GenDecl:
@@ -144,7 +176,7 @@ func TestStaticCorePurity(t *testing.T) {
 		t.Fatalf("WalkDir failed: %v", err)
 	}
 
-	// 4. Anti-anemic-model gate across all domains.
+	// 4. Anti-anemic-model gate across all 8 domains.
 	for typeName := range requiredMethodTypes {
 		if methodCounts[typeName] < 1 {
 			t.Fatalf("core domain type %s has %d receiver methods (must have >= 1)", typeName, methodCounts[typeName])

@@ -1,13 +1,20 @@
-import type { DomainError, HistoryMeta, ScoreDTO, ScoreDelta } from "../contracts";
+import type { DomainError, HistoryMeta, LintDiagnostic, ScoreDTO, ScoreDelta } from "../contracts";
 
 export type WasmMethod =
   | "newSession"
+  | "newPreset"
   | "dispatch"
+  | "parseDslAndApply"
   | "undo"
   | "redo"
+  | "lint"
   | "compilePlayback"
   | "exportJson"
   | "loadJson"
+  | "importMusicXml"
+  | "exportMusicXml"
+  | "encodeRehearsalLink"
+  | "decodeRehearsalLink"
   | "markClean"
   | "dispose";
 
@@ -37,5 +44,6 @@ export interface WasmSessionInitResponse {
   readonly ok: boolean;
   readonly score?: ScoreDTO;
   readonly history?: HistoryMeta;
+  readonly diagnostics?: readonly LintDiagnostic[];
   readonly error?: DomainError;
 }

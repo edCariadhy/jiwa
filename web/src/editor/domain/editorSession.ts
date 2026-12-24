@@ -1,485 +1,463 @@
-import type {
-  AudioBackendMode,
-  Command,
-  DispatchResult,
-  DomainError,
-  HistoryMeta,
-  PlaybackPlan,
-  PlayheadFrame,
-  ScoreDTO,
-} from "../../contracts";
-import type {
-  EditorAction,
-  EditorSnapshot,
-  NavigationDirection,
-  OverflowFeedback,
-  PersistenceBadge,
-  TransitionOutput,
-} from "./actions";
-import { CursorPosition, getRootTimeSignature, type LocatedEvent } from "./cursor";
-import { DurationSelection } from "./durationSelection";
-import type { DispatchOrigin, EditorEffect, PlayStartTarget } from "./effects";
+import type { Command, EngraverLayoutMode, HistoryMeta, ScoreDTO } from "../../contracts";
 import { Rational } from "../../contracts";
+import type { ArrangeSubstate, EditorAction, EditorPosture, EditorSnapshot } from "./actions";
+import { ChordStackSession } from "./chordStack";
+import { CursorPosition, getTimeSignatureAt } from "./cursor";
+import { DurationSelection } from "./durationSelection";
+import type { EditorEffect } from "./effects";
+import { RehearsalState } from "./rehearsalState";
+import { Selection2D } from "./selection2d";
+import { ShadowRhythmPolicy } from "./shadowRhythm";
 import {
-  canMutateScore,
-  isGhostEndAppend,
-  requiresDirtyDiscardConfirm,
-  requiresStopBeforeEdit,
-  type EditorMode,
-} from "./rules";
+  CanApplyVoicingTransformSpec,
+  CanHotEditWhilePlayingSpec,
+  CanMutateInPostureSpec,
+  IsGhostEndAppendSpec,
+  RequiresStopBeforeEditSpec,
+} from "./specifications";
 
-export type { EditorSnapshot, OverflowFeedback, PersistenceBadge, TransitionOutput };
-
-const INITIAL_HISTORY: HistoryMeta = { revision: 0, cleanRevision: 0, isDirty: false, canUndo: false, canRedo: false };
-
-function toScoreWideCommand(action: EditorAction): Command | null {
-  if (action.type === "SetTimeSignature") return { type: "SetTimeSignature", beats: action.beats, beatType: action.beatType };
-  if (action.type === "SetPickupDuration") return { type: "SetPickupDuration", capacityOverride: action.capacityOverride };
-  if (action.type === "SetKeySignature") return { type: "SetKeySignature", fifths: action.fifths, mode: action.mode };
-  if (action.type === "SetTempo") return { type: "SetTempo", bpm: action.bpm };
-  if (action.type === "SetMetadata") return { type: "SetMetadata", title: action.title, composer: action.composer };
-  return null;
+export interface SessionConfig {
+  readonly layoutMode?: EngraverLayoutMode;
+  readonly overflowFlashMs?: number;
 }
 
-function resolveMovedEvent(score: ScoreDTO, currentId: string, dir: NavigationDirection): LocatedEvent | null {
-  if (dir === "left") return CursorPosition.stepEvent(score, currentId, -1);
-  if (dir === "right") return CursorPosition.stepEvent(score, currentId, 1);
-  if (dir === "bar-left") return CursorPosition.stepMeasure(score, currentId, -1);
-  if (dir === "bar-right") return CursorPosition.stepMeasure(score, currentId, 1);
-  return CursorPosition.jumpBoundary(score, dir === "home" ? "start" : "end");
+export interface TransitionResult {
+  readonly state: EditorSnapshot;
+  readonly effects: readonly EditorEffect[];
 }
+
+const EMPTY_HISTORY: HistoryMeta = { revision: 0, cleanRevision: 0, isDirty: false, canUndo: false, canRedo: false };
+const PITCH_SEMITONE: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 
 export class EditorSessionFactory {
-  public static createBooting(overflowFlashMs = 600): EditorSession {
-    return new EditorSession(overflowFlashMs);
+  public static createBooting(config: SessionConfig = {}): EditorSession {
+    const emptyScore: ScoreDTO = {
+      schemaVersion: "2.0", nextId: 1, metadata: { title: "", composer: "" },
+      measureMap: [], parts: [], spans: [],
+    };
+    return new EditorSession({
+      posture: "arrange", substate: "Booting", transport: "Stopped", focusScope: "Canvas",
+      dslStripMode: "note", shortcutModalOpen: false, layoutMode: config.layoutMode ?? "continuous",
+      score: null, history: EMPTY_HISTORY, diagnostics: [], cursor: CursorPosition.ghostEnd(),
+      selection: null, duration: DurationSelection.DEFAULT, shadowManualOverrideOffset: null,
+      chordStack: null, pedalLock: false, rehearsal: RehearsalState.createDefault(emptyScore, false),
+      hoveredEventId: null, lastEnteredEventId: null, activePlayheadFrame: null, pausedSec: 0,
+      overflowActive: false, errorBanner: null, dslError: null, warnings: [],
+    }, config.overflowFlashMs ?? 600);
   }
 }
 
-/** Pure Aggregate Root owning the complete interactive editor session state machine. */
+/**
+ * Pure Aggregate Root managing interactive Arrange <-> Rehearse session state.
+ */
 export class EditorSession {
-  private _mode: EditorMode = "Booting";
-  private _score: ScoreDTO | null = null;
-  private _history: HistoryMeta = INITIAL_HISTORY;
-  private _cursor: CursorPosition = CursorPosition.ghostEnd();
-  private _selectedEventId: string | null = null;
-  private _lastEnteredEventId: string | null = null;
-  private _durationSelection: DurationSelection = DurationSelection.DEFAULT;
-  private _audioMode: AudioBackendMode = "idle";
-  private _pausedSec = 0;
-  private _activePlayheadFrame: PlayheadFrame | null = null;
-  private _overflowFeedback: OverflowFeedback | null = null;
-  private _importError: DomainError | null = null;
-  private _shortcutModalOpen = false;
-  private _hasSavedOrLoaded = false;
-  private _statusMessage = "Loading score engine...";
+  private snap: EditorSnapshot;
+  private readonly overflowFlashMs: number;
+  private readonly canMutateSpec = new CanMutateInPostureSpec();
+  private readonly hotEditSpec = new CanHotEditWhilePlayingSpec();
+  private readonly stopBeforeEditSpec = new RequiresStopBeforeEditSpec();
+  private readonly ghostEndSpec = new IsGhostEndAppendSpec();
+  private readonly voicingSpec = new CanApplyVoicingTransformSpec();
 
-  public constructor(private readonly overflowFlashMs = 600) {}
-
-  public getSnapshot(): EditorSnapshot {
-    return {
-      mode: this._mode, score: this._score, history: this._history, cursor: this._cursor,
-      selectedEventId: this._selectedEventId, lastEnteredEventId: this._lastEnteredEventId,
-      durationSelection: this._durationSelection, audioMode: this._audioMode, pausedSec: this._pausedSec,
-      activePlayheadFrame: this._activePlayheadFrame, overflowFeedback: this._overflowFeedback,
-      importError: this._importError, shortcutModalOpen: this._shortcutModalOpen,
-      persistenceBadge: this.derivePersistenceBadge(), statusMessage: this._statusMessage,
-    };
+  public constructor(initial: EditorSnapshot, overflowFlashMs = 600) {
+    this.snap = initial;
+    this.overflowFlashMs = overflowFlashMs;
   }
 
-  public derivePersistenceBadge(): PersistenceBadge {
-    if (this._history.revision !== this._history.cleanRevision) return "Dirty";
-    return this._hasSavedOrLoaded || this._history.cleanRevision > 0 ? "Saved" : "NewClean";
+  public snapshot(): EditorSnapshot {
+    return this.snap;
   }
 
-  public isPlanStale(cachedPlan: PlaybackPlan | null): boolean {
-    return !cachedPlan || cachedPlan.scoreRevision !== this._history.revision;
-  }
-
-  public resolvePlayStartSec(plan: PlaybackPlan, target: PlayStartTarget): number {
-    if (target.kind === "zero") return 0;
-    if (target.kind === "paused") return target.sec;
-    return this.findEventStartSec(plan, target.eventId);
-  }
-
-  public applyAction(action: EditorAction): TransitionOutput {
-    if (this._mode === "Booting") {
-      return action.type === "BootSucceeded" ? this.applyBoot(action.score, action.history) : this.out([]);
-    }
-    const scoreWideCmd = toScoreWideCommand(action);
-    if (scoreWideCmd) return this.applyScoreWideCommand(scoreWideCmd, { kind: "score-wide" });
+  public applyAction(action: EditorAction): TransitionResult {
+    const effects: EditorEffect[] = [];
+    const next = this.snap;
 
     switch (action.type) {
-      case "BootSucceeded": return this.out([]);
-      case "ToggleShortcutModal":
-        this._shortcutModalOpen = action.open ?? !this._shortcutModalOpen;
-        return this.out(this._shortcutModalOpen ? [] : [{ type: "FocusCanvas" }]);
-      case "BlurTextInput": return this.out([{ type: "BlurActiveInput" }, { type: "FocusCanvas" }]);
-      case "DismissImportError": this._importError = null; return this.out([]);
-      case "ClearOverflowFeedback": this._overflowFeedback = null; return this.out([{ type: "RenderOverlay" }]);
-      case "BackendChanged": this._audioMode = action.backendMode; return this.out([]);
-      case "ReservedKeyHint":
-        this._statusMessage = action.key === "1"
-          ? "32nd notes (1) arrive in Epic 2; use 2–7 for Epic 1 durations."
-          : "Dotted durations (.) arrive in Epic 2; use 2–7 for Epic 1 durations.";
-        return this.out([{ type: "AnnouncePolite", message: this._statusMessage }]);
-      case "SaveRequested": return this.out([{ type: "ExportAndDownloadJson" }, { type: "MarkClean" }]);
+      case "BootWithHash": return this.commit(next, [{ type: "HydrateRehearsalLink", hash: action.hash }]);
+      case "BootSucceeded": return this.handleBootSucceeded(action, next, effects);
+      case "BootToEmpty": return this.commit({ ...next, substate: "EmptyPresetPicker" }, effects);
+      case "BootFailed": return this.commit({ ...next, errorBanner: action.message }, effects);
+      case "SelectPreset": return this.commit(next, [{ type: "CreateEnsemblePreset", preset: action.preset }]);
+      case "LoadDemoRequested": return this.commit(next, [{ type: "LoadDemo" }]);
+      case "OpenJsonRequested": return this.commit(next, [{ type: "PickAndLoadJson" }]);
+      case "ImportMusicXmlRequested": return this.commit(next, [{ type: "PickAndImportMusicXml" }]);
+      case "SaveJsonRequested": return this.commit(next, [{ type: "SaveJson" }]);
+      case "ExportMusicXmlRequested": return this.commit(next, [{ type: "ExportMusicXml" }]);
+      case "ShareRehearsalLink":
+        if (next.score) effects.push({ type: "EncodeAndCopyRehearsalLink", params: next.rehearsal.toRehearsalLinkParams(next.score) });
+        return this.commit(next, effects);
+      case "OpenFocusScope": {
+        const dslStripMode = action.stripMode ?? next.dslStripMode;
+        return this.commit({ ...next, focusScope: action.scope, dslStripMode, dslError: null }, [{ type: "FocusScopeElement", scope: action.scope, stripMode: dslStripMode }]);
+      }
+      case "CancelFocusScope":
+        return this.commit({ ...next, focusScope: "Canvas", dslError: null }, [{ type: "FocusCanvas" }]);
+      case "ToggleShortcutModal": {
+        const open = !next.shortcutModalOpen;
+        return this.commit({ ...next, shortcutModalOpen: open }, open ? [] : [{ type: "FocusCanvas" }]);
+      }
+      case "DismissError":
+        return this.commit({ ...next, errorBanner: null, warnings: [], overflowActive: false }, effects);
+      case "TogglePosture": return this.handleTogglePosture(next, effects);
+      case "SetPosture":
+        if (action.posture === next.posture) return this.commit(next, effects);
+        return this.handleTogglePosture(next, effects);
       case "SaveSucceeded":
-        this._history = action.history;
-        this._hasSavedOrLoaded = true;
-        this._statusMessage = "Saved score (.jiwa.json)";
-        return this.out([{ type: "SyncUnloadGuard", isDirty: false }, { type: "AnnouncePolite", message: this._statusMessage }]);
-      case "OpenRequested":
-        return this.out([requiresDirtyDiscardConfirm(this._history) ? { type: "ConfirmDiscardAndOpen" } : { type: "PickAndLoadJson" }]);
-      case "LoadDemoRequested": {
-        const slug = action.slug ?? "happy-birthday";
-        return this.out([requiresDirtyDiscardConfirm(this._history) ? { type: "ConfirmDiscardAndLoadDemo", slug } : { type: "LoadBundledDemo", slug }]);
+        return this.commit({ ...next, history: action.history }, [{ type: "SyncUnloadGuard", isDirty: action.history.isDirty }]);
+      case "ForkToArrange":
+        return this.commit(
+          { ...next, posture: "arrange", substate: "Navigate", rehearsal: next.rehearsal.withUnlockedHash() },
+          [{ type: "ClearLocationHash" }, { type: "SyncSpotlightCssAttr", staffN: null }, { type: "RenderOverlay" }, { type: "FocusCanvas" }],
+        );
+      case "PointerHoverEvent":
+        if (next.hoveredEventId === action.eventId) return this.commit(next, effects);
+        return this.commit({ ...next, hoveredEventId: action.eventId }, [{ type: "RenderOverlay" }]);
+      case "SetLayoutMode":
+        return this.commit({ ...next, layoutMode: action.layoutMode }, next.score ? [{ type: "CoalescedRenderScore", layoutMode: action.layoutMode }] : []);
+      case "DispatchSucceeded": return this.handleDispatchSucceeded(action, next, effects);
+      case "DispatchFailed": return this.handleDispatchFailed(action, next, effects);
+      case "SetSpotlight": case "SetSpotlightByIndex": case "SetHardSolo": case "SetHardSoloByIndex":
+      case "ToggleMissingOne": case "SetFullMix": case "ToggleArrangeStaffMute": case "SetLoopBracket": case "ToggleLoopBracket":
+      case "SetTempoTrainerRate": case "ToggleTempoTrainerRamp": case "SetStagePosition":
+        return this.handleRehearsalAction(action, next, effects);
+      case "PlayToggle": case "PlayFromStart": case "PlayheadTick": case "VisibilityHidden":
+      case "PlaybackEnded": case "StopRequested": case "RateChanged":
+        return this.handleTransportAction(action, next, effects);
+      default:
+        return this.handleArrangeAction(action, next, effects);
+    }
+  }
+
+  private handleBootSucceeded(action: Extract<EditorAction, { type: "BootSucceeded" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    const isHash = action.linkParams !== undefined;
+    const rehearsal = isHash
+      ? RehearsalState.fromRehearsalLinkParams(action.score, action.linkParams!, true)
+      : RehearsalState.createDefault(action.score, false);
+    const posture: EditorPosture = isHash ? "rehearse" : "arrange";
+    next = {
+      ...next, posture, substate: isHash ? "Navigate" : "NoteEntry",
+      score: action.score, history: action.history, diagnostics: action.diagnostics,
+      cursor: CursorPosition.startOfScore(action.score), selection: null, rehearsal, errorBanner: null,
+    };
+    effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode }, { type: "SyncUnloadGuard", isDirty: action.history.isDirty }, { type: "FocusCanvas" });
+    if (isHash) {
+      effects.push({ type: "SyncMixState", mixState: rehearsal.mixState }, { type: "SyncLoopBracket", loop: rehearsal.loopBracket }, { type: "SyncTempoTrainer", config: rehearsal.tempoTrainer });
+    }
+    return this.commit(next, effects);
+  }
+
+  private handleTogglePosture(next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    if (next.posture === "rehearse" && next.rehearsal.readOnlyHashLock) {
+      return this.commit(next, [{ type: "AnnouncePolite", message: "Read-only rehearsal link — click Fork to Arrange to edit." }]);
+    }
+    const toRehearse = next.posture === "arrange";
+    next = { ...next, posture: toRehearse ? "rehearse" : "arrange", substate: toRehearse ? "Navigate" : next.substate === "ChordStack" ? "NoteEntry" : next.substate, chordStack: null };
+    effects.push({ type: "SyncMixState", mixState: next.rehearsal.mixState }, { type: "RenderOverlay" }, { type: "AnnouncePolite", message: toRehearse ? "Rehearse posture" : "Arrange posture" });
+    return this.commit(next, effects);
+  }
+
+  private handleDispatchFailed(action: Extract<EditorAction, { type: "DispatchFailed" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    const isOverflow = action.error.code === "ErrBarOverflow";
+    next = {
+      ...next, history: action.history ?? next.history, overflowActive: isOverflow,
+      errorBanner: action.error.code === "ErrDslSyntax" ? null : action.error.message, dslError: action.dslError ?? null,
+    };
+    if (isOverflow) effects.push({ type: "TriggerOverflowFlash", durationMs: this.overflowFlashMs }, { type: "RenderOverlay" });
+    effects.push({ type: "AnnounceAssertive", message: action.error.message });
+    return this.commit(next, effects);
+  }
+
+  private handleRehearsalAction(action: EditorAction, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    const score = next.score;
+    if (!score) return this.commit(next, effects);
+    let reh = next.rehearsal;
+    const currentPartId = next.cursor.partId ?? score.parts[0]?.partId ?? null;
+
+    if (action.type === "SetSpotlight") reh = reh.withSpotlight(action.partId);
+    else if (action.type === "SetSpotlightByIndex" && score.parts[action.index]) reh = reh.withSpotlight(score.parts[action.index]!.partId);
+    else if (action.type === "SetHardSolo") reh = reh.withHardSolo(action.partId);
+    else if (action.type === "SetHardSoloByIndex" && score.parts[action.index]) reh = reh.withHardSolo(score.parts[action.index]!.partId);
+    else if (action.type === "ToggleMissingOne") {
+      const pid = action.partId ?? reh.mixState.focusedPartId ?? currentPartId;
+      if (pid) reh = reh.withToggleMissingOne(pid);
+    } else if (action.type === "SetFullMix") reh = reh.withFullMix();
+    else if (action.type === "ToggleArrangeStaffMute") {
+      const pid = action.partId ?? currentPartId;
+      if (pid) reh = reh.withToggleArrangeMute(pid);
+    } else if (action.type === "SetLoopBracket") {
+      reh = reh.withLoopBracket(action.loop);
+      return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncLoopBracket", loop: reh.loopBracket }, { type: "RenderOverlay" }]);
+    } else if (action.type === "ToggleLoopBracket") {
+      const nextLoop = reh.loopBracket ? null : { startMeasureIndex: 0, endMeasureIndex: Math.max(0, score.measureMap.length - 1) };
+      reh = reh.withLoopBracket(nextLoop);
+      return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncLoopBracket", loop: reh.loopBracket }, { type: "RenderOverlay" }]);
+    } else if (action.type === "SetTempoTrainerRate") {
+      reh = reh.withTempoRate(action.rateBps);
+      return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncTempoTrainer", config: reh.tempoTrainer }]);
+    } else if (action.type === "ToggleTempoTrainerRamp") {
+      reh = reh.withRampToggle(action.enabled);
+      return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncTempoTrainer", config: reh.tempoTrainer }]);
+    } else if (action.type === "SetStagePosition") {
+      reh = reh.withStagePosition(action.partId, action.position);
+      return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncStagePosition", partId: action.partId, position: reh.stagePositions.get(action.partId)! }]);
+    }
+    return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncMixState", mixState: reh.mixState }]);
+  }
+
+  private handleTransportAction(action: EditorAction, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    switch (action.type) {
+      case "PlayToggle": {
+        if (!next.score) return this.commit(next, effects);
+        if (next.transport === "Playing") return this.commit({ ...next, transport: "Paused" }, [{ type: "PausePlayback" }, { type: "RenderOverlay" }]);
+        const fromSec = next.transport === "Paused" ? next.pausedSec : 0;
+        return this.commit({ ...next, transport: "Playing" }, [{ type: "SyncUnlockAudio" }, { type: "StartPlayback", fromSec }, { type: "RenderOverlay" }]);
       }
-      case "LoadSucceeded": return this.applyLoadSucceeded(action.score, action.history);
-      case "LoadFailed":
-        this._importError = action.error;
-        this._statusMessage = action.error.message;
-        return this.out([{ type: "AnnounceAssertive", message: action.error.message }]);
-      case "SelectDuration": return this.applySelectDuration(action.slot);
-      case "PlayToggle": return this.applyPlayToggle(false);
-      case "PlayFromStart": return this.applyPlayToggle(true);
+      case "PlayFromStart":
+        if (!next.score) return this.commit(next, effects);
+        return this.commit({ ...next, transport: "Playing", pausedSec: 0 }, [{ type: "SyncUnlockAudio" }, { type: "StartPlayback", fromSec: 0 }, { type: "RenderOverlay" }]);
       case "PlayheadTick":
-        if (this._mode !== "Playing") return this.out([]);
-        this._activePlayheadFrame = action.frame;
-        return this.out([{ type: "UpdatePlayheadFastPath", frame: action.frame }]);
-      case "PlaybackPausedSynced":
-        this._pausedSec = action.pausedSec;
-        return this.out([]);
+        if (next.transport !== "Playing") return this.commit(next, effects);
+        return this.commit({ ...next, activePlayheadFrame: action.frame, pausedSec: action.frame.timeSec }, [{ type: "UpdatePlayheadFastPath", frame: action.frame }]);
       case "VisibilityHidden":
-        return this._mode === "Playing" ? this.pausePlayback("Playback paused (tab inactive)") : this.out([]);
+        if (next.transport !== "Playing") return this.commit(next, effects);
+        return this.commit({ ...next, transport: "Paused" }, [{ type: "PausePlayback" }, { type: "RenderOverlay" }]);
       case "PlaybackEnded":
-        return (this._mode === "Playing" || this._mode === "Paused")
-          ? this.stopToNavigate(CursorPosition.jumpBoundary(this._score!, "start")?.event.eventId ?? null, "Playback finished")
-          : this.out([]);
-      case "CancelOrNavigate": return this.applyCancelOrNavigate();
-      case "EnterNoteEntry": return this.applyEnterNoteEntry();
-      case "PointerClickEvent": return this.applyPointerClick(action.eventId);
-      case "MoveSelection": return this.applyMoveSelection(action.direction);
-      case "EnterPitch": return this.applyEnterEvent("note", action.step);
-      case "EnterRest": return this.applyEnterEvent("rest");
-      case "TransposePitch": return this.applyModifyTargetedEvent({ kind: "transpose", diatonicSteps: action.diatonicSteps, octaves: action.octaves });
-      case "SetAccidental": return this.applyModifyTargetedEvent({ kind: "accidental", alter: action.alter });
-      case "ResizeDuration": return this.applyResizeDuration(action.duration);
-      case "BackspaceEvent": return this.applyDeleteEvent(true);
-      case "DeleteEvent": return this.applyDeleteEvent(false);
-      case "AppendMeasure": return this.applyScoreWideCommand({ type: "AppendMeasure" }, { kind: "append-measure", wasGhostEnd: this._cursor.isGhostEnd() });
-      case "DeleteMeasure": return this.applyDeleteMeasure();
-      case "Undo": return this.applyHistory("undo");
-      case "Redo": return this.applyHistory("redo");
-      default: return this.out([]);
+      case "StopRequested":
+        return this.commit({ ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null }, [{ type: "StopPlayback" }, { type: "RenderOverlay" }]);
+      case "RateChanged":
+        return this.commit({ ...next, rehearsal: next.rehearsal.withTempoRate(action.rateBps) }, effects);
     }
+    return this.commit(next, effects);
   }
 
-  public handleDispatchResult(origin: DispatchOrigin, res: DispatchResult, updatedScore?: ScoreDTO): TransitionOutput {
-    if (!res.ok) {
-      this._history = res.history;
-      if (res.error.code === "ErrBarOverflow" && res.error.overflow) {
-        const rem = Rational.fromFraction(res.error.overflow.remainingCapacity);
-        const att = Rational.fromFraction(res.error.overflow.attemptedDuration);
-        const message = `Bar full: ${rem.toDisplayString()} beat capacity remaining, attempted ${att.toDisplayString()}.`;
-        this._overflowFeedback = { details: res.error.overflow, message };
-        this._statusMessage = message;
-        return this.out([{ type: "RenderOverlay" }, { type: "TriggerOverflowFlash", durationMs: this.overflowFlashMs }, { type: "AnnounceAssertive", message }]);
+  private stopIfPaused(next: EditorSnapshot, effects: EditorEffect[]): EditorSnapshot {
+    if (!this.stopBeforeEditSpec.isSatisfiedBy(next.transport)) return next;
+    effects.push({ type: "StopPlayback" });
+    return { ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null };
+  }
+
+  private handleArrangeAction(action: EditorAction, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    if (!this.canMutateSpec.isSatisfiedBy({ posture: next.posture, readOnlyHashLock: next.rehearsal.readOnlyHashLock })) {
+      return this.commit(next, [{ type: "AnnouncePolite", message: "Rehearse mode is read-only." }]);
+    }
+    const score = next.score;
+
+    switch (action.type) {
+      case "SelectDuration":
+        return this.commit({ ...next, duration: next.duration.withSlot(action.slot), shadowManualOverrideOffset: next.cursor.offset }, [{ type: "RenderOverlay" }]);
+      case "ToggleDotted":
+        return this.commit({ ...next, duration: next.duration.withDottedToggled(), shadowManualOverrideOffset: next.cursor.offset }, [{ type: "RenderOverlay" }]);
+      case "TogglePedalLock":
+        next = { ...next, pedalLock: !next.pedalLock };
+        return this.commit(next, [{ type: "AnnouncePolite", message: `Pedal lock ${next.pedalLock ? "on" : "off"}` }]);
+      case "ToggleChordStack": {
+        if (!score) return this.commit(next, effects);
+        if (next.substate === "ChordStack") return this.commit({ ...next, substate: "NoteEntry", chordStack: null }, [{ type: "RenderOverlay" }]);
+        const mId = next.cursor.measureId ?? score.measureMap[0]?.measureId;
+        const cs = mId ? ChordStackSession.startAt(score, mId, next.cursor.offset ?? Rational.ZERO, next.cursor.staffId ?? undefined) : null;
+        return cs ? this.commit({ ...next, substate: "ChordStack", chordStack: cs }, [{ type: "RenderOverlay" }]) : this.commit(next, effects);
       }
-      this._statusMessage = res.error.message;
-      return this.out([{ type: "AnnounceAssertive", message: res.error.message }]);
-    }
-
-    const nextScore = updatedScore ?? res.fullScore ?? this._score;
-    this._score = nextScore;
-    this._history = res.history;
-    this._overflowFeedback = null;
-    this._importError = null;
-    if (nextScore) this.reconcilePositionAfterMutation(origin, res.createdEventId, nextScore);
-    return this.out([{ type: "RenderScore" }, { type: "SyncUnloadGuard", isDirty: res.history.isDirty }]);
-  }
-
-  private applyBoot(score: ScoreDTO, history: HistoryMeta): TransitionOutput {
-    this._mode = "NoteEntry";
-    this._score = score;
-    this._history = history;
-    this._cursor = CursorPosition.startOfScore(score);
-    this._durationSelection = DurationSelection.DEFAULT;
-    this._hasSavedOrLoaded = false;
-    this._statusMessage = "Note Entry — Bar 1";
-    return this.out([{ type: "RenderScore" }, { type: "SyncUnloadGuard", isDirty: history.isDirty }, { type: "FocusCanvas" }]);
-  }
-
-  private reconcilePositionAfterMutation(origin: DispatchOrigin, createdEventId: string | undefined, nextScore: ScoreDTO): void {
-    if (origin.kind === "insert") {
-      this._lastEnteredEventId = createdEventId ?? null;
-      const mId = origin.isGhostAppend ? nextScore.measureMap[nextScore.measureMap.length - 1]?.measureId : origin.measureId;
-      if (mId) {
-        this._cursor = this._cursor.advanceAfterInsert(nextScore, mId, origin.isGhostAppend ? Rational.ZERO : origin.offset, origin.duration);
+      case "EnterPitch":
+      case "EnterRest":
+        return this.handleNoteEntry(action, next, effects);
+      case "CancelOrNavigate": {
+        if (next.transport === "Playing") {
+          effects.push({ type: "StopPlayback" });
+          next = { ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null };
+        }
+        const targetId = next.lastEnteredEventId ?? (score ? next.cursor.resolveEventAt(score)?.event.eventId : null) ?? null;
+        return this.commit({ ...next, substate: "Navigate", chordStack: null, selection: score && targetId ? Selection2D.single(score, targetId) : null }, [...effects, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
       }
-      return;
-    }
-    if (origin.kind === "delete-event") {
-      if (this._lastEnteredEventId === origin.deletedEventId) this._lastEnteredEventId = null;
-      if (this._mode === "NoteEntry" && origin.nextCursor) this._cursor = origin.nextCursor;
-      else if (this._mode === "Navigate") {
-        const located = CursorPosition.slot(origin.targetMeasureId, origin.targetVoiceId, origin.targetOffset).resolveEventAt(nextScore);
-        this._selectedEventId = located?.event.eventId ?? CursorPosition.jumpBoundary(nextScore, "start")?.event.eventId ?? null;
+      case "EnterNoteEntry": {
+        next = this.stopIfPaused(next, effects);
+        const loc = score && next.selection?.primaryEventId ? CursorPosition.findEventById(score, next.selection.primaryEventId) : null;
+        const cursor = loc ? CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset) : next.cursor;
+        return this.commit({ ...next, substate: "NoteEntry", cursor, selection: null }, [...effects, { type: "RenderOverlay" }]);
       }
-      return;
-    }
-    if (origin.kind === "append-measure") {
-      if (this._mode === "NoteEntry" && origin.wasGhostEnd) {
-        const lastMeasure = nextScore.parts[0]?.staves[0]?.measures.at(-1);
-        const firstVoice = lastMeasure?.voices[0];
-        if (lastMeasure && firstVoice) this._cursor = CursorPosition.slot(lastMeasure.measureId, firstVoice.voiceId, Rational.ZERO);
+      case "PointerClickEvent": case "MoveSelection": case "MoveBoundary": case "StepStaff": case "ExtendSelection":
+      case "SelectVerticalSlice": case "SelectVoicePhrase": case "PointerDragSelection": case "CycleVoiceSlot":
+        return this.handleNavigation(action, next, effects);
+      case "ApplyVoicing": {
+        if (!score || !this.voicingSpec.isSatisfiedBy({ posture: next.posture, selection: next.selection, score })) return this.commit(next, effects);
+        const info = next.selection!.resolveVocalSliceInfo(score)!;
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "ApplyVoicingTransform", kind: action.kind, measureId: info.measureId, offset: info.offset, pedalLock: next.pedalLock } }]);
       }
-      return;
+      case "TransposeSelection":
+      case "DeleteSelection":
+      case "AddDynamic": {
+        const sel = next.selection;
+        if (!score) return this.commit(next, effects);
+        if (sel) {
+          next = this.stopIfPaused(next, effects);
+          const cmd = action.type === "TransposeSelection"
+            ? sel.buildTransposeBatch(score, { diatonicSteps: action.diatonicSteps, octaves: action.octaves })
+            : action.type === "DeleteSelection" ? sel.buildDeleteBatch(score) : sel.buildDynamicBatch(score, action.level);
+          return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: cmd }]);
+        }
+        const fallbackLoc = (next.lastEnteredEventId ? CursorPosition.findEventById(score, next.lastEnteredEventId) : null)
+          ?? CursorPosition.previousEventBeforeSlot(score, next.cursor.staffId, next.cursor.voiceSlot, next.cursor.measureId, next.cursor.offset);
+        if (!fallbackLoc || action.type === "AddDynamic") return this.commit(next, effects);
+        next = this.stopIfPaused(next, effects);
+        const singleCmd: Command = action.type === "TransposeSelection"
+          ? { type: "TransposeEvent", measureId: fallbackLoc.measureId, voiceId: fallbackLoc.voiceId, eventId: fallbackLoc.event.eventId, diatonicSteps: action.diatonicSteps, octaves: action.octaves }
+          : { type: "DeleteEvent", measureId: fallbackLoc.measureId, voiceId: fallbackLoc.voiceId, eventId: fallbackLoc.event.eventId };
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: singleCmd }]);
+      }
+      case "ToggleSlur":
+      case "AddHairpin": {
+        const cmd = score && next.selection ? next.selection.buildSlurOrHairpinCommand(score, action.type === "ToggleSlur" ? "slur" : action.direction) : null;
+        if (!cmd) return this.commit(next, effects);
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: cmd }]);
+      }
+      case "ToggleTie": {
+        const curEv = score ? next.cursor.resolveEventAt(score) : null;
+        const nextEv = score && curEv?.event.kind === "note" ? CursorPosition.stepEvent(score, curEv.event.eventId, 1) : null;
+        if (!curEv || !nextEv || nextEv.event.kind !== "note") return this.commit(next, effects);
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "AddSpan", span: { kind: "tie", staffId: curEv.staffId, voiceSlot: curEv.voiceSlot, startEventId: curEv.event.eventId, endEventId: nextEv.event.eventId } } }]);
+      }
+      case "SetAccidental": {
+        const evId = next.selection?.primaryEventId ?? next.lastEnteredEventId ?? (score ? next.cursor.resolveEventAt(score)?.event.eventId : undefined);
+        const loc = score && evId
+          ? (CursorPosition.findEventById(score, evId) ?? CursorPosition.previousEventBeforeSlot(score, next.cursor.staffId, next.cursor.voiceSlot, next.cursor.measureId, next.cursor.offset))
+          : (score ? CursorPosition.previousEventBeforeSlot(score, next.cursor.staffId, next.cursor.voiceSlot, next.cursor.measureId, next.cursor.offset) : null);
+        if (!loc || loc.event.kind !== "note") return this.commit(next, effects);
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "SetEventAccidental", measureId: loc.measureId, voiceId: loc.voiceId, eventId: loc.event.eventId, alter: action.alter } }]);
+      }
+      case "SubmitDslStrip": {
+        const { staffId, measureId, voiceId, offset } = next.cursor;
+        if (!score || !staffId || !measureId || !voiceId || !offset) return this.commit(next, effects);
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchDslStrip", request: { input: action.input, mode: action.mode, staffId, measureId, voiceId, offset }, advanceBar: Boolean(action.advanceBar) }]);
+      }
+      case "Undo": next = this.stopIfPaused(next, effects); return this.commit(next, [...effects, { type: "UndoCommand" }]);
+      case "Redo": next = this.stopIfPaused(next, effects); return this.commit(next, [...effects, { type: "RedoCommand" }]);
+      case "AppendMeasure": next = this.stopIfPaused(next, effects); return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "AppendMeasure" } }]);
+      case "DeleteMeasure": {
+        const measureId = next.cursor.measureId;
+        if (!measureId) return this.commit(next, effects);
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "DeleteMeasure", measureId } }]);
+      }
+      case "SetMetadata": case "SetTimeSignature": case "SetPickupDuration": case "SetKeySignature":
+      case "SetTempo": case "SetStaffClef": case "AddPart": case "RemovePart": case "DispatchCommandDirect":
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: action.type === "DispatchCommandDirect" ? action.command : (action as unknown as Command) }]);
     }
-    if (origin.kind !== "modify-event") this.clampCursorAndSelectionToScore(nextScore);
+    return this.commit(next, effects);
   }
 
-  private clampCursorAndSelectionToScore(score: ScoreDTO): void {
-    if (this._lastEnteredEventId && !CursorPosition.findEventById(score, this._lastEnteredEventId)) this._lastEnteredEventId = null;
-    if (this._selectedEventId && !CursorPosition.findEventById(score, this._selectedEventId)) {
-      this._selectedEventId = CursorPosition.jumpBoundary(score, "start")?.event.eventId ?? null;
+  private handleNoteEntry(action: Extract<EditorAction, { type: "EnterPitch" | "EnterRest" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    const score = next.score;
+    if (!score) return this.commit(next, effects);
+    next = this.stopIfPaused(next, effects);
+    const isNote = action.type === "EnterPitch";
+    const mIdx = next.cursor.measureId ? Math.max(0, score.measureMap.findIndex((m) => m.measureId === next.cursor.measureId)) : 0;
+    const activeTs = getTimeSignatureAt(score, mIdx);
+
+    if (next.substate === "ChordStack" && next.chordStack && isNote) {
+      const staffId = next.chordStack.activeStaffId() ?? next.cursor.staffId ?? "s1";
+      const st = CursorPosition.listStaves(score).find((s) => s.staffId === staffId);
+      const vId = st?.measures.find((mm) => mm.measureId === next.chordStack!.measureId)?.voices[0]?.voiceId ?? "v1";
+      const adv = next.chordStack.advanceWithPitch(60 + (PITCH_SEMITONE[action.step] ?? 0));
+      next = { ...next, chordStack: adv.next };
+      effects.push(
+        { type: "DispatchCommand", origin: "chord-stack", command: { type: "PutEvent", partId: st?.partId, staffId, measureId: adv.next.measureId, voiceId: vId, offset: adv.next.offset, kind: "note", duration: next.duration.resolveFraction(activeTs), pitchInput: { step: action.step }, autoTie: true } },
+        { type: "AuditionChord", pitches: adv.pitches, partRole: st?.partRole },
+      );
+      return this.commit(next, effects);
     }
-    if (!this._cursor.isGhostEnd()) {
-      const located = this._cursor.resolveEventAt(score);
-      this._cursor = located ? CursorPosition.slot(located.measureId, located.voiceId, located.offset) : CursorPosition.startOfScore(score);
+
+    if (this.ghostEndSpec.isSatisfiedBy({ posture: next.posture, arrangeMode: next.substate, cursor: next.cursor })) {
+      effects.push({ type: "DispatchCommand", origin: "edit", command: { type: "AppendMeasureAndPutEvent", partId: next.cursor.partId ?? undefined, staffId: next.cursor.staffId ?? undefined, voiceSlot: next.cursor.voiceSlot, kind: isNote ? "note" : "rest", duration: next.duration.resolveFraction(activeTs), pitchInput: isNote ? { step: action.step } : undefined } });
+      return this.commit(next, effects);
     }
-  }
 
-  private applyLoadSucceeded(score: ScoreDTO, history: HistoryMeta): TransitionOutput {
-    this._score = score;
-    this._history = history;
-    this._mode = "Navigate";
-    this._selectedEventId = CursorPosition.jumpBoundary(score, "start")?.event.eventId ?? null;
-    this._lastEnteredEventId = null;
-    this._cursor = CursorPosition.startOfScore(score);
-    this._pausedSec = 0;
-    this._activePlayheadFrame = null;
-    this._importError = null;
-    this._overflowFeedback = null;
-    this._hasSavedOrLoaded = true;
-    this._statusMessage = `Loaded "${score.metadata.title || "Score"}"`;
-    return this.out([{ type: "StopPlayback" }, { type: "RenderScore" }, { type: "SyncUnloadGuard", isDirty: false }, { type: "FocusCanvas" }]);
-  }
-
-  private applySelectDuration(slot: DurationSelection["slot"]): TransitionOutput {
-    this._durationSelection = DurationSelection.fromSlot(slot);
-    if (!this._score) return this.out([]);
-    this._statusMessage = `Duration: ${this._durationSelection.label(getRootTimeSignature(this._score))}`;
-    return this.out([{ type: "AnnouncePolite", message: this._statusMessage }]);
-  }
-
-  private applyPlayToggle(fromStart: boolean): TransitionOutput {
-    if (!this._score || this._score.measureMap.length === 0) return this.out([]);
-    if (this._mode === "Playing" && !fromStart) return this.pausePlayback("Paused");
-    if (this._mode === "Playing" && fromStart) {
-      this._pausedSec = 0;
-      this._activePlayheadFrame = null;
+    const resolved = ShadowRhythmPolicy.resolveEntryDuration(score, next.posture, next.substate, next.cursor, next.duration, activeTs, next.shadowManualOverrideOffset);
+    if (resolved.clearOverride) next = { ...next, shadowManualOverrideOffset: null };
+    if (next.cursor.kind === "slot" && next.cursor.measureId && next.cursor.voiceId && next.cursor.offset) {
+      effects.push({ type: "DispatchCommand", origin: "edit", command: { type: "PutEvent", partId: next.cursor.partId ?? undefined, staffId: next.cursor.staffId ?? undefined, measureId: next.cursor.measureId, voiceId: next.cursor.voiceId, offset: next.cursor.offset, kind: isNote ? "note" : "rest", duration: resolved.duration, pitchInput: isNote ? { step: action.step } : undefined, autoTie: isNote } });
     }
-    const target = this.capturePlayStartTarget(fromStart);
-    this._mode = "Playing";
-    this._overflowFeedback = null;
-    this._statusMessage = "Playing";
-    return this.out([{ type: "SyncUnlockAudio" }, { type: "CompilePlanIfStale" }, { type: "StartPlayback", target }, { type: "RenderOverlay" }, { type: "AnnouncePolite", message: "Playing" }]);
+    return this.commit(next, effects);
   }
 
-  private capturePlayStartTarget(fromStart: boolean): PlayStartTarget {
-    if (fromStart) return { kind: "zero" };
-    if (this._mode === "Paused") return { kind: "paused", sec: this._pausedSec };
-    if (this._mode === "NoteEntry" && this._score) {
-      return this._cursor.isGhostEnd()
-        ? { kind: "zero" }
-        : { kind: "event", eventId: this._cursor.resolveEventAt(this._score)?.event.eventId ?? null };
+  private handleNavigation(action: EditorAction, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    const score = next.score;
+    if (!score) return this.commit(next, effects);
+    if (action.type === "PointerClickEvent") {
+      const loc = CursorPosition.findEventById(score, action.eventId);
+      if (!loc) return this.commit(next, effects);
+      return this.commit({ ...next, substate: "Navigate", cursor: CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset), selection: Selection2D.single(score, action.eventId) }, [{ type: "RenderOverlay" }, { type: "FocusCanvas" }]);
     }
-    return this._mode === "Navigate" ? { kind: "event", eventId: this._selectedEventId } : { kind: "zero" };
-  }
-
-  private pausePlayback(message: string): TransitionOutput {
-    this._pausedSec = this._activePlayheadFrame?.timeSec ?? this._pausedSec;
-    this._mode = "Paused";
-    this._statusMessage = message;
-    return this.out([{ type: "PausePlayback" }, { type: "RenderOverlay" }, { type: "AnnouncePolite", message }]);
-  }
-
-  private stopToNavigate(targetEventId: string | null, message: string): TransitionOutput {
-    this._mode = "Navigate";
-    this._pausedSec = 0;
-    this._activePlayheadFrame = null;
-    this._selectedEventId = targetEventId;
-    this._statusMessage = message;
-    return this.out([{ type: "StopPlayback" }, { type: "RenderOverlay" }, { type: "AnnouncePolite", message }]);
-  }
-
-  private applyCancelOrNavigate(): TransitionOutput {
-    if (this._shortcutModalOpen) { this._shortcutModalOpen = false; return this.out([{ type: "FocusCanvas" }]); }
-    if (!this._score) return this.out([]);
-    if (this._mode === "Playing" || this._mode === "Paused") {
-      const targetId = this._activePlayheadFrame?.activeEventId ?? this._selectedEventId ?? CursorPosition.jumpBoundary(this._score, "start")?.event.eventId ?? null;
-      return this.stopToNavigate(targetId, "Navigate");
+    if (action.type === "MoveSelection") {
+      next = this.stopIfPaused(next, effects);
+      const curId = next.selection?.primaryEventId ?? next.cursor.resolveEventAt(score)?.event.eventId;
+      const loc = curId ? (action.byMeasure ? CursorPosition.stepMeasure(score, curId, action.delta) : CursorPosition.stepEvent(score, curId, action.delta)) : null;
+      if (!loc) return this.commit(next, effects);
+      return this.commit({ ...next, substate: "Navigate", cursor: CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset), selection: Selection2D.single(score, loc.event.eventId) }, [...effects, { type: "RenderOverlay" }, { type: "ScrollEventIntoView", eventId: loc.event.eventId }]);
     }
-    if (this._mode === "NoteEntry") {
-      this._mode = "Navigate";
-      this._selectedEventId = this._lastEnteredEventId ?? this._cursor.resolveEventAt(this._score)?.event.eventId ?? CursorPosition.jumpBoundary(this._score, "start")?.event.eventId ?? null;
-      this._overflowFeedback = null;
-      this._statusMessage = "Navigate";
-      return this.out([{ type: "RenderOverlay" }, { type: "AnnouncePolite", message: "Navigate mode" }]);
+    if (action.type === "MoveBoundary") {
+      const all = CursorPosition.flattenEvents(score, next.cursor.staffId ?? undefined, next.cursor.voiceSlot);
+      const loc = action.boundary === "start" ? all[0] : all[all.length - 1];
+      if (!loc) return this.commit(next, effects);
+      return this.commit({ ...next, cursor: CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset), selection: next.substate === "Navigate" ? Selection2D.single(score, loc.event.eventId) : null }, [{ type: "RenderOverlay" }, { type: "ScrollEventIntoView", eventId: loc.event.eventId }]);
     }
-    return this.out([]);
-  }
-
-  private applyEnterNoteEntry(): TransitionOutput {
-    if (!this._score) return this.out([]);
-    if (this._mode === "Playing") return this.rejectWhilePlaying();
-    const effects = this.stopPausedIfNeeded(true);
-    const located = (this._selectedEventId ? CursorPosition.findEventById(this._score, this._selectedEventId) : null) ?? CursorPosition.jumpBoundary(this._score, "start");
-    this._mode = "NoteEntry";
-    if (located) {
-      this._cursor = CursorPosition.slot(located.measureId, located.voiceId, located.offset);
-      this._lastEnteredEventId = located.event.kind === "note" ? located.event.eventId : null;
-    } else {
-      this._cursor = CursorPosition.startOfScore(this._score);
+    if (action.type === "StepStaff" && next.cursor.staffId) {
+      const mIdx = next.cursor.measureId ? Math.max(0, score.measureMap.findIndex((m) => m.measureId === next.cursor.measureId)) : 0;
+      const loc = CursorPosition.stepStaff(score, next.cursor.staffId, mIdx, next.cursor.offset ?? Rational.ZERO, action.delta, next.cursor.voiceSlot);
+      if (!loc) return this.commit(next, effects);
+      return this.commit({ ...next, cursor: CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset), selection: next.substate === "Navigate" ? Selection2D.single(score, loc.event.eventId) : null, shadowManualOverrideOffset: null }, [{ type: "RenderOverlay" }]);
     }
-    this._statusMessage = "Note Entry";
-    effects.push({ type: "RenderOverlay" }, { type: "AnnouncePolite", message: "Note Entry mode" });
-    return this.out(effects);
-  }
-
-  private applyPointerClick(eventId: string): TransitionOutput {
-    if (!this._score || !CursorPosition.findEventById(this._score, eventId)) return this.out([]);
-    const effects: EditorEffect[] = [];
-    if (this._mode === "Playing" || requiresStopBeforeEdit(this._mode)) {
-      effects.push({ type: "StopPlayback" });
-      this._pausedSec = 0;
-      this._activePlayheadFrame = null;
+    if (action.type === "ExtendSelection" && next.selection) {
+      return this.commit({ ...next, substate: "Navigate", selection: action.axis === "horizontal" ? next.selection.extendHorizontal(score, action.delta) : next.selection.extendVertical(score, action.delta) }, [{ type: "RenderOverlay" }]);
     }
-    this._mode = "Navigate";
-    this._selectedEventId = eventId;
-    this._overflowFeedback = null;
-    this._statusMessage = "Navigate";
-    effects.push({ type: "RenderOverlay" }, { type: "FocusCanvas" });
-    return this.out(effects);
-  }
-
-  private applyMoveSelection(direction: NavigationDirection): TransitionOutput {
-    if (!this._score) return this.out([]);
-    if (this._mode === "Playing") return this.rejectWhilePlaying();
-    const effects = this.stopPausedIfNeeded();
-    const currentId = this._selectedEventId ?? this._lastEnteredEventId ?? this._cursor.resolveEventAt(this._score)?.event.eventId ?? CursorPosition.jumpBoundary(this._score, "start")?.event.eventId ?? null;
-    if (!currentId) return this.out([]);
-    const next = resolveMovedEvent(this._score, currentId, direction);
-    if (!next) return this.out([]);
-    this._mode = "Navigate";
-    this._selectedEventId = next.event.eventId;
-    this._overflowFeedback = null;
-    this._statusMessage = `Navigate — Bar ${next.measureIndex + 1}`;
-    effects.push({ type: "RenderOverlay" }, { type: "ScrollEventIntoView", eventId: next.event.eventId });
-    return this.out(effects);
-  }
-
-  private applyEnterEvent(kind: "note" | "rest", step?: "C" | "D" | "E" | "F" | "G" | "A" | "B"): TransitionOutput {
-    if (!this._score) return this.out([]);
-    if (this._mode === "Playing") return this.rejectWhilePlaying();
-    if (this._mode === "Paused") {
-      this._statusMessage = "Paused — press Space to resume, or N to edit here.";
-      return this.out([{ type: "AnnouncePolite", message: this._statusMessage }]);
+    if (action.type === "SelectVerticalSlice" && next.cursor.measureId && next.cursor.offset) {
+      return this.commit({ ...next, substate: "Navigate", selection: Selection2D.verticalSlice(score, next.cursor.measureId, next.cursor.offset) }, [{ type: "RenderOverlay" }]);
     }
-    if (this._mode === "Navigate") {
-      const located = this._selectedEventId ? CursorPosition.findEventById(this._score, this._selectedEventId) : CursorPosition.jumpBoundary(this._score, "start");
-      if (!located) return this.out([]);
-      this._mode = "NoteEntry";
-      this._cursor = CursorPosition.slot(located.measureId, located.voiceId, located.offset);
+    if (action.type === "SelectVoicePhrase" && next.cursor.staffId && next.cursor.measureId) {
+      return this.commit({ ...next, substate: "Navigate", selection: Selection2D.voicePhrase(score, next.cursor.staffId, next.cursor.measureId, next.cursor.voiceSlot) }, [{ type: "RenderOverlay" }]);
     }
-    const duration = this._durationSelection.resolveFraction(getRootTimeSignature(this._score));
-    const pitchInput = kind === "note" && step ? { step } : undefined;
-    if (isGhostEndAppend(this._mode, this._cursor)) {
-      return this.out([{ type: "DispatchCommand", command: { type: "AppendMeasureAndPutEvent", kind, duration: duration.toFractionDTO(), pitchInput }, origin: { kind: "insert", measureId: "", offset: Rational.ZERO, duration, isGhostAppend: true } }]);
+    if (action.type === "PointerDragSelection") {
+      const sLoc = CursorPosition.findEventById(score, action.startEventId);
+      const eLoc = CursorPosition.findEventById(score, action.endEventId);
+      if (sLoc && eLoc) return this.commit({ ...next, substate: "Navigate", selection: Selection2D.regionBlock(score, action.staffIndices, sLoc, eLoc) }, [{ type: "RenderOverlay" }]);
     }
-    const { measureId, voiceId, offset } = this._cursor;
-    if (!measureId || !voiceId || !offset) return this.out([]);
-    return this.out([{ type: "DispatchCommand", command: { type: "PutEvent", measureId, voiceId, offset: offset.toFractionDTO(), kind, duration: duration.toFractionDTO(), pitchInput }, origin: { kind: "insert", measureId, offset, duration, isGhostAppend: false } }]);
+    if (action.type === "CycleVoiceSlot") return this.commit({ ...next, cursor: next.cursor.toggleVoiceSlot(score) }, [{ type: "RenderOverlay" }]);
+    return this.commit(next, effects);
   }
 
-  private applyModifyTargetedEvent(mod: { readonly kind: "transpose"; readonly diatonicSteps?: number; readonly octaves?: number } | { readonly kind: "accidental"; readonly alter: -1 | 0 | 1 }): TransitionOutput {
-    if (!this._score || this._mode === "Playing") return this._mode === "Playing" ? this.rejectWhilePlaying() : this.out([]);
-    if (!canMutateScore(this._mode)) return this.out([]);
-    const targetId = this._mode === "Navigate" ? this._selectedEventId : this._lastEnteredEventId;
-    const located = targetId ? CursorPosition.findEventById(this._score, targetId) : null;
-    if (!located || located.event.kind !== "note") return this.out([]);
-    const command: Command = mod.kind === "transpose"
-      ? { type: "TransposeEvent", measureId: located.measureId, voiceId: located.voiceId, eventId: located.event.eventId, diatonicSteps: mod.diatonicSteps, octaves: mod.octaves }
-      : { type: "SetEventAccidental", measureId: located.measureId, voiceId: located.voiceId, eventId: located.event.eventId, alter: mod.alter };
-    return this.out([{ type: "DispatchCommand", command, origin: { kind: "modify-event", eventId: located.event.eventId } }]);
+  private handleDispatchSucceeded(action: Extract<EditorAction, { type: "DispatchSucceeded" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    let cursor = next.cursor;
+    let substate: ArrangeSubstate = next.substate;
+    let focusScope = next.focusScope;
+
+    if (action.origin === "preset") { substate = "NoteEntry"; cursor = CursorPosition.startOfScore(action.score); }
+    else if (action.origin === "load") { substate = "Navigate"; cursor = CursorPosition.startOfScore(action.score); }
+    else if (action.origin === "dsl") { focusScope = action.advanceStripBar ? "MiniDslStrip" : "Canvas"; if (!action.advanceStripBar) effects.push({ type: "FocusCanvas" }); }
+    else if (action.origin === "edit" && action.createdEventId) {
+      const loc = CursorPosition.findEventById(action.score, action.createdEventId);
+      if (loc) cursor = cursor.advanceAfterInsert(action.score, loc.measureId, loc.offset, Rational.fromFraction(loc.event.duration));
+    } else if (action.origin === "chord-stack" && next.chordStack && next.chordStack.currentIndex === 0) {
+      const cs = next.chordStack;
+      cursor = cursor.advanceAfterInsert(action.score, cs.measureId, cs.offset, next.duration.resolveFraction(getTimeSignatureAt(action.score, 0)));
+      if (cursor.measureId && cursor.offset) next = { ...next, chordStack: ChordStackSession.startAt(action.score, cursor.measureId, cursor.offset) };
+    }
+
+    next = {
+      ...next, substate, focusScope, score: action.score, history: action.history, diagnostics: action.diagnostics,
+      cursor, lastEnteredEventId: action.createdEventId ?? next.lastEnteredEventId,
+      overflowActive: false, errorBanner: null, dslError: null, warnings: action.warnings ?? [],
+    };
+    if (this.hotEditSpec.isSatisfiedBy({ posture: next.posture, transport: next.transport })) effects.push({ type: "CompileAndHotSwapPlan" });
+    effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode }, { type: "SyncUnloadGuard", isDirty: action.history.isDirty });
+    return this.commit(next, effects);
   }
 
-  private applyResizeDuration(duration: { readonly num: number; readonly den: number }): TransitionOutput {
-    if (!this._score || this._mode === "Playing") return this._mode === "Playing" ? this.rejectWhilePlaying() : this.out([]);
-    if (this._mode !== "Navigate" || !this._selectedEventId) return this.out([]);
-    const located = CursorPosition.findEventById(this._score, this._selectedEventId);
-    if (!located) return this.out([]);
-    return this.out([{ type: "DispatchCommand", command: { type: "SetEventDuration", measureId: located.measureId, voiceId: located.voiceId, eventId: located.event.eventId, duration }, origin: { kind: "modify-event", eventId: located.event.eventId } }]);
-  }
-
-  private applyDeleteEvent(isBackspace: boolean): TransitionOutput {
-    if (!this._score || this._mode === "Playing") return this._mode === "Playing" ? this.rejectWhilePlaying() : this.out([]);
-    if (!canMutateScore(this._mode)) return this.out([]);
-    const located = this._mode === "Navigate"
-      ? (this._selectedEventId ? CursorPosition.findEventById(this._score, this._selectedEventId) : null)
-      : isBackspace ? CursorPosition.previousEventBeforeSlot(this._score, this._cursor) : this._cursor.resolveEventAt(this._score);
-    if (!located) return this.out([]);
-    const nextCursor = this._mode === "NoteEntry" && isBackspace ? CursorPosition.slot(located.measureId, located.voiceId, located.offset) : null;
-    return this.out([{ type: "DispatchCommand", command: { type: "DeleteEvent", measureId: located.measureId, voiceId: located.voiceId, eventId: located.event.eventId }, origin: { kind: "delete-event", nextCursor, targetMeasureId: located.measureId, targetVoiceId: located.voiceId, targetOffset: located.offset, deletedEventId: located.event.eventId } }]);
-  }
-
-  private applyDeleteMeasure(): TransitionOutput {
-    if (!this._score || this._mode === "Playing") return this._mode === "Playing" ? this.rejectWhilePlaying() : this.out([]);
-    const effects = this.stopPausedIfNeeded();
-    const targetMeasureId = this._mode === "Navigate" && this._selectedEventId
-      ? CursorPosition.findEventById(this._score, this._selectedEventId)?.measureId
-      : this._cursor.measureId ?? this._score.measureMap.at(-1)?.measureId;
-    if (!targetMeasureId) return this.out([]);
-    const idx = this._score.measureMap.findIndex((m) => m.measureId === targetMeasureId);
-    effects.push({ type: "DispatchCommand", command: { type: "DeleteMeasure", measureId: targetMeasureId }, origin: { kind: "delete-measure", deletedIndex: Math.max(0, idx) } });
-    return this.out(effects);
-  }
-
-  private applyScoreWideCommand(command: Command, origin: DispatchOrigin): TransitionOutput {
-    if (!this._score || this._mode === "Playing") return this._mode === "Playing" ? this.rejectWhilePlaying() : this.out([]);
-    const effects = this.stopPausedIfNeeded();
-    effects.push({ type: "DispatchCommand", command, origin });
-    return this.out(effects);
-  }
-
-  private applyHistory(op: "undo" | "redo"): TransitionOutput {
-    if (!this._score || this._mode === "Playing") return this._mode === "Playing" ? this.rejectWhilePlaying() : this.out([]);
-    const effects = this.stopPausedIfNeeded();
-    const origin: DispatchOrigin = { kind: "history", op };
-    effects.push(op === "undo" ? { type: "DispatchUndo", origin } : { type: "DispatchRedo", origin });
-    return this.out(effects);
-  }
-
-  private stopPausedIfNeeded(preservePausedTarget = false): EditorEffect[] {
-    if (!requiresStopBeforeEdit(this._mode)) return [];
-    if (preservePausedTarget && this._activePlayheadFrame?.activeEventId) this._selectedEventId = this._activePlayheadFrame.activeEventId;
-    this._mode = "Navigate";
-    this._pausedSec = 0;
-    this._activePlayheadFrame = null;
-    return [{ type: "StopPlayback" }];
-  }
-
-  private rejectWhilePlaying(): TransitionOutput {
-    const message = "Playing — press Space to pause or Esc to stop and edit.";
-    this._statusMessage = message;
-    return this.out([{ type: "AnnouncePolite", message }]);
-  }
-
-  private findEventStartSec(plan: PlaybackPlan, eventId: string | null): number {
-    return eventId ? (plan.events.find((e) => e.eventId === eventId)?.startSec ?? 0) : 0;
-  }
-
-  private out(effects: readonly EditorEffect[]): TransitionOutput {
-    return { snapshot: this.getSnapshot(), effects };
+  private commit(next: EditorSnapshot, effects: readonly EditorEffect[]): TransitionResult {
+    this.snap = next;
+    return { state: next, effects };
   }
 }
