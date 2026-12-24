@@ -30,6 +30,7 @@ import { RequiresDirtyDiscardConfirmSpec } from "../domain/specifications";
 import { ChoralLinterRailView } from "./choralLinterRailView";
 import { ChromeHeaderView } from "./chromeHeaderView";
 import { CommandPaletteView } from "./commandPaletteView";
+import demoAbideWithMe from "./demoAbideWithMe.json";
 import { CursorMicroHudView } from "./cursorMicroHudView";
 import { DomFocusAdapter } from "./domFocusAdapter";
 import { EmptyPresetView } from "./emptyPresetView";
@@ -344,9 +345,8 @@ export class EditorShell {
         }
         case "LoadDemo": {
           this.recordCoreCall();
-          const res = this.deps.corePersist.newPreset("satb-choir");
-          this.handleCoreResult("preset", res);
-          this.dispatch({ type: "SetMetadata", title: "Abide With Me", composer: "W. H. Monk" });
+          const res = this.deps.corePersist.loadJson(JSON.stringify(demoAbideWithMe));
+          this.handleCoreResult("load", res);
           break;
         }
         case "DispatchCommand": {

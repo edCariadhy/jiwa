@@ -86,7 +86,17 @@ export class FakeScoreCore implements ScoreCorePort {
     };
   }
   public exportJson(): string { return JSON.stringify(this.score); }
-  public loadJson(_raw: string): DispatchResult { return { ok: true, history: this.history, affectedMeasureIds: ["m1"], fullScore: this.score, diagnostics: this.diagnostics }; }
+  public loadJson(raw: string): DispatchResult {
+    try {
+      const parsed = JSON.parse(raw) as ScoreDTO;
+      if (parsed && Array.isArray(parsed.measureMap) && Array.isArray(parsed.parts)) {
+        this.score = parsed;
+      }
+    } catch {
+      // keep existing fake score when tests pass placeholder strings
+    }
+    return { ok: true, history: this.history, affectedMeasureIds: this.score.measureMap.map((m) => m.measureId), fullScore: this.score, diagnostics: this.diagnostics };
+  }
   public importMusicXml(_raw: string): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] } {
     return { ok: true, history: this.history, affectedMeasureIds: ["m1"], fullScore: this.score, diagnostics: this.diagnostics, warnings: [] };
   }

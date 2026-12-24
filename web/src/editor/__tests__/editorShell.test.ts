@@ -100,9 +100,13 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(shell.snapshot().history.isDirty).toBe(false);
     expect((root.querySelector(".jiwa-dirty-dot") as HTMLElement).hidden).toBe(true);
 
-    // LoadDemo boots Abide With Me
+    // LoadDemo boots the full 8-bar Abide With Me SATB score
     shell.dispatch({ type: "LoadDemoRequested" });
-    expect(core.dispatched.some((c) => c.type === "SetMetadata" && c.title === "Abide With Me")).toBe(true);
+    expect(shell.snapshot().score?.metadata.title).toBe("Abide With Me");
+    expect(shell.snapshot().score?.measureMap).toHaveLength(8);
+    expect(shell.snapshot().score?.parts).toHaveLength(4);
+    const sopranoEvents = shell.snapshot().score?.parts[0]?.staves[0]?.measures[0]?.voices[0]?.events ?? [];
+    expect(sopranoEvents.some((ev) => ev.kind === "note")).toBe(true);
 
     shell.dispose();
   });
