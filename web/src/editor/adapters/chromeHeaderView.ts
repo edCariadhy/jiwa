@@ -53,6 +53,7 @@ export class ChromeHeaderView {
       ["New: SATB Choir", { type: "SelectPreset", preset: "satb-choir" }],
       ["New: SATB + Piano", { type: "SelectPreset", preset: "satb-piano" }],
       ["New: Single Melody", { type: "SelectPreset", preset: "single-melody" }],
+      ["Load Demo: Abide With Me", { type: "LoadDemoRequested" }],
       ["Open .jiwa.json…", { type: "OpenJsonRequested" }],
       ["Save .jiwa.json", { type: "SaveJsonRequested" }],
       ["Import .musicxml…", { type: "ImportMusicXmlRequested" }],

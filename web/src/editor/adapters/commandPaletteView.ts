@@ -19,6 +19,7 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
   { label: "Append Measure", shortcut: "Cmd+B", action: { type: "AppendMeasure" } },
   { label: "New: SATB Choir", shortcut: "", action: { type: "SelectPreset", preset: "satb-choir" } },
   { label: "New: SATB + Piano", shortcut: "", action: { type: "SelectPreset", preset: "satb-piano" } },
+  { label: "Load Demo: Abide With Me (SATB)", shortcut: "", action: { type: "LoadDemoRequested" } },
   { label: "Print / Paginated View", shortcut: "", action: { type: "SetLayoutMode", layoutMode: "paginated" } },
   { label: "Continuous Flow View", shortcut: "", action: { type: "SetLayoutMode", layoutMode: "continuous" } },
 ];
