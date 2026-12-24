@@ -23,4 +23,10 @@ func TestDecomposeRests(t *testing.T) {
 	if len(rem510) != 4 {
 		t.Fatalf("expected 4 rests of 1/10, got %v", rem510)
 	}
+
+	ts68 := measure.TimeSignature{Beats: 6, BeatType: 8}
+	empty68 := note.DecomposeRests(ts68, measure.MustFraction(0, 1), ts68.BarDuration(), measure.MustFraction(0, 1), ts68.BarDuration())
+	if len(empty68) != 2 || !empty68[0].Equal(measure.MustFraction(1, 2)) || !empty68[1].Equal(measure.MustFraction(1, 4)) {
+		t.Fatalf("expected Epic 1 [1/2, 1/4] for 6/8 empty bar, got %v", empty68)
+	}
 }

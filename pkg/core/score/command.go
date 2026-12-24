@@ -9,34 +9,43 @@ import (
 	"github.com/jiwa/jiwa/pkg/core/note"
 )
 
-// CommandKind identifies each of the 14 frozen score mutation commands.
+// CommandKind identifies each of the 25 pure score mutation commands.
 type CommandKind string
 
 const (
-	CmdPutEvent            CommandKind = "PutEvent"
-	CmdDeleteEvent         CommandKind = "DeleteEvent"
-	CmdSetEventPitch       CommandKind = "SetEventPitch"
-	CmdTransposeEvent      CommandKind = "TransposeEvent"
-	CmdSetEventAccidental  CommandKind = "SetEventAccidental"
-	CmdSetEventDuration    CommandKind = "SetEventDuration"
-	CmdAppendMeasure       CommandKind = "AppendMeasure"
-	CmdAppendMeasureAndPut CommandKind = "AppendMeasureAndPutEvent"
-	CmdDeleteMeasure       CommandKind = "DeleteMeasure"
-	CmdSetTimeSignature    CommandKind = "SetTimeSignature"
-	CmdSetPickupDuration   CommandKind = "SetPickupDuration"
-	CmdSetKeySignature     CommandKind = "SetKeySignature"
-	CmdSetTempo            CommandKind = "SetTempo"
-	CmdSetMetadata         CommandKind = "SetMetadata"
+	CmdPutEvent              CommandKind = "PutEvent"
+	CmdDeleteEvent           CommandKind = "DeleteEvent"
+	CmdSetEventPitch         CommandKind = "SetEventPitch"
+	CmdTransposeEvent        CommandKind = "TransposeEvent"
+	CmdSetEventAccidental    CommandKind = "SetEventAccidental"
+	CmdSetEventDuration      CommandKind = "SetEventDuration"
+	CmdAppendMeasure         CommandKind = "AppendMeasure"
+	CmdAppendMeasureAndPut   CommandKind = "AppendMeasureAndPutEvent"
+	CmdDeleteMeasure         CommandKind = "DeleteMeasure"
+	CmdSetTimeSignature      CommandKind = "SetTimeSignature"
+	CmdSetPickupDuration     CommandKind = "SetPickupDuration"
+	CmdSetKeySignature       CommandKind = "SetKeySignature"
+	CmdSetTempo              CommandKind = "SetTempo"
+	CmdSetMetadata           CommandKind = "SetMetadata"
+	CmdBatch                 CommandKind = "BatchCommand"
+	CmdInitEnsemblePreset    CommandKind = "InitEnsemblePreset"
+	CmdAddPart               CommandKind = "AddPart"
+	CmdRemovePart            CommandKind = "RemovePart"
+	CmdSetStaffClef          CommandKind = "SetStaffClef"
+	CmdAddVoice              CommandKind = "AddVoice"
+	CmdRemoveVoice           CommandKind = "RemoveVoice"
+	CmdSetEventLyrics        CommandKind = "SetEventLyrics"
+	CmdAddSpan               CommandKind = "AddSpan"
+	CmdRemoveSpan            CommandKind = "RemoveSpan"
+	CmdApplyVoicingTransform CommandKind = "ApplyVoicingTransform"
 )
 
-// Command defines the polymorphic contract for all pure AST mutations.
+// Command defines the polymorphic contract for all pure AST mutations (<= 2 methods).
 type Command interface {
 	CommandType() CommandKind
 	Validate() error
 }
 
-// decodeCommand unmarshals a JSON payload directly into a concrete Command type T,
-// avoiding a flat god-envelope struct and manual per-field copy switch.
 func decodeCommand[T Command](raw []byte) (Command, error) {
 	var cmd T
 	if err := json.Unmarshal(raw, &cmd); err != nil {
@@ -46,20 +55,32 @@ func decodeCommand[T Command](raw []byte) (Command, error) {
 }
 
 var commandDecoders = map[CommandKind]func([]byte) (Command, error){
-	CmdPutEvent:            decodeCommand[PutEventCommand],
-	CmdDeleteEvent:         decodeCommand[DeleteEventCommand],
-	CmdSetEventPitch:       decodeCommand[SetEventPitchCommand],
-	CmdTransposeEvent:      decodeCommand[TransposeEventCommand],
-	CmdSetEventAccidental:  decodeCommand[SetEventAccidentalCommand],
-	CmdSetEventDuration:    decodeCommand[SetEventDurationCommand],
-	CmdAppendMeasure:       decodeCommand[AppendMeasureCommand],
-	CmdAppendMeasureAndPut: decodeCommand[AppendMeasureAndPutEventCommand],
-	CmdDeleteMeasure:       decodeCommand[DeleteMeasureCommand],
-	CmdSetTimeSignature:    decodeCommand[SetTimeSignatureCommand],
-	CmdSetPickupDuration:   decodeCommand[SetPickupDurationCommand],
-	CmdSetKeySignature:     decodeCommand[SetKeySignatureCommand],
-	CmdSetTempo:            decodeCommand[SetTempoCommand],
-	CmdSetMetadata:         decodeCommand[SetMetadataCommand],
+	CmdPutEvent:              decodeCommand[PutEventCommand],
+	CmdDeleteEvent:           decodeCommand[DeleteEventCommand],
+	CmdSetEventPitch:         decodeCommand[SetEventPitchCommand],
+	CmdTransposeEvent:        decodeCommand[TransposeEventCommand],
+	CmdSetEventAccidental:    decodeCommand[SetEventAccidentalCommand],
+	CmdSetEventDuration:      decodeCommand[SetEventDurationCommand],
+	CmdAppendMeasure:         decodeCommand[AppendMeasureCommand],
+	CmdAppendMeasureAndPut:   decodeCommand[AppendMeasureAndPutEventCommand],
+	CmdDeleteMeasure:         decodeCommand[DeleteMeasureCommand],
+	CmdSetTimeSignature:      decodeCommand[SetTimeSignatureCommand],
+	CmdSetPickupDuration:     decodeCommand[SetPickupDurationCommand],
+	CmdSetKeySignature:       decodeCommand[SetKeySignatureCommand],
+	CmdSetTempo:              decodeCommand[SetTempoCommand],
+	CmdSetMetadata:           decodeCommand[SetMetadataCommand],
+	CmdBatch:                 decodeCommand[BatchCommand],
+	"Batch":                  decodeCommand[BatchCommand],
+	CmdInitEnsemblePreset:    decodeCommand[InitEnsemblePresetCommand],
+	CmdAddPart:               decodeCommand[AddPartCommand],
+	CmdRemovePart:            decodeCommand[RemovePartCommand],
+	CmdSetStaffClef:          decodeCommand[SetStaffClefCommand],
+	CmdAddVoice:              decodeCommand[AddVoiceCommand],
+	CmdRemoveVoice:           decodeCommand[RemoveVoiceCommand],
+	CmdSetEventLyrics:        decodeCommand[SetEventLyricsCommand],
+	CmdAddSpan:               decodeCommand[AddSpanCommand],
+	CmdRemoveSpan:            decodeCommand[RemoveSpanCommand],
+	CmdApplyVoicingTransform: decodeCommand[ApplyVoicingTransformCommand],
 }
 
 // UnmarshalCommand parses a JSON command payload into a concrete Command value.
@@ -81,8 +102,6 @@ func UnmarshalCommand(raw []byte) (Command, error) {
 	return decode(raw)
 }
 
-// extractCommandType scans raw JSON for a top-level `"type":"..."` field without
-// reflection or allocation, falling back to json.Unmarshal on any edge case.
 func extractCommandType(raw []byte) (CommandKind, bool) {
 	const key = `"type"`
 	idx := bytes.Index(raw, []byte(key))
@@ -117,8 +136,10 @@ func extractCommandType(raw []byte) (CommandKind, bool) {
 	return CommandKind(raw[start:i]), true
 }
 
-// PutEventCommand inserts a note or rest at Offset, displacing overlapping notes.
+// PutEventCommand inserts a note or rest at Offset, optionally auto-tying across barlines.
 type PutEventCommand struct {
+	PartID     NodeID           `json:"partId,omitempty"`
+	StaffID    NodeID           `json:"staffId,omitempty"`
 	MeasureID  NodeID           `json:"measureId"`
 	VoiceID    NodeID           `json:"voiceId"`
 	Offset     measure.Fraction `json:"offset"`
@@ -126,10 +147,17 @@ type PutEventCommand struct {
 	Duration   measure.Fraction `json:"duration"`
 	Pitch      *note.Pitch      `json:"pitch,omitempty"`
 	PitchInput *note.PitchInput `json:"pitchInput,omitempty"`
+	AutoTie    bool             `json:"autoTie,omitempty"`
 }
 
 func (c PutEventCommand) CommandType() CommandKind { return CmdPutEvent }
 func (c PutEventCommand) Validate() error {
+	if c.PartID != "" && c.PartID.Validate() != nil {
+		return NewDomainError(ErrInvalidTarget, "invalid partId")
+	}
+	if c.StaffID != "" && c.StaffID.Validate() != nil {
+		return NewDomainError(ErrInvalidTarget, "invalid staffId")
+	}
 	if err := c.MeasureID.Validate(); err != nil {
 		return NewDomainError(ErrInvalidTarget, err.Error())
 	}
@@ -215,9 +243,7 @@ func (c *SetEventAccidentalCommand) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	c.MeasureID = raw.MeasureID
-	c.VoiceID = raw.VoiceID
-	c.EventID = raw.EventID
+	c.MeasureID, c.VoiceID, c.EventID = raw.MeasureID, raw.VoiceID, raw.EventID
 	if raw.Alter == nil {
 		c.Alter = 99
 	} else {
@@ -256,7 +282,7 @@ func (c SetEventDurationCommand) Validate() error {
 	return nil
 }
 
-// AppendMeasureCommand inserts an empty measure after AfterMeasureID (or at end).
+// AppendMeasureCommand inserts an empty measure across all parts/staves.
 type AppendMeasureCommand struct {
 	AfterMeasureID NodeID `json:"afterMeasureId,omitempty"`
 }
@@ -271,6 +297,9 @@ func (c AppendMeasureCommand) Validate() error {
 
 // AppendMeasureAndPutEventCommand appends a bar and writes its first event atomically.
 type AppendMeasureAndPutEventCommand struct {
+	PartID     NodeID           `json:"partId,omitempty"`
+	StaffID    NodeID           `json:"staffId,omitempty"`
+	VoiceSlot  int              `json:"voiceSlot,omitempty"`
 	Kind       note.EventKind   `json:"kind"`
 	Duration   measure.Fraction `json:"duration"`
 	Pitch      *note.Pitch      `json:"pitch,omitempty"`
@@ -279,13 +308,16 @@ type AppendMeasureAndPutEventCommand struct {
 
 func (c AppendMeasureAndPutEventCommand) CommandType() CommandKind { return CmdAppendMeasureAndPut }
 func (c AppendMeasureAndPutEventCommand) Validate() error {
+	if c.VoiceSlot < 0 || c.VoiceSlot > 1 {
+		return NewDomainError(ErrInvalidTarget, "voiceSlot must be 0 or 1")
+	}
 	if err := c.Duration.Validate(); err != nil || !c.Duration.IsPositive() {
 		return NewDomainError(ErrInvalidDuration, "duration must be positive canonical fraction")
 	}
 	return validateEventPayload(c.Kind, c.Pitch, c.PitchInput)
 }
 
-// DeleteMeasureCommand removes a measure (rejects if sole remaining measure).
+// DeleteMeasureCommand removes a measure across all parts/staves.
 type DeleteMeasureCommand struct {
 	MeasureID NodeID `json:"measureId"`
 }
@@ -330,7 +362,7 @@ type SetKeySignatureCommand struct {
 	Mode   string `json:"mode"`
 }
 
-// UnmarshalJSON distinguishes omitted "fifths" from explicit 0 (C major / A minor).
+// UnmarshalJSON distinguishes omitted "fifths" from explicit 0.
 func (c *SetKeySignatureCommand) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		Fifths *int   `json:"fifths"`
@@ -396,70 +428,4 @@ func validateEventPayload(kind note.EventKind, pitch *note.Pitch, pitchInput *no
 	default:
 		return NewDomainError(ErrInvalidScore, fmt.Sprintf("invalid event kind %q", kind))
 	}
-}
-
-// Apply executes cmd purely via 5-stage pipeline (Validate -> Guard -> CoW -> Invariant -> Patch).
-func (s *Score) Apply(cmd Command) (*Score, Patch, []string, string, bool, error) {
-	if cmd == nil {
-		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, "command is nil")
-	}
-	if err := cmd.Validate(); err != nil {
-		return nil, Patch{}, nil, "", false, err
-	}
-
-	var (
-		next      *Score
-		patch     Patch
-		affected  []string
-		createdID string
-		changed   bool
-		err       error
-	)
-
-	switch c := cmd.(type) {
-	case PutEventCommand:
-		next, patch, affected, createdID, changed, err = s.applyPutEvent(c)
-	case DeleteEventCommand:
-		next, patch, affected, changed, err = s.applyDeleteEvent(c)
-	case SetEventPitchCommand:
-		next, patch, affected, changed, err = s.applySetEventPitch(c)
-	case TransposeEventCommand:
-		next, patch, affected, changed, err = s.applyTransposeEvent(c)
-	case SetEventAccidentalCommand:
-		next, patch, affected, changed, err = s.applySetEventAccidental(c)
-	case SetEventDurationCommand:
-		next, patch, affected, changed, err = s.applySetEventDuration(c)
-	case AppendMeasureCommand:
-		next, patch, affected, changed, err = s.applyAppendMeasure(c)
-	case AppendMeasureAndPutEventCommand:
-		next, patch, affected, createdID, changed, err = s.applyAppendMeasureAndPut(c)
-	case DeleteMeasureCommand:
-		next, patch, affected, changed, err = s.applyDeleteMeasure(c)
-	case SetTimeSignatureCommand:
-		next, patch, affected, changed, err = s.applySetTimeSignature(c)
-	case SetPickupDurationCommand:
-		next, patch, affected, changed, err = s.applySetPickupDuration(c)
-	case SetKeySignatureCommand:
-		next, patch, affected, changed, err = s.applySetKeySignature(c)
-	case SetTempoCommand:
-		next, patch, affected, changed, err = s.applySetTempo(c)
-	case SetMetadataCommand:
-		next, patch, affected, changed, err = s.applySetMetadata(c)
-	default:
-		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unsupported command %s", cmd.CommandType()))
-	}
-
-	if err != nil {
-		return nil, Patch{}, nil, "", false, ToDomainError(err)
-	}
-	if !changed {
-		return s, Patch{}, []string{}, "", false, nil
-	}
-	if err := next.Validate(); err != nil {
-		return nil, Patch{}, nil, "", false, err
-	}
-	if affected == nil {
-		affected = []string{}
-	}
-	return next, patch, affected, createdID, true, nil
 }

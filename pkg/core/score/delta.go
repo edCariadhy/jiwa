@@ -1,10 +1,17 @@
 package score
 
-// MeasurePatch represents a single updated measure in Delta.
+// StaffMeasurePatch carries the updated Measure for one (partId, staffId) in a Delta.
+type StaffMeasurePatch struct {
+	PartID  NodeID  `json:"partId"`
+	StaffID NodeID  `json:"staffId"`
+	Measure Measure `json:"measure"`
+}
+
+// MeasurePatch represents a single updated measure across touched staves in Delta.
 type MeasurePatch struct {
-	MeasureID string      `json:"measureId"`
-	Meta      MeasureMeta `json:"meta"`
-	Measure   Measure     `json:"measure"`
+	MeasureID     string              `json:"measureId"`
+	Meta          MeasureMeta         `json:"meta"`
+	StaffMeasures []StaffMeasurePatch `json:"staffMeasures"`
 }
 
 // Delta is the O(k) incremental wire payload sent to the client score cache.
@@ -14,15 +21,33 @@ type Delta struct {
 	MeasureOrderChanged bool           `json:"measureOrderChanged"`
 	MeasureIDs          []string       `json:"measureIds,omitempty"`
 	UpdatedMeasures     []MeasurePatch `json:"updatedMeasures"`
+	SpansChanged        bool           `json:"spansChanged"`
+	Spans               []Span         `json:"spans,omitempty"`
 }
 
-// MeasureDeltaEntry records before/after state for one in-place modified measure.
-type MeasureDeltaEntry struct {
-	Index         int
+// StaffMeasureDeltaEntry records before/after state for one modified (part, staff, measure).
+type StaffMeasureDeltaEntry struct {
+	PartIdx       int
+	StaffIdx      int
+	MeasureIdx    int
 	BeforeMeta    MeasureMeta
 	AfterMeta     MeasureMeta
 	BeforeMeasure Measure
 	AfterMeasure  Measure
+}
+
+// MeasureInsertOp records a synchronized measure insertion across all parts and staves.
+type MeasureInsertOp struct {
+	Index         int
+	Meta          MeasureMeta
+	StaffMeasures []StaffMeasurePatch
+}
+
+// MeasureRemoveOp records a synchronized measure deletion across all parts and staves.
+type MeasureRemoveOp struct {
+	Index         int
+	Meta          MeasureMeta
+	StaffMeasures []StaffMeasurePatch
 }
 
 // Patch is an invertible O(k) state transition produced by Score.Apply,
@@ -33,14 +58,18 @@ type Patch struct {
 	MetadataChanged     bool
 	BeforeMetadata      Metadata
 	AfterMetadata       Metadata
+	SpansChanged        bool
+	BeforeSpans         []Span
+	AfterSpans          []Span
+	StructureChanged    bool
+	BeforeParts         []Part
+	AfterParts          []Part
 	MeasureOrderChanged bool
 	BeforeMeasureMap    []MeasureMeta
 	AfterMeasureMap     []MeasureMeta
-	InsertedIndex       int
-	InsertedMeasure     *Measure
-	RemovedIndex        int
-	RemovedMeasure      *Measure
-	Touched             []MeasureDeltaEntry
+	Inserted            []MeasureInsertOp
+	Removed             []MeasureRemoveOp
+	Touched             []StaffMeasureDeltaEntry
 }
 
 // ApplyForward transitions s forward through this patch without mutating s.
@@ -50,34 +79,35 @@ func (p Patch) ApplyForward(s *Score) *Score {
 	if p.MetadataChanged {
 		next.Metadata = p.AfterMetadata
 	}
+	if p.SpansChanged {
+		next.Spans = cloneSpans(p.AfterSpans)
+	}
+	if p.StructureChanged {
+		next.Parts = cloneParts(p.AfterParts)
+		next.MeasureMap = cloneMeasureMetas(p.AfterMeasureMap)
+		return next
+	}
 
-	staffMeasures := next.Parts[0].Staves[0].Measures
+	// Apply in-place pre-insert/remove touched measures first when appending, or handle order ops.
 	if p.MeasureOrderChanged {
 		next.MeasureMap = cloneMeasureMetas(p.AfterMeasureMap)
-		if p.InsertedMeasure != nil {
-			idx := p.InsertedIndex
-			m := p.InsertedMeasure.Clone()
-			updated := make([]Measure, 0, len(staffMeasures)+1)
-			updated = append(updated, staffMeasures[:idx]...)
-			updated = append(updated, m)
-			updated = append(updated, staffMeasures[idx:]...)
-			staffMeasures = updated
-		} else if p.RemovedMeasure != nil {
-			idx := p.RemovedIndex
-			updated := make([]Measure, 0, len(staffMeasures)-1)
-			updated = append(updated, staffMeasures[:idx]...)
-			updated = append(updated, staffMeasures[idx+1:]...)
-			staffMeasures = updated
+		for _, ins := range p.Inserted {
+			insertStaffMeasuresAt(next, ins.Index, ins.StaffMeasures)
 		}
-		next.Parts[0].Staves[0].Measures = staffMeasures
+		for _, rem := range p.Removed {
+			removeStaffMeasuresAt(next, rem.Index)
+		}
 	}
 
 	for _, entry := range p.Touched {
-		if !p.MeasureOrderChanged && entry.Index < len(next.MeasureMap) {
-			next.MeasureMap[entry.Index] = entry.AfterMeta.Clone()
+		if !p.MeasureOrderChanged && entry.MeasureIdx < len(next.MeasureMap) {
+			next.MeasureMap[entry.MeasureIdx] = entry.AfterMeta.Clone()
 		}
-		if entry.Index >= 0 && entry.Index < len(next.Parts[0].Staves[0].Measures) {
-			next.Parts[0].Staves[0].Measures[entry.Index] = entry.AfterMeasure.Clone()
+		if entry.PartIdx < len(next.Parts) && entry.StaffIdx < len(next.Parts[entry.PartIdx].Staves) {
+			st := &next.Parts[entry.PartIdx].Staves[entry.StaffIdx]
+			if entry.MeasureIdx >= 0 && entry.MeasureIdx < len(st.Measures) {
+				st.Measures[entry.MeasureIdx] = entry.AfterMeasure.Clone()
+			}
 		}
 	}
 	return next
@@ -90,34 +120,36 @@ func (p Patch) ApplyReverse(s *Score) *Score {
 	if p.MetadataChanged {
 		next.Metadata = p.BeforeMetadata
 	}
+	if p.SpansChanged {
+		next.Spans = cloneSpans(p.BeforeSpans)
+	}
+	if p.StructureChanged {
+		next.Parts = cloneParts(p.BeforeParts)
+		next.MeasureMap = cloneMeasureMetas(p.BeforeMeasureMap)
+		return next
+	}
 
-	staffMeasures := next.Parts[0].Staves[0].Measures
 	if p.MeasureOrderChanged {
 		next.MeasureMap = cloneMeasureMetas(p.BeforeMeasureMap)
-		if p.InsertedMeasure != nil {
-			idx := p.InsertedIndex
-			updated := make([]Measure, 0, len(staffMeasures)-1)
-			updated = append(updated, staffMeasures[:idx]...)
-			updated = append(updated, staffMeasures[idx+1:]...)
-			staffMeasures = updated
-		} else if p.RemovedMeasure != nil {
-			idx := p.RemovedIndex
-			m := p.RemovedMeasure.Clone()
-			updated := make([]Measure, 0, len(staffMeasures)+1)
-			updated = append(updated, staffMeasures[:idx]...)
-			updated = append(updated, m)
-			updated = append(updated, staffMeasures[idx:]...)
-			staffMeasures = updated
+		for i := len(p.Removed) - 1; i >= 0; i-- {
+			rem := p.Removed[i]
+			insertStaffMeasuresAt(next, rem.Index, rem.StaffMeasures)
 		}
-		next.Parts[0].Staves[0].Measures = staffMeasures
+		for i := len(p.Inserted) - 1; i >= 0; i-- {
+			ins := p.Inserted[i]
+			removeStaffMeasuresAt(next, ins.Index)
+		}
 	}
 
 	for _, entry := range p.Touched {
-		if !p.MeasureOrderChanged && entry.Index < len(next.MeasureMap) {
-			next.MeasureMap[entry.Index] = entry.BeforeMeta.Clone()
+		if !p.MeasureOrderChanged && entry.MeasureIdx < len(next.MeasureMap) {
+			next.MeasureMap[entry.MeasureIdx] = entry.BeforeMeta.Clone()
 		}
-		if entry.Index >= 0 && entry.Index < len(next.Parts[0].Staves[0].Measures) {
-			next.Parts[0].Staves[0].Measures[entry.Index] = entry.BeforeMeasure.Clone()
+		if entry.PartIdx < len(next.Parts) && entry.StaffIdx < len(next.Parts[entry.PartIdx].Staves) {
+			st := &next.Parts[entry.PartIdx].Staves[entry.StaffIdx]
+			if entry.MeasureIdx >= 0 && entry.MeasureIdx < len(st.Measures) {
+				st.Measures[entry.MeasureIdx] = entry.BeforeMeasure.Clone()
+			}
 		}
 	}
 	return next
@@ -128,11 +160,15 @@ func (p Patch) ToDelta(s *Score) Delta {
 	delta := Delta{
 		NextID:              s.NextID,
 		MeasureOrderChanged: p.MeasureOrderChanged,
-		UpdatedMeasures:     make([]MeasurePatch, 0, len(p.Touched)+1),
+		UpdatedMeasures:     make([]MeasurePatch, 0, len(p.Touched)+len(p.Inserted)),
+		SpansChanged:        p.SpansChanged,
 	}
 	if p.MetadataChanged {
 		md := s.Metadata
 		delta.Metadata = &md
+	}
+	if p.SpansChanged {
+		delta.Spans = cloneSpans(s.Spans)
 	}
 	if p.MeasureOrderChanged {
 		ids := make([]string, len(s.MeasureMap))
@@ -142,46 +178,106 @@ func (p Patch) ToDelta(s *Score) Delta {
 		delta.MeasureIDs = ids
 	}
 
-	seen := make(map[string]bool)
-	staffMeasures := s.Parts[0].Staves[0].Measures
-	appendMeasurePatch := func(idx int) {
-		if idx < 0 || idx >= len(staffMeasures) {
+	byMeasure := make(map[string]int)
+	addStaffMeasure := func(idx, pIdx, sIdx int) {
+		if idx < 0 || idx >= len(s.MeasureMap) {
 			return
 		}
-		m := staffMeasures[idx]
-		id := string(m.MeasureID)
-		if seen[id] {
+		if pIdx < 0 || pIdx >= len(s.Parts) || sIdx < 0 || sIdx >= len(s.Parts[pIdx].Staves) {
 			return
 		}
-		seen[id] = true
-		delta.UpdatedMeasures = append(delta.UpdatedMeasures, MeasurePatch{
-			MeasureID: id,
-			Meta:      s.MeasureMap[idx].Clone(),
-			Measure:   m.Clone(),
+		part := s.Parts[pIdx]
+		staff := part.Staves[sIdx]
+		if idx >= len(staff.Measures) {
+			return
+		}
+		m := staff.Measures[idx]
+		mID := string(m.MeasureID)
+		pos, ok := byMeasure[mID]
+		if !ok {
+			pos = len(delta.UpdatedMeasures)
+			byMeasure[mID] = pos
+			delta.UpdatedMeasures = append(delta.UpdatedMeasures, MeasurePatch{
+				MeasureID:     mID,
+				Meta:          s.MeasureMap[idx].Clone(),
+				StaffMeasures: make([]StaffMeasurePatch, 0, 1),
+			})
+		}
+		for _, existing := range delta.UpdatedMeasures[pos].StaffMeasures {
+			if existing.PartID == part.PartID && existing.StaffID == staff.StaffID {
+				return
+			}
+		}
+		delta.UpdatedMeasures[pos].StaffMeasures = append(delta.UpdatedMeasures[pos].StaffMeasures, StaffMeasurePatch{
+			PartID:  part.PartID,
+			StaffID: staff.StaffID,
+			Measure: m.Clone(),
 		})
+	}
+	addAllStavesForMeasure := func(idx int) {
+		for pIdx := range s.Parts {
+			for sIdx := range s.Parts[pIdx].Staves {
+				addStaffMeasure(idx, pIdx, sIdx)
+			}
+		}
 	}
 
 	for _, entry := range p.Touched {
-		appendMeasurePatch(entry.Index)
+		addStaffMeasure(entry.MeasureIdx, entry.PartIdx, entry.StaffIdx)
 	}
-	if p.MeasureOrderChanged && p.InsertedMeasure != nil {
-		idx := p.InsertedIndex
-		if idx >= 0 && idx < len(staffMeasures) && staffMeasures[idx].MeasureID == p.InsertedMeasure.MeasureID {
-			appendMeasurePatch(idx)
-		}
-	}
-	if p.MeasureOrderChanged && p.RemovedMeasure != nil {
-		idx := p.RemovedIndex
-		if idx >= 0 && idx < len(staffMeasures) && staffMeasures[idx].MeasureID == p.RemovedMeasure.MeasureID {
-			appendMeasurePatch(idx)
-			if idx == 0 && len(staffMeasures) > 1 {
-				appendMeasurePatch(1)
+	if p.MeasureOrderChanged {
+		for _, ins := range p.Inserted {
+			if ins.Index >= 0 && ins.Index < len(s.MeasureMap) && s.MeasureMap[ins.Index].MeasureID == ins.Meta.MeasureID {
+				addAllStavesForMeasure(ins.Index)
 			}
-		} else if idx == 0 && len(staffMeasures) > 0 {
-			appendMeasurePatch(0)
+		}
+		for _, rem := range p.Removed {
+			if rem.Index >= 0 && rem.Index < len(s.MeasureMap) && s.MeasureMap[rem.Index].MeasureID == rem.Meta.MeasureID {
+				addAllStavesForMeasure(rem.Index)
+				if rem.Index == 0 && len(s.MeasureMap) > 1 {
+					addAllStavesForMeasure(1)
+				}
+			} else if rem.Index == 0 && len(s.MeasureMap) > 0 {
+				addAllStavesForMeasure(0)
+			}
 		}
 	}
 	return delta
+}
+
+func insertStaffMeasuresAt(s *Score, idx int, sms []StaffMeasurePatch) {
+	byStaff := make(map[NodeID]Measure, len(sms))
+	for _, sm := range sms {
+		byStaff[sm.StaffID] = sm.Measure
+	}
+	for pIdx := range s.Parts {
+		for sIdx := range s.Parts[pIdx].Staves {
+			st := &s.Parts[pIdx].Staves[sIdx]
+			m, ok := byStaff[st.StaffID]
+			if !ok {
+				continue
+			}
+			ms := make([]Measure, 0, len(st.Measures)+1)
+			ms = append(ms, st.Measures[:idx]...)
+			ms = append(ms, m.Clone())
+			ms = append(ms, st.Measures[idx:]...)
+			st.Measures = ms
+		}
+	}
+}
+
+func removeStaffMeasuresAt(s *Score, idx int) {
+	for pIdx := range s.Parts {
+		for sIdx := range s.Parts[pIdx].Staves {
+			st := &s.Parts[pIdx].Staves[sIdx]
+			if idx >= 0 && idx < len(st.Measures) {
+				ms := make([]Measure, 0, len(st.Measures)-1)
+				ms = append(ms, st.Measures[:idx]...)
+				ms = append(ms, st.Measures[idx+1:]...)
+				st.Measures = ms
+			}
+		}
+	}
 }
 
 func cloneScoreShallow(s *Score) *Score {
@@ -199,9 +295,11 @@ func cloneScoreShallow(s *Score) *Score {
 			}
 		}
 		parts[i] = Part{
-			PartID: p.PartID,
-			Name:   p.Name,
-			Staves: staves,
+			PartID:    p.PartID,
+			Name:      p.Name,
+			ShortName: p.ShortName,
+			Role:      p.Role,
+			Staves:    staves,
 		}
 	}
 	return &Score{
@@ -210,6 +308,7 @@ func cloneScoreShallow(s *Score) *Score {
 		Metadata:      s.Metadata,
 		MeasureMap:    mm,
 		Parts:         parts,
+		Spans:         cloneSpans(s.Spans),
 	}
 }
 
@@ -219,4 +318,33 @@ func cloneMeasureMetas(src []MeasureMeta) []MeasureMeta {
 		out[i] = m.Clone()
 	}
 	return out
+}
+
+func cloneSpans(src []Span) []Span {
+	if len(src) == 0 {
+		return []Span{}
+	}
+	out := make([]Span, len(src))
+	copy(out, src)
+	return out
+}
+
+func cloneParts(src []Part) []Part {
+	out := make([]Part, len(src))
+	for i, p := range src {
+		out[i] = p.Clone()
+	}
+	return out
+}
+
+func spansEqual(a, b []Span) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

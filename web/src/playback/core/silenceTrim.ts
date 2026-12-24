@@ -4,9 +4,17 @@ export interface SilenceTrimConfig {
   readonly rampInMs?: number;
 }
 
+export interface LoopContinuityResult {
+  readonly ok: boolean;
+  readonly delta: number;
+  readonly startSample: number;
+  readonly endSample: number;
+}
+
 const DEFAULT_THRESHOLD_DB = -54;
 const DEFAULT_MAX_TRIM_MS = 45;
 const DEFAULT_RAMP_IN_MS = 2;
+const DEFAULT_MAX_LOOP_DISCONTINUITY = 0.005;
 
 /**
  * Value Object representing a validated leading-silence trim & ramp-in window.
@@ -92,10 +100,46 @@ export function computeLeadingSilenceTrim(
     }
   }
 
-  const rampSamples = firstActive > 0 ? Math.max(1, Math.round((sampleRate * rampInMs) / 1000)) : 0;
+  const rampSamples =
+    firstActive > 0 ? Math.max(1, Math.round((sampleRate * rampInMs) / 1000)) : 0;
   return new TrimWindow(firstActive, rampSamples, sampleRate, samples.length);
 }
 
 export function applyTrimAndRamp(source: Float32Array, trimWindow: TrimWindow): Float32Array {
   return trimWindow.applyToChannel(source);
+}
+
+/**
+ * Pure DSP verification guard checking that a looped Vocal WAV exhibits
+ * seamless zero-crossing continuity at its loop seam (|s[start] - s[end]| < maxDelta).
+ */
+export function verifyLoopContinuity(
+  pcm: Float32Array,
+  loopStart: number,
+  loopEnd: number,
+  maxDelta = DEFAULT_MAX_LOOP_DISCONTINUITY
+): LoopContinuityResult {
+  if (pcm.length < 2 || !Number.isInteger(loopStart) || !Number.isInteger(loopEnd)) {
+    return { ok: false, delta: Number.POSITIVE_INFINITY, startSample: loopStart, endSample: loopEnd };
+  }
+
+  const startIdx = loopStart;
+  const endIdx = loopEnd === pcm.length ? pcm.length - 1 : loopEnd;
+  if (startIdx < 0 || endIdx <= startIdx || endIdx >= pcm.length) {
+    return { ok: false, delta: Number.POSITIVE_INFINITY, startSample: startIdx, endSample: endIdx };
+  }
+
+  const a = pcm[startIdx]!;
+  const b = pcm[endIdx]!;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) {
+    return { ok: false, delta: Number.POSITIVE_INFINITY, startSample: startIdx, endSample: endIdx };
+  }
+
+  const delta = Math.abs(a - b);
+  return {
+    ok: delta < maxDelta,
+    delta,
+    startSample: startIdx,
+    endSample: endIdx,
+  };
 }

@@ -1,33 +1,38 @@
 import type { ScheduledNoteCommand, VoiceRendererPort } from "../ports";
+import type { WebAudioPartMixBusAdapter } from "./partMixBus";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
 
 interface ActiveSynthVoice {
+  readonly voiceId: string;
+  readonly audioStartSec: number;
   readonly osc1: OscillatorNode;
   readonly osc2: OscillatorNode;
   readonly osc2Gain: GainNode;
   readonly filter: BiquadFilterNode;
   readonly env: GainNode;
+  stopped: boolean;
 }
 
 /**
- * Deterministic 2-oscillator piano-voiced Web Audio fallback adapter
- * (triangle +3 cents detuned sine -> low-pass filter -> ADSR envelope).
- * Degrades cleanly to zero-error no-ops when AudioContext is absent in headless CI.
+ * Deterministic 2-oscillator Web Audio fallback routed through PartMixBusPort
+ * with identical Hot-Swap cancel/fadeOut/hairpin semantics and headless CI no-op safety.
  */
 export class SynthFallbackVoiceAdapter implements VoiceRendererPort {
   private readonly session: WebAudioSessionAdapter;
+  private readonly mixBus: WebAudioPartMixBusAdapter | null;
   private readonly releaseFadeSec: number;
-  private readonly activeVoices = new Set<ActiveSynthVoice>();
-  private masterGain: GainNode | null = null;
-  private masterCtx: AudioContext | null = null;
+  private readonly activeVoices = new Map<string, ActiveSynthVoice>();
+  private fallbackMaster: GainNode | null = null;
+  private fallbackCtx: AudioContext | null = null;
 
-  constructor(session: WebAudioSessionAdapter, releaseFadeSec = 0.015) {
+  constructor(
+    session: WebAudioSessionAdapter,
+    mixBus: WebAudioPartMixBusAdapter | null = null,
+    releaseFadeSec = 0.015
+  ) {
     this.session = session;
+    this.mixBus = mixBus;
     this.releaseFadeSec = releaseFadeSec;
-  }
-
-  mode(): "piano" | "synth-fallback" {
-    return "synth-fallback";
   }
 
   activeVoiceCount(): number {
@@ -36,21 +41,25 @@ export class SynthFallbackVoiceAdapter implements VoiceRendererPort {
 
   scheduleNote(cmd: ScheduledNoteCommand): void {
     const ctx = this.session.getAudioContext();
-    if (!ctx || ctx.state === "closed") {
-      return;
-    }
+    if (!ctx || ctx.state === "closed") return;
 
-    const master = this.ensureMasterGain(ctx);
+    const inputs = this.mixBus?.getPartInputs(cmd.partId);
+    const dest: AudioNode = inputs
+      ? cmd.instrument === "vocal"
+        ? inputs.vocalInput
+        : inputs.pianoInput
+      : this.mixBus?.getMasterNode() ?? this.ensureFallbackMaster(ctx);
+
     const freq = 440 * Math.pow(2, (cmd.midiPitch - 69) / 12);
 
     const osc1 = ctx.createOscillator();
-    osc1.type = "triangle";
+    osc1.type = cmd.instrument === "vocal" ? "sine" : "triangle";
     osc1.frequency.setValueAtTime(freq, cmd.audioStartSec);
 
     const osc2 = ctx.createOscillator();
-    osc2.type = "sine";
+    osc2.type = cmd.instrument === "vocal" ? "triangle" : "sine";
     osc2.frequency.setValueAtTime(freq, cmd.audioStartSec);
-    osc2.detune.setValueAtTime(3, cmd.audioStartSec);
+    osc2.detune.setValueAtTime(cmd.instrument === "vocal" ? 4 : 3, cmd.audioStartSec);
 
     const osc2Gain = ctx.createGain();
     osc2Gain.gain.setValueAtTime(0.35, cmd.audioStartSec);
@@ -61,28 +70,21 @@ export class SynthFallbackVoiceAdapter implements VoiceRendererPort {
     filter.Q.setValueAtTime(1.2, cmd.audioStartSec);
 
     const env = ctx.createGain();
-    const peakGain = Math.max(0.001, Math.min(1, (cmd.velocity / 127) * 0.85));
-    const sustainGain = Math.max(0.0001, peakGain * 0.28);
+    const startPeak = Math.max(0.001, Math.min(1, (cmd.velocity / 127) * 0.85));
+    const endPeak = Math.max(0.001, Math.min(1, (cmd.endVelocity / 127) * 0.85));
+    const sustainGain = Math.max(0.0001, endPeak * (cmd.instrument === "vocal" ? 0.65 : 0.28));
 
     const start = cmd.audioStartSec;
-    const attackEnd = start + 0.005;
-    const decayEnd = attackEnd + 0.35;
+    const attackEnd = start + (cmd.instrument === "vocal" ? 0.025 : 0.005);
     const noteEnd = start + cmd.durationSec;
     const releaseEnd = noteEnd + this.releaseFadeSec;
 
     env.gain.setValueAtTime(0.0001, start);
     if (noteEnd <= attackEnd) {
-      env.gain.linearRampToValueAtTime(peakGain, noteEnd);
+      env.gain.linearRampToValueAtTime(startPeak, noteEnd);
     } else {
-      env.gain.linearRampToValueAtTime(peakGain, attackEnd);
-      if (noteEnd >= decayEnd) {
-        env.gain.exponentialRampToValueAtTime(sustainGain, decayEnd);
-        env.gain.setValueAtTime(sustainGain, noteEnd);
-      } else {
-        const decayFraction = (noteEnd - attackEnd) / 0.35;
-        const levelAtNoteEnd = peakGain - (peakGain - sustainGain) * decayFraction;
-        env.gain.linearRampToValueAtTime(Math.max(0.0001, levelAtNoteEnd), noteEnd);
-      }
+      env.gain.linearRampToValueAtTime(startPeak, attackEnd);
+      env.gain.linearRampToValueAtTime(sustainGain, noteEnd);
     }
     env.gain.linearRampToValueAtTime(0.0001, releaseEnd);
 
@@ -90,13 +92,25 @@ export class SynthFallbackVoiceAdapter implements VoiceRendererPort {
     osc2.connect(osc2Gain);
     osc2Gain.connect(filter);
     filter.connect(env);
-    env.connect(master);
+    env.connect(dest);
 
-    const entry: ActiveSynthVoice = { osc1, osc2, osc2Gain, filter, env };
-    this.activeVoices.add(entry);
+    const entry: ActiveSynthVoice = {
+      voiceId: cmd.voiceId,
+      audioStartSec: cmd.audioStartSec,
+      osc1,
+      osc2,
+      osc2Gain,
+      filter,
+      env,
+      stopped: false,
+    };
+    this.activeVoices.set(cmd.voiceId, entry);
 
     osc1.onended = () => {
-      this.activeVoices.delete(entry);
+      if (this.activeVoices.get(cmd.voiceId) === entry) {
+        this.activeVoices.delete(cmd.voiceId);
+      }
+      entry.stopped = true;
       try {
         osc1.disconnect();
         osc2.disconnect();
@@ -104,7 +118,7 @@ export class SynthFallbackVoiceAdapter implements VoiceRendererPort {
         filter.disconnect();
         env.disconnect();
       } catch {
-        // Ignore disconnect errors during teardown.
+        // Ignore teardown errors.
       }
     };
 
@@ -114,33 +128,81 @@ export class SynthFallbackVoiceAdapter implements VoiceRendererPort {
     osc2.stop(releaseEnd + 0.005);
   }
 
+  cancelVoicesFrom(audioStartSec: number): void {
+    const ctx = this.session.getAudioContext();
+    const now = ctx ? ctx.currentTime : 0;
+
+    for (const [voiceId, entry] of Array.from(this.activeVoices.entries())) {
+      if (entry.audioStartSec >= audioStartSec - 1e-6) {
+        if (entry.audioStartSec > now + 1e-6) {
+          this.silenceUnstartedEntry(entry, now);
+        } else {
+          this.stopEntry(entry, now, 0.002);
+        }
+        this.activeVoices.delete(voiceId);
+      }
+    }
+  }
+
+  fadeOutVoice(voiceId: string, atAudioSec: number, fadeSec: number): void {
+    const entry = this.activeVoices.get(voiceId);
+    if (!entry) return;
+    const ctx = this.session.getAudioContext();
+    const now = ctx ? ctx.currentTime : 0;
+    this.stopEntry(entry, Math.max(now, atAudioSec), fadeSec);
+    this.activeVoices.delete(voiceId);
+  }
+
   stopAll(fadeOutSec: number): void {
     const ctx = this.session.getAudioContext();
     const now = ctx ? ctx.currentTime : 0;
-    const fade = Math.max(0.001, fadeOutSec);
-
-    for (const entry of this.activeVoices) {
-      try {
-        entry.env.gain.cancelScheduledValues(now);
-        entry.env.gain.setValueAtTime(Math.max(0.0001, entry.env.gain.value), now);
-        entry.env.gain.linearRampToValueAtTime(0.0001, now + fade);
-        entry.osc1.stop(now + fade + 0.005);
-        entry.osc2.stop(now + fade + 0.005);
-      } catch {
-        // Ignore already-stopped oscillators.
+    for (const entry of this.activeVoices.values()) {
+      if (entry.audioStartSec > now + 1e-6) {
+        this.silenceUnstartedEntry(entry, now);
+      } else {
+        this.stopEntry(entry, now, fadeOutSec);
       }
     }
     this.activeVoices.clear();
   }
 
-  private ensureMasterGain(ctx: AudioContext): GainNode {
-    if (!this.masterGain || this.masterCtx !== ctx) {
+  private silenceUnstartedEntry(entry: ActiveSynthVoice, now: number): void {
+    if (entry.stopped) return;
+    entry.stopped = true;
+    try {
+      entry.env.gain.cancelScheduledValues(now);
+      entry.env.gain.setValueAtTime(0.0001, now);
+      const stopAt = Math.max(now, entry.audioStartSec);
+      entry.osc1.stop(stopAt);
+      entry.osc2.stop(stopAt);
+    } catch {
+      // Ignore already-stopped oscillators.
+    }
+  }
+
+  private stopEntry(entry: ActiveSynthVoice, atSec: number, fadeSec: number): void {
+    if (entry.stopped) return;
+    entry.stopped = true;
+    const fade = Math.max(0.001, fadeSec);
+    try {
+      entry.env.gain.cancelScheduledValues(atSec);
+      entry.env.gain.setValueAtTime(Math.max(0.0001, entry.env.gain.value), atSec);
+      entry.env.gain.linearRampToValueAtTime(0.0001, atSec + fade);
+      entry.osc1.stop(atSec + fade + 0.005);
+      entry.osc2.stop(atSec + fade + 0.005);
+    } catch {
+      // Ignore already-stopped oscillators.
+    }
+  }
+
+  private ensureFallbackMaster(ctx: AudioContext): GainNode {
+    if (!this.fallbackMaster || this.fallbackCtx !== ctx) {
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.75, ctx.currentTime);
       gain.connect(ctx.destination);
-      this.masterGain = gain;
-      this.masterCtx = ctx;
+      this.fallbackMaster = gain;
+      this.fallbackCtx = ctx;
     }
-    return this.masterGain;
+    return this.fallbackMaster;
   }
 }

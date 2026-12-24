@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { EngraverError } from "../core/errors";
+import type { ScoreDTO } from "../../contracts/score";
 import { Rational } from "../../contracts/rational";
-import { MetricContext } from "../core/metricContext";
+import { ClefSpec } from "../core/clef";
 import { DurationSpec } from "../core/duration";
+import { EngraverError } from "../core/errors";
 import { KeySignatureSpec } from "../core/keySignature";
+import { MetricContext } from "../core/metricContext";
 import { RenderConfig } from "../core/renderConfig";
+import { SpanIndex, type EventLocation } from "../core/spanIndex";
 
 describe("Rational", () => {
   it("normalizes GCD, canonical zero, and rejects invalid denominators or non-integers", () => {
@@ -58,6 +61,28 @@ describe("Rational", () => {
   });
 });
 
+describe("ClefSpec", () => {
+  it("maps all 5 Epic 2 clefs to exact MEI 5.0 attributes", () => {
+    expect(ClefSpec.fromKind("treble").toMeiAttrs()).toBe('clef.shape="G" clef.line="2"');
+    expect(ClefSpec.fromKind("treble-8vb").toMeiAttrs()).toBe(
+      'clef.shape="G" clef.line="2" clef.dis="8" clef.dis.place="below"'
+    );
+    expect(ClefSpec.fromKind("alto").toMeiAttrs()).toBe('clef.shape="C" clef.line="3"');
+    expect(ClefSpec.fromKind("tenor").toMeiAttrs()).toBe('clef.shape="C" clef.line="4"');
+    expect(ClefSpec.fromKind("bass").toMeiAttrs()).toBe('clef.shape="F" clef.line="4"');
+  });
+
+  it("rejects unknown clefs with ErrInvalidScoreInput", () => {
+    expect(() => ClefSpec.fromKind("french-violin" as never)).toThrowError(EngraverError);
+    try {
+      ClefSpec.fromKind("percussion" as never);
+      expect.unreachable();
+    } catch (err) {
+      expect((err as EngraverError).code).toBe("ErrInvalidScoreInput");
+    }
+  });
+});
+
 describe("MetricContext", () => {
   it("computes pickup metricOrigin, effectiveCapacity, and displayBarNumber", () => {
     const pickupCtx = new MetricContext(
@@ -95,18 +120,21 @@ describe("MetricContext", () => {
     expect(regularBar0.displayBarNumber(0)).toBe(1);
   });
 
-  it("enforces strict EI-2 <mRest> predicate across 4/4, 2/4, 5/10, 8/10, 3/4, and pickup bars", () => {
+  it("enforces strict EI-2 <mRest> predicate including multi-voice voiceCount === 1 guard", () => {
     const ctx44 = new MetricContext({ measureId: "m_1", index: 0 }, { beats: 4, beatType: 4 }, false);
-    expect(ctx44.isWholeBarMRest([{ eventId: "e_1", kind: "rest", duration: { num: 1, den: 1 } }])).toBe(true);
+    const fullRest = [{ eventId: "e_1", kind: "rest" as const, duration: { num: 1, den: 1 } }];
+    expect(ctx44.isWholeBarMRest(fullRest)).toBe(true);
+    expect(ctx44.isWholeBarMRest(fullRest, 1)).toBe(true);
+    expect(ctx44.isWholeBarMRest(fullRest, 2)).toBe(false);
 
     const ctx24 = new MetricContext({ measureId: "m_1", index: 0 }, { beats: 2, beatType: 4 }, false);
-    expect(ctx24.isWholeBarMRest([{ eventId: "e_1", kind: "rest", duration: { num: 1, den: 2 } }])).toBe(true);
+    expect(ctx24.isWholeBarMRest([{ eventId: "e_1", kind: "rest", duration: { num: 1, den: 2 } }], 1)).toBe(true);
 
     const ctx510 = new MetricContext({ measureId: "m_1", index: 0 }, { beats: 5, beatType: 10 }, false);
-    expect(ctx510.isWholeBarMRest([{ eventId: "e_1", kind: "rest", duration: { num: 1, den: 2 } }])).toBe(true);
+    expect(ctx510.isWholeBarMRest([{ eventId: "e_1", kind: "rest", duration: { num: 1, den: 2 } }], 1)).toBe(true);
 
     const ctx810 = new MetricContext({ measureId: "m_1", index: 0 }, { beats: 8, beatType: 10 }, false);
-    expect(ctx810.isWholeBarMRest([{ eventId: "e_1", kind: "rest", duration: { num: 4, den: 5 } }])).toBe(true);
+    expect(ctx810.isWholeBarMRest([{ eventId: "e_1", kind: "rest", duration: { num: 4, den: 5 } }], 1)).toBe(true);
 
     const ctx34 = new MetricContext({ measureId: "m_1", index: 0 }, { beats: 3, beatType: 4 }, false);
     expect(
@@ -136,17 +164,60 @@ describe("DurationSpec", () => {
     for (const den of [1, 2, 4, 8, 16, 32] as const) {
       const spec = DurationSpec.fromRational(Rational.of(1, den));
       expect(spec.dur).toBe(String(den));
+      expect(spec.dots).toBe(0);
       expect(spec.isTuplet()).toBe(false);
-      expect(spec.wrapXml(`<note xml:id="e_1" dur="${spec.dur}"/>`)).toBe(`<note xml:id="e_1" dur="${den}"/>`);
+      expect(spec.isFlagged()).toBe(den >= 8);
+      expect(spec.toMeiAttrs()).toBe(`dur="${den}"`);
+      expect(spec.wrapXml(`<note xml:id="e_1" ${spec.toMeiAttrs()}/>`)).toBe(
+        `<note xml:id="e_1" dur="${den}"/>`
+      );
     }
+  });
+
+  it("prioritizes single-dotted (3/2..3/64) and double-dotted (7/4..7/128) dyadic durations before <tuplet>", () => {
+    const dottedHalf = DurationSpec.fromRational(Rational.of(3, 4));
+    expect(dottedHalf.dur).toBe("2");
+    expect(dottedHalf.dots).toBe(1);
+    expect(dottedHalf.isTuplet()).toBe(false);
+    expect(dottedHalf.isFlagged()).toBe(false);
+    expect(dottedHalf.toMeiAttrs()).toBe('dur="2" dots="1"');
+
+    const dottedQuarter = DurationSpec.fromRational(Rational.of(3, 8));
+    expect(dottedQuarter.dur).toBe("4");
+    expect(dottedQuarter.dots).toBe(1);
+    expect(dottedQuarter.isTuplet()).toBe(false);
+    expect(dottedQuarter.isFlagged()).toBe(false);
+    expect(dottedQuarter.toMeiAttrs()).toBe('dur="4" dots="1"');
+
+    const dottedEighth = DurationSpec.fromRational(Rational.of(3, 16));
+    expect(dottedEighth.dur).toBe("8");
+    expect(dottedEighth.dots).toBe(1);
+    expect(dottedEighth.isTuplet()).toBe(false);
+    expect(dottedEighth.isFlagged()).toBe(true);
+    expect(dottedEighth.toMeiAttrs()).toBe('dur="8" dots="1"');
+
+    const doubleDottedQuarter = DurationSpec.fromRational(Rational.of(7, 16));
+    expect(doubleDottedQuarter.dur).toBe("4");
+    expect(doubleDottedQuarter.dots).toBe(2);
+    expect(doubleDottedQuarter.isTuplet()).toBe(false);
+    expect(doubleDottedQuarter.isFlagged()).toBe(false);
+    expect(doubleDottedQuarter.toMeiAttrs()).toBe('dur="4" dots="2"');
+
+    const doubleDottedEighth = DurationSpec.fromRational(Rational.of(7, 32));
+    expect(doubleDottedEighth.dur).toBe("8");
+    expect(doubleDottedEighth.dots).toBe(2);
+    expect(doubleDottedEighth.isFlagged()).toBe(true);
+    expect(doubleDottedEighth.toMeiAttrs()).toBe('dur="8" dots="2"');
   });
 
   it("emits exact rational non-dyadic tuplet ratios per EI-3", () => {
     const tenth = DurationSpec.fromRational(Rational.of(1, 10));
     expect(tenth.dur).toBe("8");
+    expect(tenth.dots).toBe(0);
     expect(tenth.isTuplet()).toBe(true);
+    expect(tenth.isFlagged()).toBe(false);
     expect(tenth.tuplet).toEqual({ num: 5, numbase: 4 });
-    expect(tenth.wrapXml(`<note xml:id="e_1" dur="8"/>`)).toBe(
+    expect(tenth.wrapXml(`<note xml:id="e_1" ${tenth.toMeiAttrs()}/>`)).toBe(
       `<tuplet num="5" numbase="4" bracket.visible="false" num.visible="false"><note xml:id="e_1" dur="8"/></tuplet>`
     );
 
@@ -202,18 +273,113 @@ describe("KeySignatureSpec", () => {
   });
 });
 
+describe("SpanIndex", () => {
+  const locations = new Map<string, EventLocation>([
+    ["e_1", { measureId: "m_1", staffId: "s_1", voiceId: "v_1", voiceSlot: 0 }],
+    ["e_2", { measureId: "m_1", staffId: "s_1", voiceId: "v_1", voiceSlot: 0 }],
+    ["e_3", { measureId: "m_2", staffId: "s_1", voiceId: "v_1", voiceSlot: 0 }],
+    ["e_4", { measureId: "m_2", staffId: "s_2", voiceId: "v_2", voiceSlot: 0 }],
+  ]);
+  const staffN = new Map<string, number>([
+    ["s_1", 1],
+    ["s_2", 2],
+  ]);
+
+  function makeScore(spans: ScoreDTO["spans"]): ScoreDTO {
+    return {
+      schemaVersion: "2.0",
+      nextId: 10,
+      metadata: { title: "Span Test", composer: "Test" },
+      measureMap: [
+        {
+          measureId: "m_1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          keySignature: { fifths: 0, mode: "major" },
+        },
+        { measureId: "m_2", index: 1 },
+      ],
+      parts: [],
+      spans,
+    };
+  }
+
+  it("indexes spans by origin measure, tracks tied continuations, and serializes MEI 5.0 XML", () => {
+    const score = makeScore([
+      { spanId: "t_1", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_2", endEventId: "e_3" },
+      { spanId: "sl_1", kind: "slur", staffId: "s_1", voiceSlot: 0, startEventId: "e_1", endEventId: "e_2" },
+      { spanId: "dyn_1", kind: "dynamic", staffId: "s_1", startEventId: "e_1", level: "mf" },
+      { spanId: "hp_1", kind: "hairpin", staffId: "s_1", startEventId: "e_1", endEventId: "e_3", direction: "cresc" },
+      { spanId: "hp_2", kind: "hairpin", staffId: "s_2", startEventId: "e_4", endEventId: "e_4", direction: "dim" },
+    ]);
+
+    const idx = SpanIndex.fromScore(score, locations, staffN);
+    expect(idx.isTiedContinuation("e_3")).toBe(true);
+    expect(idx.isTiedContinuation("e_2")).toBe(false);
+    expect(idx.spansStartingInMeasure("m_1")).toHaveLength(4);
+    expect(idx.spansStartingInMeasure("m_2")).toHaveLength(1);
+
+    const m1Xml = idx.serializeMeasureSpansXml("m_1", staffN, "  ");
+    expect(m1Xml).toEqual([
+      '  <tie xml:id="t_1" staff="1" startid="#e_2" endid="#e_3"/>',
+      '  <slur xml:id="sl_1" staff="1" startid="#e_1" endid="#e_2"/>',
+      '  <dynam xml:id="dyn_1" staff="1" startid="#e_1">mf</dynam>',
+      '  <hairpin xml:id="hp_1" staff="1" form="cres" startid="#e_1" endid="#e_3"/>',
+    ]);
+
+    const m2Xml = idx.serializeMeasureSpansXml("m_2", staffN, "  ");
+    expect(m2Xml).toEqual([
+      '  <hairpin xml:id="hp_2" staff="2" form="dim" startid="#e_4" endid="#e_4"/>',
+    ]);
+  });
+
+  it("rejects dangling span references or unknown staffId with ErrInvalidScoreInput", () => {
+    expect(() =>
+      SpanIndex.fromScore(
+        makeScore([
+          { spanId: "t_bad", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_1", endEventId: "e_missing" },
+        ]),
+        locations,
+        staffN
+      )
+    ).toThrowError(EngraverError);
+
+    expect(() =>
+      SpanIndex.fromScore(
+        makeScore([
+          { spanId: "dyn_bad", kind: "dynamic", staffId: "s_999", startEventId: "e_1", level: "f" },
+        ]),
+        locations,
+        staffN
+      )
+    ).toThrowError(EngraverError);
+  });
+});
+
 describe("RenderConfig", () => {
-  it("validates options, computes Verovio dimensions, and supports value equality", () => {
-    const cfg = RenderConfig.fromOptions({ pageWidthPx: 920 });
-    expect(cfg.scale).toBe(40);
-    expect(cfg.toVerovioOptions()).toEqual({
+  it("supports continuous vertical-system flow (default) and paginated Print/PDF modes", () => {
+    const continuous = RenderConfig.fromOptions({ pageWidthPx: 920 });
+    expect(continuous.scale).toBe(40);
+    expect(continuous.layoutMode).toBe("continuous");
+    expect(continuous.toVerovioOptions()).toEqual({
       scale: 40,
       pageWidth: 2300,
-      pageHeight: 3000,
+      pageHeight: 60000,
       adjustPageHeight: true,
       svgViewBox: true,
       mmOutput: false,
       breaks: "auto",
+      condense: "none",
+      mnumInterval: 1,
+      svgAdditionalAttribute: [
+        "staff@n",
+        "layer@n",
+        "measure@n",
+        "tie@staff",
+        "slur@staff",
+        "dynam@staff",
+        "hairpin@staff",
+      ],
       header: "none",
       footer: "none",
       pageMarginTop: 40,
@@ -224,14 +390,24 @@ describe("RenderConfig", () => {
       svgBoundingBoxes: false,
     });
 
-    const same = RenderConfig.fromOptions({ pageWidthPx: 920, scale: 40 });
-    const diff = RenderConfig.fromOptions({ pageWidthPx: 1000, scale: 40 });
-    expect(cfg.equals(same)).toBe(true);
-    expect(cfg.equals(diff)).toBe(false);
-    expect(cfg.equals(null)).toBe(false);
+    const paginated = RenderConfig.fromOptions({ pageWidthPx: 920, layoutMode: "paginated" });
+    expect(paginated.layoutMode).toBe("paginated");
+    expect(paginated.toVerovioOptions().pageHeight).toBe(3000);
+    expect(paginated.toVerovioOptions().adjustPageHeight).toBe(false);
+    expect(paginated.toVerovioOptions().breaks).toBe("auto");
+
+    const same = RenderConfig.fromOptions({ pageWidthPx: 920, scale: 40, layoutMode: "continuous" });
+    const diffWidth = RenderConfig.fromOptions({ pageWidthPx: 1000, scale: 40 });
+    expect(continuous.equals(same)).toBe(true);
+    expect(continuous.equals(paginated)).toBe(false);
+    expect(continuous.equals(diffWidth)).toBe(false);
+    expect(continuous.equals(null)).toBe(false);
 
     expect(() => RenderConfig.fromOptions({ pageWidthPx: 0 })).toThrowError(EngraverError);
     expect(() => RenderConfig.fromOptions({ pageWidthPx: 920, scale: 10 })).toThrowError(EngraverError);
     expect(() => RenderConfig.fromOptions({ pageWidthPx: 920, scale: 120 })).toThrowError(EngraverError);
+    expect(() =>
+      RenderConfig.fromOptions({ pageWidthPx: 920, layoutMode: "ribbon" as never })
+    ).toThrowError(EngraverError);
   });
 });

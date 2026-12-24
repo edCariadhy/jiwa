@@ -5,20 +5,28 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 
+	"github.com/jiwa/jiwa/pkg/core/dsl"
+	"github.com/jiwa/jiwa/pkg/core/lint"
+	"github.com/jiwa/jiwa/pkg/core/musicxml"
 	"github.com/jiwa/jiwa/pkg/core/playback"
 	"github.com/jiwa/jiwa/pkg/core/score"
 	"github.com/jiwa/jiwa/pkg/core/session"
 )
 
 type replayScript struct {
-	InitialScore json.RawMessage `json:"initialScore"`
-	Ops          []replayOp      `json:"ops"`
+	InitialScore json.RawMessage      `json:"initialScore"`
+	Preset       score.EnsemblePreset `json:"preset,omitempty"`
+	Ops          []replayOp           `json:"ops"`
 }
 
 type replayOp struct {
-	Op      string          `json:"op"`
-	Command json.RawMessage `json:"command,omitempty"`
+	Op      string               `json:"op"`
+	Command json.RawMessage      `json:"command,omitempty"`
+	Dsl     *dsl.ParseRequest    `json:"dsl,omitempty"`
+	Preset  score.EnsemblePreset `json:"preset,omitempty"`
 }
 
 func main() {
@@ -27,20 +35,18 @@ func main() {
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 2 {
-		writeErr(stderr, score.NewDomainError(score.ErrInvalidTarget, "usage: jiwa-cli <validate|replay|compile-playback> <path|->"))
+		writeErr(stderr, score.NewDomainError(score.ErrInvalidTarget, "usage: jiwa-cli <validate|replay|compile-playback|lint|import-xml|export-xml|encode-link|decode-link> [flags] <path|->"))
 		return 1
 	}
 
 	subcmd := args[0]
-	target := args[1]
-	raw, err := readInput(target, stdin)
-	if err != nil {
-		writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
-		return 1
-	}
-
 	switch subcmd {
 	case "validate":
+		raw, err := readInput(args[1], stdin)
+		if err != nil {
+			writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
+			return 1
+		}
 		if _, err := score.DecodeJSON(raw); err != nil {
 			writeErr(stderr, err)
 			return 1
@@ -49,6 +55,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 
 	case "replay":
+		raw, err := readInput(args[1], stdin)
+		if err != nil {
+			writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
+			return 1
+		}
 		out, err := executeReplay(raw)
 		if err != nil {
 			writeErr(stderr, err)
@@ -58,12 +69,30 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 
 	case "compile-playback":
+		humanize := true
+		target := ""
+		for _, a := range args[1:] {
+			if a == "--no-humanize" {
+				humanize = false
+			} else {
+				target = a
+			}
+		}
+		if target == "" {
+			writeErr(stderr, score.NewDomainError(score.ErrInvalidTarget, "missing score path"))
+			return 1
+		}
+		raw, err := readInput(target, stdin)
+		if err != nil {
+			writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
+			return 1
+		}
 		s, err := score.DecodeJSON(raw)
 		if err != nil {
 			writeErr(stderr, err)
 			return 1
 		}
-		plan, err := playback.Compile(s, 0)
+		plan, err := (playback.DefaultPlaybackCompiler{}).Compile(s, 0, playback.CompileOptions{Humanize: humanize})
 		if err != nil {
 			writeErr(stderr, err)
 			return 1
@@ -74,6 +103,133 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		_, _ = fmt.Fprintln(stdout, string(encoded))
+		return 0
+
+	case "lint":
+		raw, err := readInput(args[1], stdin)
+		if err != nil {
+			writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
+			return 1
+		}
+		s, err := score.DecodeJSON(raw)
+		if err != nil {
+			writeErr(stderr, err)
+			return 1
+		}
+		diags := (lint.ChoralLinter{}).Analyze(s)
+		b, _ := json.Marshal(diags)
+		_, _ = fmt.Fprintln(stdout, string(b))
+		return 0
+
+	case "import-xml":
+		raw, err := readInput(args[1], stdin)
+		if err != nil {
+			writeErr(stderr, score.NewDomainError(score.ErrUnsupportedMusicXML, err.Error()))
+			return 1
+		}
+		res, err := (musicxml.MusicXMLCodec{}).Import(raw)
+		if err != nil {
+			writeErr(stderr, err)
+			return 1
+		}
+		b, _ := json.Marshal(res)
+		_, _ = fmt.Fprintln(stdout, string(b))
+		return 0
+
+	case "export-xml":
+		raw, err := readInput(args[1], stdin)
+		if err != nil {
+			writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
+			return 1
+		}
+		s, err := score.DecodeJSON(raw)
+		if err != nil {
+			writeErr(stderr, err)
+			return 1
+		}
+		xmlBytes, err := (musicxml.MusicXMLCodec{}).Export(s)
+		if err != nil {
+			writeErr(stderr, err)
+			return 1
+		}
+		_, _ = stdout.Write(xmlBytes)
+		return 0
+
+	case "encode-link":
+		params := score.RehearsalLinkParams{Mode: "rehearse", Focus: "all"}
+		target := ""
+		for _, a := range args[1:] {
+			switch {
+			case strings.HasPrefix(a, "--focus="):
+				params.Focus = strings.TrimPrefix(a, "--focus=")
+			case strings.HasPrefix(a, "--loop="):
+				lp := strings.TrimPrefix(a, "--loop=")
+				parts := strings.Split(lp, "-")
+				if len(parts) != 2 {
+					writeErr(stderr, score.NewDomainError(score.ErrInvalidTarget, "invalid --loop format"))
+					return 1
+				}
+				sb, e1 := strconv.Atoi(parts[0])
+				eb, e2 := strconv.Atoi(parts[1])
+				if e1 != nil || e2 != nil {
+					writeErr(stderr, score.NewDomainError(score.ErrInvalidTarget, "invalid --loop bounds"))
+					return 1
+				}
+				params.Loop = &score.RehearsalLoop{StartBar: sb, EndBar: eb}
+			case strings.HasPrefix(a, "--rate="):
+				var tmp score.RehearsalLinkParams
+				if err := json.Unmarshal([]byte(`{"rate":`+strings.TrimPrefix(a, "--rate=")+`}`), &tmp); err != nil {
+					writeErr(stderr, score.NewDomainError(score.ErrInvalidTempo, err.Error()))
+					return 1
+				}
+				params.RateBps = tmp.RateBps
+			default:
+				target = a
+			}
+		}
+		if target == "" {
+			writeErr(stderr, score.NewDomainError(score.ErrInvalidTarget, "missing score path"))
+			return 1
+		}
+		raw, err := readInput(target, stdin)
+		if err != nil {
+			writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
+			return 1
+		}
+		s, err := score.DecodeJSON(raw)
+		if err != nil {
+			writeErr(stderr, err)
+			return 1
+		}
+		res, err := (score.RehearsalLinkCodec{}).Encode(s, params)
+		if err != nil {
+			writeErr(stderr, err)
+			return 1
+		}
+		b, _ := json.Marshal(res)
+		_, _ = fmt.Fprintln(stdout, string(b))
+		return 0
+
+	case "decode-link":
+		arg := args[1]
+		var hashStr string
+		if strings.HasPrefix(arg, "#") || strings.HasPrefix(arg, "s=") {
+			hashStr = arg
+		} else {
+			raw, err := readInput(arg, stdin)
+			if err != nil {
+				writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
+				return 1
+			}
+			hashStr = string(raw)
+		}
+		res, err := (score.RehearsalLinkCodec{}).Decode(hashStr)
+		if err != nil {
+			writeErr(stderr, err)
+			return 1
+		}
+		b, _ := json.Marshal(res)
+		_, _ = fmt.Fprintln(stdout, string(b))
 		return 0
 
 	default:
@@ -89,6 +245,13 @@ func executeReplay(raw []byte) ([]byte, error) {
 	}
 
 	sess := session.New()
+	if script.Preset != "" {
+		var err error
+		sess, err = session.NewPreset(script.Preset)
+		if err != nil {
+			return nil, err
+		}
+	}
 	trimmedInit := string(script.InitialScore)
 	if len(trimmedInit) > 0 && trimmedInit != "null" {
 		if _, err := sess.LoadJSON(script.InitialScore); err != nil {
@@ -96,14 +259,30 @@ func executeReplay(raw []byte) ([]byte, error) {
 		}
 	}
 
+	parser := dsl.DslParser{}
 	for _, op := range script.Ops {
 		switch op.Op {
+		case "preset":
+			if _, err := sess.ResetPreset(op.Preset); err != nil {
+				return nil, err
+			}
 		case "dispatch":
 			cmd, err := score.UnmarshalCommand(op.Command)
 			if err != nil {
 				return nil, err
 			}
 			if _, err := sess.Dispatch(cmd); err != nil {
+				return nil, err
+			}
+		case "dsl":
+			if op.Dsl == nil {
+				return nil, score.NewDomainError(score.ErrDslSyntax, "missing dsl payload")
+			}
+			batch, err := parser.Parse(sess.Snapshot(), *op.Dsl)
+			if err != nil {
+				return nil, score.NewDomainError(score.ErrDslSyntax, err.Error())
+			}
+			if _, err := sess.Dispatch(batch); err != nil {
 				return nil, err
 			}
 		case "undo":

@@ -1,56 +1,50 @@
-import type { Command, PlayheadFrame } from "../../contracts";
-import type { CursorPosition } from "./cursor";
-import type { Rational } from "../../contracts";
-
-export type PlayStartTarget =
-  | { readonly kind: "zero" }
-  | { readonly kind: "paused"; readonly sec: number }
-  | { readonly kind: "event"; readonly eventId: string | null };
-
-export type DispatchOrigin =
-  | {
-      readonly kind: "insert";
-      readonly measureId: string;
-      readonly offset: Rational;
-      readonly duration: Rational;
-      readonly isGhostAppend: boolean;
-    }
-  | {
-      readonly kind: "delete-event";
-      readonly nextCursor: CursorPosition | null;
-      readonly targetMeasureId: string;
-      readonly targetVoiceId: string;
-      readonly targetOffset: Rational;
-      readonly deletedEventId: string;
-    }
-  | { readonly kind: "modify-event"; readonly eventId: string }
-  | { readonly kind: "append-measure"; readonly wasGhostEnd: boolean }
-  | { readonly kind: "delete-measure"; readonly deletedIndex: number }
-  | { readonly kind: "score-wide" }
-  | { readonly kind: "history"; readonly op: "undo" | "redo" };
+import type {
+  Command,
+  DslStripRequest,
+  EngraverLayoutMode,
+  EnsemblePreset,
+  LoopBracket,
+  MixState,
+  PartRole,
+  PlayheadFrame,
+  RehearsalLinkParams,
+  StagePosition,
+  TempoTrainerConfig,
+} from "../../contracts";
+import type { FocusScope } from "./actions";
 
 export type EditorEffect =
-  | { readonly type: "RenderScore" }
+  | { readonly type: "HydrateRehearsalLink"; readonly hash: string }
+  | { readonly type: "CreateEnsemblePreset"; readonly preset: EnsemblePreset }
+  | { readonly type: "LoadDemo" }
+  | { readonly type: "PickAndLoadJson" }
+  | { readonly type: "PickAndImportMusicXml" }
+  | { readonly type: "SaveJson" }
+  | { readonly type: "ExportMusicXml" }
+  | { readonly type: "EncodeAndCopyRehearsalLink"; readonly params: RehearsalLinkParams }
+  | { readonly type: "DispatchCommand"; readonly origin: "edit" | "chord-stack" | "preset"; readonly command: Command }
+  | { readonly type: "DispatchDslStrip"; readonly request: DslStripRequest; readonly advanceBar: boolean }
+  | { readonly type: "UndoCommand" }
+  | { readonly type: "RedoCommand" }
+  | { readonly type: "CompileAndHotSwapPlan" }
+  | { readonly type: "CoalescedRenderScore"; readonly layoutMode: EngraverLayoutMode }
   | { readonly type: "RenderOverlay" }
-  | { readonly type: "FocusCanvas" }
-  | { readonly type: "BlurActiveInput" }
-  | { readonly type: "SyncUnloadGuard"; readonly isDirty: boolean }
-  | { readonly type: "DispatchCommand"; readonly command: Command; readonly origin: DispatchOrigin }
-  | { readonly type: "DispatchUndo"; readonly origin: DispatchOrigin }
-  | { readonly type: "DispatchRedo"; readonly origin: DispatchOrigin }
-  | { readonly type: "ScrollEventIntoView"; readonly eventId: string }
+  | { readonly type: "UpdatePlayheadFastPath"; readonly frame: PlayheadFrame }
   | { readonly type: "SyncUnlockAudio" }
-  | { readonly type: "CompilePlanIfStale" }
-  | { readonly type: "StartPlayback"; readonly target: PlayStartTarget }
+  | { readonly type: "StartPlayback"; readonly fromSec: number }
   | { readonly type: "PausePlayback" }
   | { readonly type: "StopPlayback" }
-  | { readonly type: "UpdatePlayheadFastPath"; readonly frame: PlayheadFrame }
+  | { readonly type: "AuditionChord"; readonly pitches: readonly number[]; readonly partRole?: PartRole }
+  | { readonly type: "SyncSpotlightCssAttr"; readonly staffN: number | null }
+  | { readonly type: "SyncMixState"; readonly mixState: MixState }
+  | { readonly type: "SyncLoopBracket"; readonly loop: LoopBracket | null }
+  | { readonly type: "SyncTempoTrainer"; readonly config: TempoTrainerConfig }
+  | { readonly type: "SyncStagePosition"; readonly partId: string; readonly position: StagePosition }
+  | { readonly type: "SyncUnloadGuard"; readonly isDirty: boolean }
+  | { readonly type: "ClearLocationHash" }
+  | { readonly type: "FocusCanvas" }
+  | { readonly type: "FocusScopeElement"; readonly scope: Exclude<FocusScope, "Canvas">; readonly stripMode?: "note" | "lyric" }
+  | { readonly type: "ScrollEventIntoView"; readonly eventId: string }
   | { readonly type: "TriggerOverflowFlash"; readonly durationMs: number }
-  | { readonly type: "ExportAndDownloadJson" }
-  | { readonly type: "MarkClean" }
-  | { readonly type: "ConfirmDiscardAndOpen" }
-  | { readonly type: "PickAndLoadJson" }
-  | { readonly type: "ConfirmDiscardAndLoadDemo"; readonly slug: string }
-  | { readonly type: "LoadBundledDemo"; readonly slug: string }
   | { readonly type: "AnnouncePolite"; readonly message: string }
   | { readonly type: "AnnounceAssertive"; readonly message: string };

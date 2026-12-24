@@ -4,6 +4,8 @@ import {
   type RawEventGeometry,
   type RawMeasureGeometry,
   type RawPageGeometry,
+  type RawStaffGeometry,
+  type RawSystemGeometry,
 } from "../core/errors";
 import type { SvgGeometryExtractorPort } from "../core/ports";
 
@@ -14,6 +16,20 @@ interface SvgMatrixLike {
   readonly d: number;
   readonly e: number;
   readonly f: number;
+  multiply(other: SvgMatrixLike): SvgMatrixLike;
+}
+
+interface PageProjectionCache {
+  readonly rootCtmInv: SvgMatrixLike;
+  readonly pageMarginEl: Element | null;
+  readonly pageMarginToRoot: SvgMatrixLike | null;
+}
+
+interface SystemStaffBounds {
+  readonly staffTop: number;
+  readonly staffBottom: number;
+  leftX: number;
+  rightX: number;
 }
 
 function transformPoint(x: number, y: number, m: SvgMatrixLike): { x: number; y: number } {
@@ -27,13 +43,30 @@ function transformPoint(x: number, y: number, m: SvgMatrixLike): { x: number; y:
   };
 }
 
-function projectElementToRootViewBox(rootSvg: SVGSVGElement, el: SVGGraphicsElement): Rect {
-  const rootCtm = rootSvg.getScreenCTM();
-  const elCtm = el.getScreenCTM();
-  if (!rootCtm || !elCtm) {
-    throw new EngraverError("ErrVerovioRender", "Missing SVG screen CTM during hit-map extraction");
+function canUsePageMarginCache(el: Element, pageMarginEl: Element | null): boolean {
+  if (!pageMarginEl) return false;
+  let cur: Element | null = el;
+  while (cur !== null && cur !== pageMarginEl) {
+    if (cur.hasAttribute("transform")) {
+      return false;
+    }
+    cur = cur.parentElement;
   }
-  const toRoot = rootCtm.inverse().multiply(elCtm);
+  return cur === pageMarginEl;
+}
+
+function projectElement(el: SVGGraphicsElement, cache: PageProjectionCache): Rect {
+  let toRoot: SvgMatrixLike;
+  if (cache.pageMarginToRoot && canUsePageMarginCache(el, cache.pageMarginEl)) {
+    toRoot = cache.pageMarginToRoot;
+  } else {
+    const elCtm = el.getScreenCTM() as unknown as SvgMatrixLike | null;
+    if (!elCtm) {
+      throw new EngraverError("ErrVerovioRender", "Missing SVG screen CTM during hit-map extraction");
+    }
+    toRoot = cache.rootCtmInv.multiply(elCtm);
+  }
+
   const local = el.getBBox();
   const corners = [
     transformPoint(local.x, local.y, toRoot),
@@ -75,7 +108,7 @@ function parseViewBox(rootSvg: SVGSVGElement): { viewBox: string; width: number;
   return { viewBox: rawViewBox.trim(), width, height };
 }
 
-/** Browser SVG DOM CTM geometry extractor normalizing coordinates into each page's root viewBox. */
+/** Page-CTM-cached and per-staff-cached SVG DOM extractor normalizing into page root viewBox. */
 export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
   private host: HTMLDivElement | null = null;
 
@@ -97,59 +130,146 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
       host.style.width = `${width}px`;
       host.style.height = `${height}px`;
 
-      const systems = Array.from(rootSvg.querySelectorAll("g.system"));
-      const systemContainers: Element[] = systems.length > 0 ? systems : [rootSvg];
+      const cache = this.buildProjectionCache(rootSvg);
+      const systemEls = Array.from(rootSvg.querySelectorAll("g.system"));
+      const systemContainers: Element[] = systemEls.length > 0 ? systemEls : [rootSvg];
+
       const events: RawEventGeometry[] = [];
       const measures: RawMeasureGeometry[] = [];
+      const staves: RawStaffGeometry[] = [];
+      const systems: RawSystemGeometry[] = [];
 
       for (let sysOffset = 0; sysOffset < systemContainers.length; sysOffset++) {
         const systemEl = systemContainers[sysOffset]!;
         const systemIndex = startingSystemIndex + sysOffset;
+        const systemRect =
+          systemEl === rootSvg
+            ? { x: 0, y: 0, width, height }
+            : projectElement(systemEl as unknown as SVGGraphicsElement, cache);
+
+        const systemStaffBounds = new Map<number, SystemStaffBounds>();
         const measureEls = Array.from(systemEl.querySelectorAll("g.measure"));
+        let firstMeasureId = "";
+        let lastMeasureId = "";
 
         for (const measureEl of measureEls) {
           const measureId = measureEl.getAttribute("id");
           if (!measureId) continue;
 
-          const measureRect = projectElementToRootViewBox(
-            rootSvg,
-            measureEl as unknown as SVGGraphicsElement
-          );
-          const { staffTop, staffBottom } = this.extractStaffBounds(rootSvg, measureEl, measureRect);
-          const contentEndX = this.extractContentEndX(rootSvg, measureEl, measureRect);
+          if (!firstMeasureId) firstMeasureId = measureId;
+          lastMeasureId = measureId;
+
+          const measureRect = projectElement(measureEl as unknown as SVGGraphicsElement, cache);
+          const staffEls = Array.from(measureEl.querySelectorAll("g.staff"));
+          let measureStaffTop = Infinity;
+          let measureStaffBottom = -Infinity;
+          let minEventX = Infinity;
+
+          for (let sIdx = 0; sIdx < staffEls.length; sIdx++) {
+            const staffEl = staffEls[sIdx]!;
+            const attrN = Number(staffEl.getAttribute("data-n"));
+            const staffN = Number.isInteger(attrN) && attrN >= 1 ? attrN : sIdx + 1;
+
+            let cachedStaff = systemStaffBounds.get(staffN);
+            if (!cachedStaff) {
+              const bounds = this.extractStaffBounds(staffEl, measureRect, cache);
+              cachedStaff = {
+                staffTop: bounds.staffTop,
+                staffBottom: bounds.staffBottom,
+                leftX: measureRect.x,
+                rightX: measureRect.x + measureRect.width,
+              };
+              systemStaffBounds.set(staffN, cachedStaff);
+            } else {
+              if (measureRect.x < cachedStaff.leftX) cachedStaff.leftX = measureRect.x;
+              const measureRight = measureRect.x + measureRect.width;
+              if (measureRight > cachedStaff.rightX) cachedStaff.rightX = measureRight;
+            }
+
+            if (cachedStaff.staffTop < measureStaffTop) measureStaffTop = cachedStaff.staffTop;
+            if (cachedStaff.staffBottom > measureStaffBottom) measureStaffBottom = cachedStaff.staffBottom;
+
+            const layerEls = Array.from(staffEl.querySelectorAll("g.layer"));
+            const layerContainers = layerEls.length > 0 ? layerEls : [staffEl];
+
+            for (let lIdx = 0; lIdx < layerContainers.length; lIdx++) {
+              const layerEl = layerContainers[lIdx]!;
+              const attrLayerN = Number(layerEl.getAttribute("data-n"));
+              const layerN: 1 | 2 = attrLayerN === 2 || (attrLayerN !== 1 && lIdx === 1) ? 2 : 1;
+              const eventEls = Array.from(layerEl.querySelectorAll("[id].note, [id].rest, [id].mRest"));
+
+              for (const evEl of eventEls) {
+                const eventId = evEl.getAttribute("id");
+                if (!eventId) continue;
+
+                const bbox = projectElement(evEl as unknown as SVGGraphicsElement, cache);
+                if (bbox.x < minEventX) minEventX = bbox.x;
+                const { anchorX, noteheadCenterY } = this.extractEventAnchor(evEl, bbox, cache);
+
+                events.push({
+                  eventId,
+                  measureId,
+                  staffN,
+                  layerN,
+                  systemIndex,
+                  bbox,
+                  anchorX,
+                  noteheadCenterY,
+                  staffTop: cachedStaff.staffTop,
+                  staffBottom: cachedStaff.staffBottom,
+                });
+              }
+            }
+          }
+
+          if (!Number.isFinite(measureStaffTop) || !Number.isFinite(measureStaffBottom)) {
+            measureStaffTop = measureRect.y;
+            measureStaffBottom = measureRect.y + measureRect.height;
+          }
+
+          const mNumEl = measureEl.querySelector("g.mNum");
+          let mNumBBox: Rect | null = null;
+          if (mNumEl) {
+            const candidate = projectElement(mNumEl as unknown as SVGGraphicsElement, cache);
+            if (candidate.width > 0 && candidate.height > 0) {
+              mNumBBox = candidate;
+            }
+          }
+
+          const contentStartX = Number.isFinite(minEventX) ? minEventX : measureRect.x;
+          const contentEndX = this.extractContentEndX(measureEl, measureRect, cache);
 
           measures.push({
             measureId,
             systemIndex,
             bbox: measureRect,
+            contentStartX,
             contentEndX,
-            staffTop,
-            staffBottom,
+            mNumBBox,
+            staffTop: measureStaffTop,
+            staffBottom: measureStaffBottom,
           });
+        }
 
-          const eventEls = Array.from(
-            measureEl.querySelectorAll("[id].note, [id].rest, [id].mRest")
-          );
-          for (const evEl of eventEls) {
-            const eventId = evEl.getAttribute("id");
-            if (!eventId) continue;
+        const sortedStaffEntries = Array.from(systemStaffBounds.entries()).sort(([a], [b]) => a - b);
+        for (const [staffN, bounds] of sortedStaffEntries) {
+          staves.push({
+            staffN,
+            systemIndex,
+            staffTop: bounds.staffTop,
+            staffBottom: bounds.staffBottom,
+            leftX: bounds.leftX,
+            rightX: bounds.rightX,
+          });
+        }
 
-            const bbox = projectElementToRootViewBox(
-              rootSvg,
-              evEl as unknown as SVGGraphicsElement
-            );
-            const anchorX = this.extractAnchorX(rootSvg, evEl, bbox);
-
-            events.push({
-              eventId,
-              measureId,
-              systemIndex,
-              bbox,
-              anchorX,
-              staffTop,
-              staffBottom,
-            });
-          }
+        if (firstMeasureId && lastMeasureId) {
+          systems.push({
+            systemIndex,
+            bbox: systemRect,
+            firstMeasureId,
+            lastMeasureId,
+          });
         }
       }
 
@@ -162,6 +282,8 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
         systemCount: systemContainers.length,
         events,
         measures,
+        staves,
+        systems,
       };
     } finally {
       host.replaceChildren();
@@ -173,6 +295,23 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
       this.host.remove();
       this.host = null;
     }
+  }
+
+  private buildProjectionCache(rootSvg: SVGSVGElement): PageProjectionCache {
+    const rootCtm = rootSvg.getScreenCTM();
+    if (!rootCtm) {
+      throw new EngraverError("ErrVerovioRender", "Missing root SVG screen CTM during hit-map extraction");
+    }
+    const rootCtmInv = rootCtm.inverse() as unknown as SvgMatrixLike;
+    const pageMarginEl = rootSvg.querySelector("g.page-margin");
+    let pageMarginToRoot: SvgMatrixLike | null = null;
+    if (pageMarginEl) {
+      const marginCtm = (pageMarginEl as unknown as SVGGraphicsElement).getScreenCTM() as unknown as SvgMatrixLike | null;
+      if (marginCtm) {
+        pageMarginToRoot = rootCtmInv.multiply(marginCtm);
+      }
+    }
+    return { rootCtmInv, pageMarginEl, pageMarginToRoot };
   }
 
   private ensureHost(): HTMLDivElement {
@@ -196,27 +335,16 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
   }
 
   private extractStaffBounds(
-    rootSvg: SVGSVGElement,
-    measureEl: Element,
-    measureRect: Rect
+    staffEl: Element,
+    measureRect: Rect,
+    cache: PageProjectionCache
   ): { staffTop: number; staffBottom: number } {
-    const staffEl = measureEl.querySelector("g.staff");
-    if (!staffEl) {
-      return { staffTop: measureRect.y, staffBottom: measureRect.y + measureRect.height };
-    }
-
-    const staffRect = projectElementToRootViewBox(
-      rootSvg,
-      staffEl as unknown as SVGGraphicsElement
-    );
+    const staffRect = projectElement(staffEl as unknown as SVGGraphicsElement, cache);
     const lineYs: number[] = [];
 
     for (const child of Array.from(staffEl.children)) {
       if (child.tagName.toLowerCase() !== "path") continue;
-      const lineRect = projectElementToRootViewBox(
-        rootSvg,
-        child as unknown as SVGGraphicsElement
-      );
+      const lineRect = projectElement(child as unknown as SVGGraphicsElement, cache);
       if (lineRect.width > 0.5 * staffRect.width && lineRect.height <= 0.15 * staffRect.height) {
         lineYs.push(lineRect.y + lineRect.height / 2);
       }
@@ -229,16 +357,23 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
       };
     }
 
+    if (staffRect.height > 0) {
+      return {
+        staffTop: staffRect.y,
+        staffBottom: staffRect.y + staffRect.height,
+      };
+    }
+
     return {
-      staffTop: staffRect.y,
-      staffBottom: staffRect.y + staffRect.height,
+      staffTop: measureRect.y,
+      staffBottom: measureRect.y + measureRect.height,
     };
   }
 
   private extractContentEndX(
-    rootSvg: SVGSVGElement,
     measureEl: Element,
-    measureRect: Rect
+    measureRect: Rect,
+    cache: PageProjectionCache
   ): number {
     const barLines = Array.from(measureEl.querySelectorAll("g.barLine"));
     if (barLines.length === 0) {
@@ -246,7 +381,7 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
     }
     let maxBarX = -Infinity;
     for (const barLine of barLines) {
-      const rect = projectElementToRootViewBox(rootSvg, barLine as unknown as SVGGraphicsElement);
+      const rect = projectElement(barLine as unknown as SVGGraphicsElement, cache);
       const centerX = rect.x + rect.width / 2;
       if (centerX > maxBarX) {
         maxBarX = centerX;
@@ -255,19 +390,26 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
     return Number.isFinite(maxBarX) ? maxBarX : measureRect.x + measureRect.width;
   }
 
-  private extractAnchorX(rootSvg: SVGSVGElement, evEl: Element, fallbackBBox: Rect): number {
+  private extractEventAnchor(
+    evEl: Element,
+    fallbackBBox: Rect,
+    cache: PageProjectionCache
+  ): { anchorX: number; noteheadCenterY: number } {
     if (evEl.classList.contains("note")) {
       const notehead = evEl.querySelector(".notehead");
       if (notehead) {
-        const nhRect = projectElementToRootViewBox(
-          rootSvg,
-          notehead as unknown as SVGGraphicsElement
-        );
-        if (nhRect.width > 0) {
-          return nhRect.x + nhRect.width / 2;
+        const nhRect = projectElement(notehead as unknown as SVGGraphicsElement, cache);
+        if (nhRect.width > 0 && nhRect.height > 0) {
+          return {
+            anchorX: nhRect.x + nhRect.width / 2,
+            noteheadCenterY: nhRect.y + nhRect.height / 2,
+          };
         }
       }
     }
-    return fallbackBBox.x + fallbackBBox.width / 2;
+    return {
+      anchorX: fallbackBBox.x + fallbackBBox.width / 2,
+      noteheadCenterY: fallbackBBox.y + fallbackBBox.height / 2,
+    };
   }
 }

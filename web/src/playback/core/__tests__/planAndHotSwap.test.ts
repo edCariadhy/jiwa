@@ -1,0 +1,358 @@
+import { describe, expect, it } from "vitest";
+import type {
+  MeasureSpan,
+  PlaybackPlan,
+  PlayheadSpan,
+  TimedEvent,
+} from "../../../contracts/playback";
+import { PlaybackDomainError } from "../errors";
+import { DEFAULT_HOT_SWAP_RECONCILER, SustainingVoiceLedger } from "../hotSwap";
+import { DEFAULT_LOOKAHEAD_WINDOW_POLICY, PlayheadCursor } from "../policies";
+import { ValidatedPlaybackPlan } from "../validatedPlan";
+
+function makeSatbFourBarPlan(revision = 1, bpm = 96): PlaybackPlan {
+  // 4/4 at 96 BPM -> 1/4 = 0.625s, 1 bar = 2.500s, 4 bars = 10.000s
+  const beatSec = 60 / bpm;
+  const barSec = beatSec * 4;
+  const parts = [
+    { partId: "p_s", staffId: "s_s", pitch: 67 },
+    { partId: "p_a", staffId: "s_a", pitch: 63 },
+    { partId: "p_t", staffId: "s_t", pitch: 58 },
+    { partId: "p_b", staffId: "s_b", pitch: 51 },
+  ];
+
+  const measureSpans: MeasureSpan[] = [0, 1, 2, 3].map((idx) => ({
+    measureId: `m_${idx + 1}`,
+    measureIndex: idx,
+    measureNumber: idx + 1,
+    startBeat: { num: idx, den: 1 },
+    durationBeat: { num: 1, den: 1 },
+    startSec: idx * barSec,
+    durationSec: barSec,
+    beatDurationSec: beatSec,
+  }));
+
+  const events: TimedEvent[] = [];
+  const playheadSpans: PlayheadSpan[] = [];
+
+  for (let bar = 0; bar < 4; bar++) {
+    const barStart = bar * barSec;
+    for (const part of parts) {
+      // Bar 4 Tenor coalesced dotted-half tie (2 PlayheadSpans -> 1 TimedEvent 1.875s)
+      if (bar === 3 && part.partId === "p_t") {
+        events.push({
+          eventId: `e_${part.partId}_4_1`,
+          tiedEventIds: [`e_${part.partId}_4_1`, `e_${part.partId}_4_2`],
+          partId: part.partId,
+          staffId: part.staffId,
+          voiceSlot: 0,
+          measureId: "m_4",
+          instrument: "vocal",
+          startBeat: { num: 3, den: 1 },
+          durationBeat: { num: 3, den: 4 },
+          startSec: barStart,
+          durationSec: beatSec * 3,
+          timingOffsetUs: 1500,
+          midiPitch: 58,
+          velocity: 86,
+          endVelocity: 102,
+        });
+        playheadSpans.push(
+          {
+            eventId: `e_${part.partId}_4_1`,
+            partId: part.partId,
+            staffId: part.staffId,
+            measureId: "m_4",
+            startBeat: { num: 3, den: 1 },
+            durationBeat: { num: 1, den: 2 },
+            startSec: barStart,
+            durationSec: beatSec * 2,
+          },
+          {
+            eventId: `e_${part.partId}_4_2`,
+            tiedFromId: `e_${part.partId}_4_1`,
+            partId: part.partId,
+            staffId: part.staffId,
+            measureId: "m_4",
+            startBeat: { num: 7, den: 2 },
+            durationBeat: { num: 1, den: 4 },
+            startSec: barStart + beatSec * 2,
+            durationSec: beatSec,
+          },
+          {
+            eventId: `e_${part.partId}_4_3`,
+            partId: part.partId,
+            staffId: part.staffId,
+            measureId: "m_4",
+            startBeat: { num: 15, den: 4 },
+            durationBeat: { num: 1, den: 4 },
+            startSec: barStart + beatSec * 3,
+            durationSec: beatSec,
+          }
+        );
+        continue;
+      }
+
+      events.push({
+        eventId: `e_${part.partId}_${bar + 1}_1`,
+        partId: part.partId,
+        staffId: part.staffId,
+        voiceSlot: 0,
+        measureId: `m_${bar + 1}`,
+        instrument: "vocal",
+        startBeat: { num: bar, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: barStart,
+        durationSec: barSec,
+        timingOffsetUs: bar === 0 ? -3000 : 2000,
+        midiPitch: part.pitch,
+        velocity: 80,
+        endVelocity: bar === 1 ? 102 : 80,
+      });
+
+      playheadSpans.push({
+        eventId: `e_${part.partId}_${bar + 1}_1`,
+        partId: part.partId,
+        staffId: part.staffId,
+        measureId: `m_${bar + 1}`,
+        startBeat: { num: bar, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: barStart,
+        durationSec: barSec,
+      });
+    }
+  }
+
+  events.sort((a, b) => a.startSec - b.startSec);
+
+  return {
+    scoreRevision: revision,
+    tempoBpm: bpm,
+    totalDurationBeat: { num: 4, den: 1 },
+    totalDurationSec: barSec * 4,
+    events,
+    playheadSpans,
+    measureSpans,
+  };
+}
+
+describe("ValidatedPlaybackPlan (v2.0 multi-part)", () => {
+  it("validates 4-bar SATB plan with coalesced tie, all-rest score, and resolves multi-staff frames", () => {
+    const valid = ValidatedPlaybackPlan.fromDTO(makeSatbFourBarPlan(1, 96));
+    expect(valid.totalDurationSec).toBeCloseTo(10.0, 6);
+    expect(valid.partProfiles().map((p) => p.role)).toEqual(["soprano", "alto", "tenor", "bass"]);
+
+    // Resolve frame in Bar 4 beat 3 (8.75s -> inside Tenor's tied continuation span e_p_t_4_2)
+    const r = valid.resolveFrameAt(8.85, 7500, 0, {}, "p_t");
+    expect(r.frame.activeMeasureId).toBe("m_4");
+    expect(r.frame.effectiveRateBps).toBe(7500);
+    expect(r.frame.activeEventIdsByStaff).toEqual({
+      s_s: "e_p_s_4_1",
+      s_a: "e_p_a_4_1",
+      s_t: "e_p_t_4_2",
+      s_b: "e_p_b_4_1",
+    });
+    expect(r.frame.activeEventId).toBe("e_p_t_4_2");
+
+    // All-rest score (events: []) is valid
+    const allRest = ValidatedPlaybackPlan.fromDTO({
+      scoreRevision: 2,
+      tempoBpm: 96,
+      totalDurationBeat: { num: 1, den: 1 },
+      totalDurationSec: 2.5,
+      events: [],
+      playheadSpans: [
+        {
+          eventId: "r_1",
+          partId: "p_s",
+          staffId: "s_s",
+          measureId: "m_1",
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+        },
+      ],
+      measureSpans: [
+        {
+          measureId: "m_1",
+          measureIndex: 0,
+          measureNumber: 1,
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+          beatDurationSec: 0.625,
+        },
+      ],
+    });
+    expect(allRest.events).toHaveLength(0);
+    expect(allRest.isEmpty()).toBe(false);
+  });
+
+  it("rejects gapped MeasureSpans, gapped PlayheadSpans, out-of-range MIDI, and invalid humanize offsets", () => {
+    const base = makeSatbFourBarPlan();
+
+    const badPlans: PlaybackPlan[] = [
+      {
+        ...base,
+        measureSpans: [
+          ...base.measureSpans.slice(0, 3),
+          { ...base.measureSpans[3]!, startSec: 7.6 },
+        ],
+      },
+      {
+        ...base,
+        playheadSpans: base.playheadSpans.filter((s) => s.eventId !== "e_p_t_4_2"),
+      },
+      {
+        ...base,
+        events: [{ ...base.events[0]!, midiPitch: 20 }, ...base.events.slice(1)],
+      },
+      {
+        ...base,
+        events: [{ ...base.events[0]!, timingOffsetUs: 6001 }, ...base.events.slice(1)],
+      },
+    ];
+
+    for (const bad of badPlans) {
+      expect(() => ValidatedPlaybackPlan.fromDTO(bad)).toThrowError(PlaybackDomainError);
+    }
+  });
+
+  it("computes exact beat boundaries across 4/4, 6/8, and asymmetric bars", () => {
+    const valid = ValidatedPlaybackPlan.fromDTO(makeSatbFourBarPlan(1, 96)); // beat = 0.625s
+    expect(valid.findNextBeatBoundary(0.0)).toBeCloseTo(0.0, 6);
+    expect(valid.findNextBeatBoundary(0.01)).toBeCloseTo(0.625, 6);
+    expect(valid.findNextBeatBoundary(2.49)).toBeCloseTo(2.5, 6);
+    expect(valid.findNextBeatBoundary(10.0)).toBeCloseTo(10.0, 6);
+  });
+});
+
+describe("HotSwapReconciler & LookaheadWindowPolicy", () => {
+  it("keeps unchanged sustaining voices and fades removed, pitch-changed, or shortened voices", () => {
+    const base = makeSatbFourBarPlan(1, 96);
+    const nextDto = makeSatbFourBarPlan(2, 96);
+    // Change Alto bar 1 pitch from 63 -> 65; leave Soprano (67), Tenor (58), Bass (51) untouched
+    const modifiedEvents = nextDto.events.map((ev) =>
+      ev.eventId === "e_p_a_1_1" ? { ...ev, midiPitch: 65 } : ev
+    );
+    const nextPlan = ValidatedPlaybackPlan.fromDTO({ ...nextDto, events: modifiedEvents });
+
+    const ledger = SustainingVoiceLedger.empty().record([
+      {
+        voiceId: "v_s",
+        eventId: "e_p_s_1_1",
+        partId: "p_s",
+        staffId: "s_s",
+        voiceSlot: 0,
+        instrument: "vocal",
+        midiPitch: 67,
+        startSongSec: 0,
+        endSongSec: 2.5,
+        audioStartSec: 10.0,
+        audioEndSec: 12.5,
+      },
+      {
+        voiceId: "v_a",
+        eventId: "e_p_a_1_1",
+        partId: "p_a",
+        staffId: "s_a",
+        voiceSlot: 0,
+        instrument: "vocal",
+        midiPitch: 63,
+        startSongSec: 0,
+        endSongSec: 2.5,
+        audioStartSec: 10.0,
+        audioEndSec: 12.5,
+      },
+    ]);
+
+    const rec = DEFAULT_HOT_SWAP_RECONCILER.reconcile(ledger, nextPlan, 0.625, 0.625, 10.625, false);
+    expect(rec.keepIds.has("v_s")).toBe(true);
+    expect(rec.fadeOutIds).toEqual(["v_a"]);
+  });
+
+  it("validates overlapping 2-voice staff PlayheadSpans and preserves canonical part order when Soprano rests on Bar 1", () => {
+    // 2-voice Piano RH staff + Soprano resting on Bar 1 (generic p_1..p_4 IDs)
+    const twoVoicePlan = ValidatedPlaybackPlan.fromDTO({
+      scoreRevision: 10,
+      tempoBpm: 96,
+      totalDurationBeat: { num: 2, den: 1 },
+      totalDurationSec: 5.0,
+      measureSpans: [
+        {
+          measureId: "m_1",
+          measureIndex: 0,
+          measureNumber: 1,
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+          beatDurationSec: 0.625,
+        },
+        {
+          measureId: "m_2",
+          measureIndex: 1,
+          measureNumber: 2,
+          startBeat: { num: 1, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 2.5,
+          durationSec: 2.5,
+          beatDurationSec: 0.625,
+        },
+      ],
+      playheadSpans: [
+        // Canonical part order: p_1 (Soprano rests in m_1), p_2 (Alto), p_3 (Tenor), p_4 (Bass), p_5 (Piano 2-voice)
+        { eventId: "r_1_1", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5 },
+        { eventId: "e_1_2", partId: "p_1", staffId: "s_1", measureId: "m_2", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 2.5, durationSec: 2.5 },
+        { eventId: "e_2_1", partId: "p_2", staffId: "s_2", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5 },
+        { eventId: "e_2_2", partId: "p_2", staffId: "s_2", measureId: "m_2", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 2.5, durationSec: 2.5 },
+        { eventId: "e_3_1", partId: "p_3", staffId: "s_3", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5 },
+        { eventId: "e_3_2", partId: "p_3", staffId: "s_3", measureId: "m_2", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 2.5, durationSec: 2.5 },
+        { eventId: "e_4_1", partId: "p_4", staffId: "s_4", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5 },
+        { eventId: "e_4_2", partId: "p_4", staffId: "s_4", measureId: "m_2", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 2.5, durationSec: 2.5 },
+        // Piano RH (s_5): Voice 1 half+half in m_1, Voice 2 whole note overlapping [0..2.5s]
+        { eventId: "e_p_v1_1", partId: "p_5", staffId: "s_5", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 2 }, startSec: 0, durationSec: 1.25 },
+        { eventId: "e_p_v1_2", partId: "p_5", staffId: "s_5", measureId: "m_1", startBeat: { num: 1, den: 2 }, durationBeat: { num: 1, den: 2 }, startSec: 1.25, durationSec: 1.25 },
+        { eventId: "e_p_v2_1", partId: "p_5", staffId: "s_5", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5 },
+        { eventId: "e_p_v1_3", partId: "p_5", staffId: "s_5", measureId: "m_2", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 2.5, durationSec: 2.5 },
+      ],
+      events: [
+        // Sorted by startSec: p_2, p_3, p_4, p_5 start at 0s; p_1 starts at 2.5s
+        { eventId: "e_2_1", partId: "p_2", staffId: "s_2", voiceSlot: 0, measureId: "m_1", instrument: "vocal", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5, timingOffsetUs: 0, midiPitch: 63, velocity: 86, endVelocity: 86 },
+        { eventId: "e_3_1", partId: "p_3", staffId: "s_3", voiceSlot: 0, measureId: "m_1", instrument: "vocal", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5, timingOffsetUs: 0, midiPitch: 58, velocity: 86, endVelocity: 86 },
+        { eventId: "e_4_1", partId: "p_4", staffId: "s_4", voiceSlot: 0, measureId: "m_1", instrument: "vocal", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5, timingOffsetUs: 0, midiPitch: 51, velocity: 86, endVelocity: 86 },
+        { eventId: "e_p_v1_1", partId: "p_5", staffId: "s_5", voiceSlot: 0, measureId: "m_1", instrument: "piano", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 2 }, startSec: 0, durationSec: 1.25, timingOffsetUs: 0, midiPitch: 72, velocity: 86, endVelocity: 86 },
+        { eventId: "e_p_v2_1", partId: "p_5", staffId: "s_5", voiceSlot: 1, measureId: "m_1", instrument: "piano", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5, timingOffsetUs: 0, midiPitch: 60, velocity: 86, endVelocity: 86 },
+        { eventId: "e_1_2", partId: "p_1", staffId: "s_1", voiceSlot: 0, measureId: "m_2", instrument: "vocal", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 2.5, durationSec: 2.5, timingOffsetUs: 0, midiPitch: 67, velocity: 86, endVelocity: 86 },
+      ],
+    });
+
+    // Primary Voice-1 timeline resolved accurately on 2-voice staff s_5
+    expect(twoVoicePlan.resolveFrameAt(1.5, 10000).frame.activeEventIdsByStaff.s_5).toBe("e_p_v1_2");
+
+    // Canonical SATB + Piano part roles preserved even though p_1 rested in m_1
+    expect(twoVoicePlan.partProfiles().map((p) => `${p.partId}:${p.role}`)).toEqual([
+      "p_1:soprano",
+      "p_2:alto",
+      "p_3:tenor",
+      "p_4:bass",
+      "p_5:piano",
+    ]);
+  });
+
+  it("applies humanization (clamped >= 0s), rate scaling, and horizon capping in LookaheadWindowPolicy", () => {
+    const plan = ValidatedPlaybackPlan.fromDTO(makeSatbFourBarPlan(1, 96));
+    const cursor = PlayheadCursor.initial(7500).anchorAt(0, 10.0, 7500, 0);
+
+    // At 75% (0.75x), 0.1s wall lookahead covers 0.075s song time -> collects bar 1 (startSec=0) only
+    const col = DEFAULT_LOOKAHEAD_WINDOW_POLICY.collectDueNotes(plan, cursor, 10.0, 0.1, 2.5);
+    expect(col.commands).toHaveLength(4);
+    const sopCmd = col.commands.find((c) => c.partId === "p_s")!;
+    // Bar 1 has timingOffsetUs = -3000 -> clamped at 0s -> audioStartSec = 10.0
+    expect(sopCmd.audioStartSec).toBeCloseTo(10.0, 6);
+    // Bar 1 duration 2.5s / 0.75 = 3.333333s
+    expect(sopCmd.durationSec).toBeCloseTo(2.5 / 0.75, 5);
+  });
+});

@@ -1,0 +1,95 @@
+{
+  "fixtureId": "shadow-rhythm-and-auto-tie",
+  "linkedAC": ["AC-3", "AC-8"],
+  "description": "Golden Fixture #2: Atomic Flow Auto-Tie across barlines with 1-step Undo, randomized dangling-span cleanup, and Homophonic Shadow Rhythm projection + passing-tone override.",
+  "flowAutoTie": {
+    "setup": {
+      "ensemblePreset": "Single Melody",
+      "timeSignature": { "beats": 4, "beatType": 4 },
+      "initialMeasures": 2
+    },
+    "command": {
+      "type": "PutEventCommand",
+      "autoTie": true,
+      "measureIndex": 0,
+      "offset": { "num": 3, "den": 4 },
+      "duration": { "num": 1, "den": 2 },
+      "pitch": { "step": "G", "alter": 0, "octave": 4 }
+    },
+    "expectedAfterApply": {
+      "undoDepthDelta": 1,
+      "bar0": {
+        "effectiveCapacity": { "num": 1, "den": 1 },
+        "lastEvent": { "kind": "note", "pitch": "G4", "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 }, "tieStart": true }
+      },
+      "bar1": {
+        "effectiveCapacity": { "num": 1, "den": 1 },
+        "firstEvent": { "kind": "note", "pitch": "G4", "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 4 }, "tieStop": true, "forbidLyrics": true }
+      },
+      "tieSpansCount": 1
+    },
+    "expectedAfterSingleUndo": {
+      "byteIdenticalToInitial": true,
+      "tieSpansCount": 0
+    }
+  },
+  "danglingSpanCleanup": {
+    "propertyTestMinIterations": 500,
+    "mutations": [
+      "deleteEndpointEvent",
+      "overwriteEndpointWithRest",
+      "resizeEndpointDuration",
+      "changeTiedNotePitch",
+      "deleteMeasure",
+      "insertMeasure"
+    ],
+    "invariants": {
+      "danglingSpanEndpoints": 0,
+      "scoreValidatePasses": true
+    }
+  },
+  "shadowRhythm": {
+    "setup": {
+      "ensemblePreset": "SATB Choir",
+      "keySignature": { "fifths": -3, "mode": "major" },
+      "timeSignature": { "beats": 4, "beatType": 4 },
+      "initialMeasures": 4,
+      "sopranoBar1": [
+        { "pitch": "G4", "duration": { "num": 1, "den": 2 } },
+        { "pitch": "G4", "duration": { "num": 1, "den": 4 } },
+        { "pitch": "F4", "duration": { "num": 1, "den": 4 } }
+      ]
+    },
+    "steps": [
+      {
+        "action": "focusAltoBar1Beat1RestInNoteEntry",
+        "expectedShadowStems": [
+          { "offset": { "num": 0, "den": 1 }, "duration": { "num": 1, "den": 2 }, "activeSlotOpacity": 0.55 },
+          { "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 4 }, "guideOpacity": 0.30 },
+          { "offset": { "num": 3, "den": 4 }, "duration": { "num": 1, "den": 4 }, "guideOpacity": 0.30 }
+        ]
+      },
+      {
+        "action": "pressPitchKey",
+        "key": "E",
+        "expectedAdoptedDuration": { "num": 1, "den": 2 },
+        "expectedPitch": "Eb4"
+      },
+      {
+        "action": "overrideDurationAndEnterPassingTones",
+        "keys": ["4", "D", "C"],
+        "expectedEvents": [
+          { "offset": { "num": 1, "den": 2 }, "duration": { "num": 1, "den": 8 }, "pitch": "D4" },
+          { "offset": { "num": 5, "den": 8 }, "duration": { "num": 1, "den": 8 }, "pitch": "C4" }
+        ]
+      },
+      {
+        "action": "pressPitchKeyAtBeat4AlignedWithSoprano",
+        "key": "D",
+        "expectedShadowResumed": true,
+        "expectedAdoptedDuration": { "num": 1, "den": 4 },
+        "expectedPitch": "D4"
+      }
+    ]
+  }
+}

@@ -1,0 +1,227 @@
+package lint_test
+
+import (
+	"testing"
+
+	"github.com/jiwa/jiwa/pkg/core/lint"
+	"github.com/jiwa/jiwa/pkg/core/measure"
+	"github.com/jiwa/jiwa/pkg/core/note"
+	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/core/session"
+)
+
+func putSATBNotes(t *testing.T, sess *session.Session, partIdx int, notes []struct {
+	pitch note.Pitch
+	dur   measure.Fraction
+}) []string {
+	t.Helper()
+	var ids []string
+	off := measure.MustFraction(0, 1)
+	snap := sess.Snapshot()
+	mID := snap.MeasureMap[0].MeasureID
+	vID := score.NodeID(snap.Parts[partIdx].Staves[0].Measures[0].Voices[0].VoiceID)
+	for _, n := range notes {
+		p := n.pitch
+		res, err := sess.Dispatch(score.PutEventCommand{
+			MeasureID: mID, VoiceID: vID, Offset: off,
+			Kind: note.KindNote, Duration: n.dur, Pitch: &p,
+		})
+		if err != nil {
+			t.Fatalf("PutEvent part %d failed: %v", partIdx, err)
+		}
+		ids = append(ids, res.CreatedEventID)
+		off, _ = off.Add(n.dur)
+	}
+	return ids
+}
+
+func TestChoralLinterPositiveAndNegativeVectors(t *testing.T) {
+	linter := lint.ChoralLinter{}
+	q := measure.MustFraction(1, 4)
+
+	t.Run("positive tessitura and strain vectors", func(t *testing.T) {
+		cases := []struct {
+			name string
+			part int
+			p    note.Pitch
+			dur  measure.Fraction
+			want lint.LintCode
+		}{
+			{"tenor_too_high", 2, note.Pitch{Step: note.StepA, Octave: 4}, q, lint.CodeTessituraHigh},
+			{"alto_too_low", 1, note.Pitch{Step: note.StepF, Alter: 1, Octave: 3}, q, lint.CodeTessituraLow},
+			{"soprano_too_high", 0, note.Pitch{Step: note.StepA, Octave: 5}, q, lint.CodeTessituraHigh},
+			{"bass_too_low", 3, note.Pitch{Step: note.StepE, Octave: 2}, q, lint.CodeTessituraLow},
+			{"tenor_sustained_g4", 2, note.Pitch{Step: note.StepG, Octave: 4}, measure.MustFraction(3, 4), lint.CodeTessituraStrain},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				s, _ := score.NewPreset(score.PresetSATBChoir, score.Config{Measures: 1})
+				sess := session.NewFromScore(s)
+				ids := putSATBNotes(t, sess, tc.part, []struct {
+					pitch note.Pitch
+					dur   measure.Fraction
+				}{{tc.p, tc.dur}})
+				diags := linter.Analyze(sess.Snapshot())
+				if len(diags) != 1 || diags[0].Code != tc.want || diags[0].EventIDs[0] != ids[0] {
+					t.Fatalf("expected 1 %s anchored on %s, got %+v", tc.want, ids[0], diags)
+				}
+			})
+		}
+	})
+
+	t.Run("tied sustained strain deduplicated on head eventId", func(t *testing.T) {
+		s, _ := score.NewPreset(score.PresetSATBChoir, score.Config{Measures: 2})
+		sess := session.NewFromScore(s)
+		m0 := s.MeasureMap[0].MeasureID
+		v0 := score.NodeID(s.Parts[2].Staves[0].Measures[0].Voices[0].VoiceID)
+		g4 := note.Pitch{Step: note.StepG, Octave: 4}
+		res, err := sess.Dispatch(score.PutEventCommand{
+			MeasureID: m0, VoiceID: v0, Offset: measure.MustFraction(1, 2),
+			Kind: note.KindNote, Duration: measure.MustFraction(3, 4), Pitch: &g4, AutoTie: true,
+		})
+		if err != nil {
+			t.Fatalf("AutoTie failed: %v", err)
+		}
+		diags := linter.Analyze(sess.Snapshot())
+		if len(diags) != 1 || diags[0].Code != lint.CodeTessituraStrain || diags[0].EventIDs[0] != res.CreatedEventID {
+			t.Fatalf("expected 1 deduplicated TESSITURA_STRAIN on %s, got %+v", res.CreatedEventID, diags)
+		}
+	})
+
+	t.Run("parallel fifths, octaves, and voice crossing", func(t *testing.T) {
+		s, _ := score.NewPreset(score.PresetSATBChoir, score.Config{Measures: 1})
+		sess := session.NewFromScore(s)
+		putSATBNotes(t, sess, 0, []struct {
+			pitch note.Pitch
+			dur   measure.Fraction
+		}{{note.Pitch{Step: note.StepG, Octave: 4}, q}, {note.Pitch{Step: note.StepA, Octave: 4}, q}})
+		putSATBNotes(t, sess, 3, []struct {
+			pitch note.Pitch
+			dur   measure.Fraction
+		}{{note.Pitch{Step: note.StepC, Octave: 3}, q}, {note.Pitch{Step: note.StepD, Octave: 3}, q}})
+		diags := linter.Analyze(sess.Snapshot())
+		if len(diags) != 1 || diags[0].Code != lint.CodeParallelFifth {
+			t.Fatalf("expected 1 PARALLEL_FIFTH, got %+v", diags)
+		}
+
+		s2, _ := score.NewPreset(score.PresetSATBChoir, score.Config{Measures: 1})
+		sess2 := session.NewFromScore(s2)
+		putSATBNotes(t, sess2, 1, []struct {
+			pitch note.Pitch
+			dur   measure.Fraction
+		}{{note.Pitch{Step: note.StepE, Octave: 4}, q}, {note.Pitch{Step: note.StepF, Octave: 4}, q}})
+		putSATBNotes(t, sess2, 2, []struct {
+			pitch note.Pitch
+			dur   measure.Fraction
+		}{{note.Pitch{Step: note.StepE, Octave: 3}, q}, {note.Pitch{Step: note.StepF, Octave: 3}, q}})
+		diags2 := linter.Analyze(sess2.Snapshot())
+		if len(diags2) != 1 || diags2[0].Code != lint.CodeParallelOctave {
+			t.Fatalf("expected 1 PARALLEL_OCTAVE, got %+v", diags2)
+		}
+
+		s3, _ := score.NewPreset(score.PresetSATBChoir, score.Config{Measures: 1})
+		sess3 := session.NewFromScore(s3)
+		putSATBNotes(t, sess3, 0, []struct {
+			pitch note.Pitch
+			dur   measure.Fraction
+		}{{note.Pitch{Step: note.StepD, Octave: 4}, q}})
+		putSATBNotes(t, sess3, 1, []struct {
+			pitch note.Pitch
+			dur   measure.Fraction
+		}{{note.Pitch{Step: note.StepF, Octave: 4}, q}})
+		diags3 := linter.Analyze(sess3.Snapshot())
+		if len(diags3) != 1 || diags3[0].Code != lint.CodeVoiceCrossing {
+			t.Fatalf("expected 1 VOICE_CROSSING, got %+v", diags3)
+		}
+	})
+
+	t.Run("zero false positives (Silence = Good)", func(t *testing.T) {
+		type pairVec struct {
+			name string
+			uP   int
+			u    []note.Pitch
+			lP   int
+			l    []note.Pitch
+		}
+		vecs := []pairVec{
+			{"repeated_chord_p5", 0, []note.Pitch{{Step: note.StepG, Octave: 4}, {Step: note.StepG, Octave: 4}}, 3, []note.Pitch{{Step: note.StepC, Octave: 3}, {Step: note.StepC, Octave: 3}}},
+			{"unison_repetition", 0, []note.Pitch{{Step: note.StepG, Octave: 4}, {Step: note.StepG, Octave: 4}}, 1, []note.Pitch{{Step: note.StepG, Octave: 4}, {Step: note.StepG, Octave: 4}}},
+			{"contrary_motion_to_p5", 0, []note.Pitch{{Step: note.StepA, Octave: 4}, {Step: note.StepG, Octave: 4}}, 3, []note.Pitch{{Step: note.StepB, Octave: 2}, {Step: note.StepC, Octave: 3}}},
+			{"p5_to_diminished_5th", 0, []note.Pitch{{Step: note.StepG, Octave: 4}, {Step: note.StepF, Octave: 4}}, 3, []note.Pitch{{Step: note.StepC, Octave: 3}, {Step: note.StepB, Octave: 2}}},
+			{"adjacent_unison_sa", 0, []note.Pitch{{Step: note.StepE, Octave: 4}}, 1, []note.Pitch{{Step: note.StepE, Octave: 4}}},
+		}
+		for _, tc := range vecs {
+			t.Run(tc.name, func(t *testing.T) {
+				s, _ := score.NewPreset(score.PresetSATBChoir, score.Config{Measures: 1})
+				sess := session.NewFromScore(s)
+				var uNotes, lNotes []struct {
+					pitch note.Pitch
+					dur   measure.Fraction
+				}
+				for _, p := range tc.u {
+					uNotes = append(uNotes, struct {
+						pitch note.Pitch
+						dur   measure.Fraction
+					}{p, q})
+				}
+				for _, p := range tc.l {
+					lNotes = append(lNotes, struct {
+						pitch note.Pitch
+						dur   measure.Fraction
+					}{p, q})
+				}
+				putSATBNotes(t, sess, tc.uP, uNotes)
+				putSATBNotes(t, sess, tc.lP, lNotes)
+				if diags := linter.Analyze(sess.Snapshot()); len(diags) != 0 {
+					t.Fatalf("%s emitted unexpected diagnostics: %+v", tc.name, diags)
+				}
+			})
+		}
+
+		// Piano parallel octaves ignored completely.
+		sPno, _ := score.NewPreset(score.PresetSATBPiano, score.Config{Measures: 1})
+		sessPno := session.NewFromScore(sPno)
+		m0 := sPno.MeasureMap[0].MeasureID
+		rhV := score.NodeID(sPno.Parts[4].Staves[0].Measures[0].Voices[0].VoiceID)
+		lhV := score.NodeID(sPno.Parts[4].Staves[1].Measures[0].Voices[0].VoiceID)
+		c5, d5 := note.Pitch{Step: note.StepC, Octave: 5}, note.Pitch{Step: note.StepD, Octave: 5}
+		c3, d3 := note.Pitch{Step: note.StepC, Octave: 3}, note.Pitch{Step: note.StepD, Octave: 3}
+		_, _ = sessPno.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: rhV, Offset: measure.MustFraction(0, 1), Kind: note.KindNote, Duration: q, Pitch: &c5})
+		_, _ = sessPno.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: rhV, Offset: q, Kind: note.KindNote, Duration: q, Pitch: &d5})
+		_, _ = sessPno.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: lhV, Offset: measure.MustFraction(0, 1), Kind: note.KindNote, Duration: q, Pitch: &c3})
+		_, _ = sessPno.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: lhV, Offset: q, Kind: note.KindNote, Duration: q, Pitch: &d3})
+		if diags := linter.Analyze(sessPno.Snapshot()); len(diags) != 0 {
+			t.Fatalf("piano parallel octaves should be ignored, got %+v", diags)
+		}
+	})
+}
+
+func BenchmarkLint(b *testing.B) {
+	s, _ := score.NewPreset(score.PresetSATBPiano, score.Config{Measures: 16})
+	sess := session.NewFromScore(s)
+	q := measure.MustFraction(1, 4)
+	chord := []note.Pitch{
+		{Step: note.StepG, Octave: 4},
+		{Step: note.StepE, Octave: 4},
+		{Step: note.StepC, Octave: 4},
+		{Step: note.StepC, Octave: 3},
+	}
+	for mIdx := range s.MeasureMap {
+		mID := s.MeasureMap[mIdx].MeasureID
+		for pIdx := 0; pIdx < 4; pIdx++ {
+			vID := score.NodeID(s.Parts[pIdx].Staves[0].Measures[mIdx].Voices[0].VoiceID)
+			for beat := int64(0); beat < 4; beat++ {
+				p := chord[pIdx]
+				_, _ = sess.Dispatch(score.PutEventCommand{
+					MeasureID: mID, VoiceID: vID, Offset: measure.MustFraction(beat, 4), Kind: note.KindNote, Duration: q, Pitch: &p,
+				})
+			}
+		}
+	}
+	snap := sess.Snapshot()
+	linter := lint.ChoralLinter{}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = linter.Analyze(snap)
+	}
+}

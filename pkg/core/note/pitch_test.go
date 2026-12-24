@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/jiwa/jiwa/pkg/core/measure"
 	"github.com/jiwa/jiwa/pkg/core/note"
 )
 
@@ -89,44 +90,44 @@ func TestKeySigAccidentals(t *testing.T) {
 func TestPitchClamping(t *testing.T) {
 	cMajor := note.KeySignature{Fifths: 0, Mode: "major"}
 
-	// Lower bound C3 (MIDI 48)
-	c3 := note.Pitch{Step: note.StepC, Alter: 0, Octave: 3}
-	if err := c3.Validate(); err != nil || c3.MIDI() != 48 {
-		t.Fatalf("expected C3 valid MIDI 48, got midi=%d err=%v", c3.MIDI(), err)
+	// Lower bound A0 (MIDI 21)
+	a0 := note.Pitch{Step: note.StepA, Alter: 0, Octave: 0}
+	if err := a0.Validate(); err != nil || a0.MIDI() != 21 {
+		t.Fatalf("expected A0 valid MIDI 21, got midi=%d err=%v", a0.MIDI(), err)
 	}
-	for range 10 {
-		c3 = c3.TransposeOctaves(-1)
-		if c3.MIDI() < 48 || c3.MIDI() > 96 {
-			t.Fatalf("octave down clamped out of bounds: %+v (%d)", c3, c3.MIDI())
+	for range 12 {
+		a0 = a0.TransposeOctaves(-1)
+		if a0.MIDI() < 21 || a0.MIDI() > 108 {
+			t.Fatalf("octave down clamped out of bounds: %+v (%d)", a0, a0.MIDI())
 		}
-		c3 = c3.TransposeDiatonic(-1, cMajor)
-		if c3.MIDI() < 48 || c3.MIDI() > 96 {
-			t.Fatalf("diatonic down clamped out of bounds: %+v (%d)", c3, c3.MIDI())
+		a0 = a0.TransposeDiatonic(-1, cMajor)
+		if a0.MIDI() < 21 || a0.MIDI() > 108 {
+			t.Fatalf("diatonic down clamped out of bounds: %+v (%d)", a0, a0.MIDI())
 		}
 	}
 
-	// Upper bound C7 (MIDI 96)
-	p := note.Pitch{Step: note.StepC, Alter: 0, Octave: 6}
-	for range 10 {
+	// Upper bound C8 (MIDI 108)
+	p := note.Pitch{Step: note.StepC, Alter: 0, Octave: 7}
+	for range 12 {
 		p = p.TransposeOctaves(1)
-		if p.MIDI() < 48 || p.MIDI() > 96 {
+		if p.MIDI() < 21 || p.MIDI() > 108 {
 			t.Fatalf("octave up out of bounds: %+v (%d)", p, p.MIDI())
 		}
 		p = p.TransposeDiatonic(1, cMajor)
-		if p.MIDI() < 48 || p.MIDI() > 96 {
+		if p.MIDI() < 21 || p.MIDI() > 108 {
 			t.Fatalf("diatonic up out of bounds: %+v (%d)", p, p.MIDI())
 		}
 	}
-	if p.MIDI() != 96 {
-		t.Fatalf("expected repeated upward clamp to reach C7 (96), got %+v (%d)", p, p.MIDI())
+	if p.MIDI() != 108 {
+		t.Fatalf("expected repeated upward clamp to reach C8 (108), got %+v (%d)", p, p.MIDI())
 	}
 
 	// Out-of-bounds validation checks
 	for _, bad := range []note.Pitch{
-		{Step: note.StepB, Alter: 0, Octave: 2},
-		{Step: note.StepC, Alter: -1, Octave: 3},
-		{Step: note.StepC, Alter: 1, Octave: 7},
-		{Step: note.StepD, Alter: 0, Octave: 7},
+		{Step: note.StepG, Alter: 0, Octave: 0},
+		{Step: note.StepA, Alter: -1, Octave: 0},
+		{Step: note.StepC, Alter: 1, Octave: 8},
+		{Step: note.StepD, Alter: 0, Octave: 8},
 		{Step: "H", Alter: 0, Octave: 4},
 		{Step: note.StepC, Alter: 3, Octave: 4},
 	} {
@@ -136,17 +137,40 @@ func TestPitchClamping(t *testing.T) {
 	}
 }
 
-func TestNearestOctave(t *testing.T) {
+func TestNearestOctaveAndLyrics(t *testing.T) {
 	cMajor := note.KeySignature{Fifths: 0, Mode: "major"}
-	if got := note.NearestOctave(nil, note.StepG, cMajor); got != (note.Pitch{Step: note.StepG, Alter: 0, Octave: 4}) {
+	ebMajor := note.KeySignature{Fifths: -3, Mode: "major"}
+	if got := note.NearestOctave(nil, note.StepG, cMajor, 0); got != (note.Pitch{Step: note.StepG, Alter: 0, Octave: 4}) {
 		t.Fatalf("nil prev should default to octave 4, got %+v", got)
 	}
+	if got := note.NearestOctave(nil, note.StepB, ebMajor, note.DefaultOctaveForClef("treble-8vb")); got != (note.Pitch{Step: note.StepB, Alter: -1, Octave: 3}) {
+		t.Fatalf("nil prev on treble-8vb should default to octave 3 (Bb3), got %+v", got)
+	}
 	b4 := note.Pitch{Step: note.StepB, Alter: 0, Octave: 4}
-	if got := note.NearestOctave(&b4, note.StepC, cMajor); got != (note.Pitch{Step: note.StepC, Alter: 0, Octave: 5}) {
+	if got := note.NearestOctave(&b4, note.StepC, cMajor, 4); got != (note.Pitch{Step: note.StepC, Alter: 0, Octave: 5}) {
 		t.Fatalf("expected C5 after B4, got %+v", got)
 	}
 	c5 := note.Pitch{Step: note.StepC, Alter: 0, Octave: 5}
-	if got := note.NearestOctave(&c5, note.StepB, cMajor); got != b4 {
+	if got := note.NearestOctave(&c5, note.StepB, cMajor, 4); got != b4 {
 		t.Fatalf("expected B4 after C5, got %+v", got)
+	}
+	if got := note.PitchFromMIDI(58, ebMajor); got != (note.Pitch{Step: note.StepB, Alter: -1, Octave: 3}) {
+		t.Fatalf("expected Bb3 from MIDI 58 in Eb major, got %+v", got)
+	}
+
+	ev := note.NewNote("e_1", measure.MustFraction(1, 4), b4)
+	ev2, err := ev.WithLyrics([]note.Lyric{{Verse: 1, Text: "A", Syllabic: note.SyllabicBegin}})
+	if err != nil || len(ev2.Lyrics) != 1 {
+		t.Fatalf("expected valid lyric attachment, got err=%v", err)
+	}
+	if _, err := ev.WithLyrics([]note.Lyric{
+		{Verse: 1, Text: "A", Syllabic: note.SyllabicSingle},
+		{Verse: 1, Text: "B", Syllabic: note.SyllabicSingle},
+	}); err == nil {
+		t.Fatalf("expected duplicate verse to fail")
+	}
+	rest := note.NewRest("e_2", measure.MustFraction(1, 4))
+	if _, err := rest.WithLyrics([]note.Lyric{{Verse: 1, Text: "A", Syllabic: note.SyllabicSingle}}); err == nil {
+		t.Fatalf("expected lyric on rest to fail")
 	}
 }

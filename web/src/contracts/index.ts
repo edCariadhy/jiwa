@@ -1,17 +1,25 @@
 export type {
   Alter,
+  ClefKind,
+  DynamicLevel,
+  EnsemblePreset,
   EventDTO,
   Fraction,
+  HairpinDirection,
   KeySignature,
+  LyricDTO,
   MeasureDTO,
   MeasureMetaDTO,
   NoteEventDTO,
   PartDTO,
+  PartRole,
   Pitch,
   PitchStep,
   RestEventDTO,
   ScoreDTO,
+  SpanDTO,
   StaffDTO,
+  SyllabicKind,
   Tempo,
   TimeSignature,
   VoiceDTO,
@@ -24,9 +32,28 @@ export type {
 } from "./errors";
 
 export type {
+  AddSpanPayload,
   Command,
   PitchInput,
+  VoicingTransformKind,
 } from "./commands";
+
+export type {
+  LintCode,
+  LintDiagnostic,
+  LintSeverity,
+} from "./lint";
+
+export type {
+  DslStripRequest,
+  DslSyntaxError,
+  MusicXMLImportResult,
+  MusicXMLWarning,
+  MusicXMLWarningCode,
+  RehearsalLinkDecodeResult,
+  RehearsalLinkEncodeResult,
+  RehearsalLinkParams,
+} from "./interop";
 
 export type {
   DispatchResult,
@@ -34,9 +61,11 @@ export type {
   MeasurePatch,
   ScoreCorePort,
   ScoreDelta,
+  StaffMeasurePatch,
 } from "./ports";
 
 export type {
+  EngraverLayoutMode,
   EngraverOptions,
   EngraverPort,
   EventHitBox,
@@ -44,15 +73,25 @@ export type {
   PageRender,
   Rect,
   RenderedScore,
+  StaffHitBox,
+  SystemHitBox,
 } from "./engraver";
 
 export { Rational } from "./rational";
 
 export type {
   AudioBackendMode,
+  InstrumentKind,
+  LoopBracket,
+  MeasureSpan,
+  MixMode,
+  MixState,
   PlaybackPlan,
   PlaybackPort,
   PlayheadFrame,
+  PlayheadSpan,
+  StagePosition,
+  TempoTrainerConfig,
   TimedEvent,
   TransportState,
 } from "./playback";

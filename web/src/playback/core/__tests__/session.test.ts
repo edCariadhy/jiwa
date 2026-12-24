@@ -1,71 +1,72 @@
 import { describe, expect, it } from "vitest";
-import type { PlaybackPlan, TimedEvent } from "../../../contracts/playback";
+import type { MeasureSpan, PlaybackPlan, PlayheadSpan, TimedEvent } from "../../../contracts/playback";
 import { PlaybackDomainError } from "../errors";
+import { SPOTLIGHT_NON_FOCUSED_GAIN } from "../mixAndStage";
 import { PlaybackSession } from "../session";
 
-function makeScalePlan(revision = 1): PlaybackPlan {
-  const pitches = [60, 62, 64, 65];
-  const events: TimedEvent[] = pitches.map((midiPitch, i) => ({
-    eventId: `e_${i + 1}`,
-    measureId: "m_1",
-    startBeat: { num: i, den: 4 },
-    durationBeat: { num: 1, den: 4 },
-    startSec: i * 0.5,
-    durationSec: 0.5,
-    isRest: false,
-    midiPitch,
-    velocity: 90,
-  }));
+function makeSatbPlan(revision = 1, bars = 2, pitchOverride?: Partial<Record<string, number>>): PlaybackPlan {
+  const beatSec = 0.625; // 96 BPM
+  const barSec = 2.5;
+  const parts = [
+    { partId: "p_s", staffId: "s_s", pitch: pitchOverride?.p_s ?? 67 },
+    { partId: "p_a", staffId: "s_a", pitch: pitchOverride?.p_a ?? 63 },
+    { partId: "p_t", staffId: "s_t", pitch: pitchOverride?.p_t ?? 58 },
+    { partId: "p_b", staffId: "s_b", pitch: pitchOverride?.p_b ?? 51 },
+  ];
+
+  const measureSpans: MeasureSpan[] = [];
+  const events: TimedEvent[] = [];
+  const playheadSpans: PlayheadSpan[] = [];
+
+  for (let b = 0; b < bars; b++) {
+    measureSpans.push({
+      measureId: `m_${b + 1}`,
+      measureIndex: b,
+      measureNumber: b + 1,
+      startBeat: { num: b, den: 1 },
+      durationBeat: { num: 1, den: 1 },
+      startSec: b * barSec,
+      durationSec: barSec,
+      beatDurationSec: beatSec,
+    });
+    for (const p of parts) {
+      events.push({
+        eventId: `e_${p.partId}_${b + 1}`,
+        partId: p.partId,
+        staffId: p.staffId,
+        voiceSlot: 0,
+        measureId: `m_${b + 1}`,
+        instrument: "vocal",
+        startBeat: { num: b, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: b * barSec,
+        durationSec: barSec,
+        timingOffsetUs: 0,
+        midiPitch: p.pitch,
+        velocity: 86,
+        endVelocity: 86,
+      });
+      playheadSpans.push({
+        eventId: `e_${p.partId}_${b + 1}`,
+        partId: p.partId,
+        staffId: p.staffId,
+        measureId: `m_${b + 1}`,
+        startBeat: { num: b, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: b * barSec,
+        durationSec: barSec,
+      });
+    }
+  }
+
   return {
     scoreRevision: revision,
-    tempoBpm: 120,
-    totalDurationBeat: { num: 1, den: 1 },
-    totalDurationSec: 2.0,
+    tempoBpm: 96,
+    totalDurationBeat: { num: bars, den: 1 },
+    totalDurationSec: bars * barSec,
     events,
-  };
-}
-
-function makePlanWithRests(): PlaybackPlan {
-  return {
-    scoreRevision: 2,
-    tempoBpm: 120,
-    totalDurationBeat: { num: 1, den: 1 },
-    totalDurationSec: 2.0,
-    events: [
-      {
-        eventId: "e_1",
-        measureId: "m_1",
-        startBeat: { num: 0, den: 1 },
-        durationBeat: { num: 1, den: 4 },
-        startSec: 0.0,
-        durationSec: 0.5,
-        isRest: false,
-        midiPitch: 67,
-        velocity: 90,
-      },
-      {
-        eventId: "e_2",
-        measureId: "m_1",
-        startBeat: { num: 1, den: 4 },
-        durationBeat: { num: 1, den: 2 },
-        startSec: 0.5,
-        durationSec: 1.0,
-        isRest: true,
-        midiPitch: -1,
-        velocity: 0,
-      },
-      {
-        eventId: "e_3",
-        measureId: "m_1",
-        startBeat: { num: 3, den: 4 },
-        durationBeat: { num: 1, den: 4 },
-        startSec: 1.5,
-        durationSec: 0.5,
-        isRest: false,
-        midiPitch: 72,
-        velocity: 90,
-      },
-    ],
+    playheadSpans,
+    measureSpans,
   };
 }
 
@@ -74,281 +75,224 @@ function createSession(forceSynth = false): PlaybackSession {
     forceSynth,
     lookaheadIntervalMs: 25,
     lookaheadWindowSec: 0.1,
+    minSwapLeadSec: 0.025,
     releaseFadeSec: 0.015,
   });
 }
 
-describe("PlaybackSession Aggregate Root", () => {
-  it("handles UnlockSync without mutating state and transitions cold boot -> loading -> piano -> playing", () => {
+describe("PlaybackSession Aggregate Root (SD-1 – SD-3)", () => {
+  it("cold boots -> hybrid-samples, drops stale BackendAndClockReady, and supports warm restart", () => {
     const session = createSession(false);
-
-    const unlockRes = session.dispatch({ type: "UnlockSync" });
-    expect(unlockRes.effects).toEqual([{ type: "UnlockAudioContextSync" }]);
-    expect(unlockRes.state.transport).toBe("stopped");
-    expect(unlockRes.state.backend).toBe("idle");
-
-    session.dispatch({ type: "LoadPlan", plan: makeScalePlan() });
-
-    const playRes = session.dispatch({ type: "RequestPlay" });
-    expect(playRes.state.internalTransport).toBe("starting");
-    expect(playRes.state.transport).toBe("stopped"); // Public projection
-    expect(playRes.state.backend).toBe("loading");
-    expect(playRes.effects).toEqual([
-      { type: "EmitBackendChange", mode: "loading" },
-      {
-        type: "PrepareBackendAndClock",
-        generation: playRes.state.playGeneration,
-        requiredZones: [60, 63, 66],
-        forceSynth: false,
-      },
+    expect(session.dispatch({ type: "UnlockSync" }).effects).toEqual([
+      { type: "UnlockAudioContextSync" },
     ]);
 
-    const readyRes = session.dispatch({
-      type: "BackendAndClockReady",
-      generation: playRes.state.playGeneration,
-      backend: "piano",
-      clock: "audio-context",
-      clockNowSec: 10.0,
-      decodedZones: [60, 63, 66],
-    });
-    expect(readyRes.state.transport).toBe("playing");
-    expect(readyRes.state.backend).toBe("piano");
-    expect(readyRes.state.clock).toBe("audio-context");
+    session.dispatch({ type: "LoadPlan", plan: makeSatbPlan(1, 2) });
+    const play1 = session.dispatch({ type: "RequestPlay" });
+    expect(play1.state.internalTransport).toBe("starting");
+    expect(play1.state.transport).toBe("stopped");
+    expect(play1.state.backend).toBe("loading");
 
-    const effectTypes = readyRes.effects.map((e) => e.type);
-    expect(effectTypes).toContain("EmitBackendChange");
-    expect(effectTypes).toContain("StartLookahead");
-    expect(effectTypes).toContain("StartPlayheadLoop");
-    expect(effectTypes).toContain("ScheduleVoice");
-    expect(effectTypes).toContain("EmitPlayheadFrame");
-    expect(effectTypes).toContain("IdlePrefetchZones");
-  });
-
-  it("forces synth-fallback on cold boot when forceSynth is true and uses warm fast path on restart", () => {
-    const session = createSession(true);
-    session.dispatch({ type: "LoadPlan", plan: makeScalePlan() });
-
-    const cold = session.dispatch({ type: "RequestPlay" });
-    expect(cold.state.backend).toBe("synth-fallback");
-    expect(cold.effects[0]).toEqual({ type: "EmitBackendChange", mode: "synth-fallback" });
-    expect(cold.effects[1]).toMatchObject({
-      type: "PrepareBackendAndClock",
-      forceSynth: true,
-    });
-
-    session.dispatch({
-      type: "BackendAndClockReady",
-      generation: cold.state.playGeneration,
-      backend: "synth-fallback",
-      clock: "performance",
-      clockNowSec: 1.0,
-    });
-
+    // Cancel mid-load
+    const staleGen = play1.state.playGeneration;
     session.dispatch({ type: "Stop" });
-    expect(session.transportState).toBe("stopped");
-
-    // Warm restart skips PrepareBackendAndClock completely
-    const warm = session.dispatch({ type: "RequestPlay", clockNowSec: 5.0 });
-    expect(warm.state.transport).toBe("playing");
-    expect(warm.effects.some((e) => e.type === "PrepareBackendAndClock")).toBe(false);
-    expect(warm.effects.some((e) => e.type === "StartLookahead")).toBe(true);
-    expect(warm.effects.some((e) => e.type === "ScheduleVoice")).toBe(true);
-  });
-
-  it("schedules each non-rest event exactly once across LookaheadTicks and emits zero voices for rests", () => {
-    const session = createSession(true);
-    session.dispatch({ type: "LoadPlan", plan: makePlanWithRests() });
-    const req = session.dispatch({ type: "RequestPlay" });
-    const ready = session.dispatch({
-      type: "BackendAndClockReady",
-      generation: req.state.playGeneration,
-      backend: "synth-fallback",
-      clock: "performance",
-      clockNowSec: 100.0,
-    });
-
-    const scheduled: string[] = [];
-    for (const eff of ready.effects) {
-      if (eff.type === "ScheduleVoice") scheduled.push(eff.command.eventId);
-    }
-    expect(scheduled).toEqual(["e_1"]); // e_1 at 0.0s; e_2 is rest at 0.5s; e_3 at 1.5s
-
-    // Tick every 25ms across 2.0s
-    for (let ms = 25; ms <= 2000; ms += 25) {
-      const tick = session.dispatch({ type: "LookaheadTick", clockNowSec: 100.0 + ms / 1000 });
-      for (const eff of tick.effects) {
-        if (eff.type === "ScheduleVoice") {
-          scheduled.push(eff.command.eventId);
-          expect(eff.command.audioStartSec).toBeCloseTo(100.0 + 1.5, 6);
-        }
-      }
-    }
-    // Rest e_2 never scheduled; e_1 and e_3 scheduled exactly once
-    expect(scheduled).toEqual(["e_1", "e_3"]);
-  });
-
-  it("interpolates PlayheadTick continuously and emits StopLoops + EmitEnded at EOF", () => {
-    const session = createSession(true);
-    session.dispatch({ type: "LoadPlan", plan: makeScalePlan() });
-    const req = session.dispatch({ type: "RequestPlay" });
-    session.dispatch({
-      type: "BackendAndClockReady",
-      generation: req.state.playGeneration,
-      backend: "synth-fallback",
-      clock: "performance",
-      clockNowSec: 10.0,
-    });
-
-    const mid = session.dispatch({ type: "PlayheadTick", clockNowSec: 10.75 });
-    expect(mid.effects).toEqual([
-      {
-        type: "EmitPlayheadFrame",
-        frame: {
-          timeSec: 0.75,
-          activeEventId: "e_2",
-          activeMeasureId: "m_1",
-          progressInEvent: 0.5,
-        },
-      },
-    ]);
-
-    const eof = session.dispatch({ type: "PlayheadTick", clockNowSec: 12.0 });
-    expect(eof.state.transport).toBe("stopped");
-    expect(eof.state.pausedSec).toBe(0);
-    expect(eof.effects).toEqual([{ type: "StopLoops" }, { type: "EmitEnded" }]);
-  });
-
-  it("preserves exact pausedSec across Pause and Resume", () => {
-    const session = createSession(true);
-    session.dispatch({ type: "LoadPlan", plan: makeScalePlan() });
-    const req = session.dispatch({ type: "RequestPlay" });
-    session.dispatch({
-      type: "BackendAndClockReady",
-      generation: req.state.playGeneration,
-      backend: "synth-fallback",
-      clock: "performance",
-      clockNowSec: 20.0,
-    });
-
-    const paused = session.dispatch({ type: "Pause", clockNowSec: 20.825 });
-    expect(paused.state.transport).toBe("paused");
-    expect(paused.state.pausedSec).toBeCloseTo(0.825, 6);
-    expect(paused.effects).toEqual([
-      { type: "StopLoops" },
-      { type: "SilenceVoices", fadeOutSec: 0.015 },
-    ]);
-
-    const resumed = session.dispatch({ type: "RequestPlay", clockNowSec: 30.0 });
-    expect(resumed.state.transport).toBe("playing");
-    expect(resumed.state.pausedSec).toBe(0);
-    const frameEffect = resumed.effects.find((e) => e.type === "EmitPlayheadFrame");
-    expect(frameEffect?.type).toBe("EmitPlayheadFrame");
-    if (frameEffect?.type === "EmitPlayheadFrame") {
-      expect(frameEffect.frame.activeEventId).toBe("e_2");
-      expect(frameEffect.frame.activeMeasureId).toBe("m_1");
-      expect(frameEffect.frame.timeSec).toBeCloseTo(0.825, 6);
-      expect(frameEffect.frame.progressInEvent).toBeCloseTo(0.65, 6);
-    }
-  });
-
-  it("drops stale BackendAndClockReady completions after Stop, Pause, or LoadPlan (playGeneration guard)", () => {
-    const session = createSession(false);
-    session.dispatch({ type: "LoadPlan", plan: makeScalePlan(1) });
-    const req1 = session.dispatch({ type: "RequestPlay" });
-    const staleGen = req1.state.playGeneration;
-
-    // User cancels mid-load via Stop
-    const stopRes = session.dispatch({ type: "Stop" });
-    expect(stopRes.state.transport).toBe("stopped");
-    expect(stopRes.state.playGeneration).toBeGreaterThan(staleGen);
-
-    // Late async decode arrives -> must be a complete no-op
-    const late1 = session.dispatch({
+    const late = session.dispatch({
       type: "BackendAndClockReady",
       generation: staleGen,
-      backend: "piano",
+      backend: "hybrid-samples",
       clock: "audio-context",
-      clockNowSec: 5.0,
+      clockNowSec: 1.0,
     });
-    expect(late1.effects).toEqual([]);
-    expect(late1.state.transport).toBe("stopped");
+    expect(late.effects).toEqual([]);
+    expect(late.state.transport).toBe("stopped");
 
-    // Also test Pause during starting then stale completion
-    const req2 = session.dispatch({ type: "RequestPlay", fromSec: 0.5 });
-    const pauseDuringStart = session.dispatch({ type: "Pause" });
-    expect(pauseDuringStart.state.transport).toBe("paused");
-    expect(pauseDuringStart.state.pausedSec).toBe(0.5);
-
-    const late2 = session.dispatch({
+    // Second cold boot completes
+    const play2 = session.dispatch({ type: "RequestPlay" });
+    const ready = session.dispatch({
       type: "BackendAndClockReady",
-      generation: req2.state.playGeneration,
-      backend: "piano",
+      generation: play2.state.playGeneration,
+      backend: "hybrid-samples",
       clock: "audio-context",
-      clockNowSec: 6.0,
+      clockNowSec: 10.0,
     });
-    expect(late2.effects).toEqual([]);
-    expect(late2.state.transport).toBe("paused");
+    expect(ready.state.transport).toBe("playing");
+    expect(ready.state.backend).toBe("hybrid-samples");
+
+    session.dispatch({ type: "Stop" });
+    const warm = session.dispatch({ type: "RequestPlay", clockNowSec: 15.0 });
+    expect(warm.state.transport).toBe("playing");
+    expect(warm.effects.some((e) => e.type === "PrepareBackendAndClock")).toBe(false);
   });
 
-  it("invalidates active playback on valid LoadPlan and mutates zero state on invalid LoadPlan", () => {
+  it("performs two-phase beat-boundary HotSwapPlan, coalesces bursts, preserves untouched voices, and fades changed/deleted bars", () => {
     const session = createSession(true);
-    session.dispatch({ type: "LoadPlan", plan: makeScalePlan(1) });
+    session.dispatch({ type: "LoadPlan", plan: makeSatbPlan(1, 2) });
     const req = session.dispatch({ type: "RequestPlay" });
     session.dispatch({
       type: "BackendAndClockReady",
       generation: req.state.playGeneration,
       backend: "synth-fallback",
       clock: "performance",
-      clockNowSec: 1.0,
+      clockNowSec: 10.0,
     });
 
-    // Invalid plan leaves state intact
-    const badPlan = { ...makeScalePlan(99), tempoBpm: 999 };
-    expect(() => session.dispatch({ type: "LoadPlan", plan: badPlan })).toThrowError(
-      PlaybackDomainError
-    );
-    expect(session.transportState).toBe("playing");
-    expect(session.loadedRevision).toBe(1);
+    // Advance to 0.2s (Bar 1 beat 1.32) and send 10 rapid burst hot-swaps changing Alto pitch
+    for (let rev = 2; rev <= 11; rev++) {
+      const res = session.dispatch({
+        type: "HotSwapPlan",
+        plan: makeSatbPlan(rev, 2, { p_a: 60 + (rev % 5) }),
+        clockNowSec: 10.2,
+      });
+      expect(res.state.hasPendingHotSwap).toBe(true);
+    }
 
-    // Valid new plan stops loops, silences voices, and resets to stopped
-    const replaceRes = session.dispatch({ type: "LoadPlan", plan: makeScalePlan(5) });
-    expect(replaceRes.state.transport).toBe("stopped");
-    expect(replaceRes.state.loadedRevision).toBe(5);
-    expect(replaceRes.effects).toEqual([
-      { type: "StopLoops" },
-      { type: "SilenceVoices", fadeOutSec: 0.015 },
-    ]);
+    // Next beat boundary from 0.225s at 96 BPM (beat=0.625s) is 0.625s -> clock = 10.625s
+    // Lookahead at 10.55s (horizon 10.65s >= 10.625s) commits Phase 1 Audio!
+    const phase1 = session.dispatch({ type: "LookaheadTick", clockNowSec: 10.55 });
+    expect(phase1.effects.some((e) => e.type === "CancelVoicesFrom")).toBe(true);
+    const fadeOuts = phase1.effects.filter((e) => e.type === "FadeOutVoice");
+    expect(fadeOuts).toHaveLength(1); // Only Alto changed; S, T, B kept ringing!
+
+    // Visual commit at 10.625s promotes revision 11 cleanly
+    const phase2 = session.dispatch({ type: "PlayheadTick", clockNowSec: 10.625 });
+    expect(phase2.state.hasPendingHotSwap).toBe(false);
+    expect(phase2.state.loadedRevision).toBe(11);
+    expect(phase2.effects.some((e) => e.type === "EmitPlayheadFrame")).toBe(true);
+
+    // Deleting currently playing final bar (from 2 bars -> 1 bar while in Bar 2) fades out & emits Ended
+    session.dispatch({ type: "LookaheadTick", clockNowSec: 12.45 }); // Schedules Bar 2 voices
+    session.dispatch({ type: "PlayheadTick", clockNowSec: 13.0 }); // songTime = 3.0s (Bar 2)
+    session.dispatch({
+      type: "HotSwapPlan",
+      plan: makeSatbPlan(12, 1),
+      clockNowSec: 13.0,
+    });
+    const endAudio = session.dispatch({ type: "LookaheadTick", clockNowSec: 13.1 });
+    expect(endAudio.effects.filter((e) => e.type === "FadeOutVoice")).toHaveLength(4);
+    const endVisual = session.dispatch({ type: "PlayheadTick", clockNowSec: 13.125 });
+    expect(endVisual.state.transport).toBe("stopped");
+    expect(endVisual.effects.some((e) => e.type === "EmitEnded")).toBe(true);
   });
 
-  it("emits EmitEnded for empty/null plan and enforces idempotent Dispose + ErrPlaybackDisposed", () => {
+  it("wraps LoopBracket sample-accurately and auto-ramps TempoTrainer +5%/loop capped at 10000 bps", () => {
     const session = createSession(true);
-    const noPlanPlay = session.dispatch({ type: "RequestPlay" });
-    expect(noPlanPlay.effects).toEqual([{ type: "EmitEnded" }]);
+    session.dispatch({ type: "LoadPlan", plan: makeSatbPlan(1, 4) });
+    session.dispatch({ type: "SetLoopBracket", loop: { startMeasureIndex: 0, endMeasureIndex: 0 } });
+    session.dispatch({
+      type: "SetTempoTrainer",
+      config: { rateBps: 9500, rampStepBps: 500 },
+      clockNowSec: 0,
+    });
+
+    const req = session.dispatch({ type: "RequestPlay" });
+    session.dispatch({
+      type: "BackendAndClockReady",
+      generation: req.state.playGeneration,
+      backend: "synth-fallback",
+      clock: "performance",
+      clockNowSec: 10.0,
+    });
+
+    // At 9500 bps (0.95x), 1 bar (2.5s song) takes 2.5 / 0.95 = 2.6315789s wall time -> wrapClock = 12.6315789s
+    const wrapLook = session.dispatch({ type: "LookaheadTick", clockNowSec: 12.56 });
+    expect(wrapLook.effects.some((e) => e.type === "ScheduleVoice")).toBe(true);
+
+    const wrapTick = session.dispatch({ type: "PlayheadTick", clockNowSec: 12.64 });
+    expect(wrapTick.state.effectiveRateBps).toBe(10000);
+    expect(wrapTick.effects).toContainEqual({ type: "EmitRateChange", rateBps: 10000 });
+
+    // Next loop wrap stays capped at 10000 (AC-16 Mutant 1)
+    session.dispatch({ type: "LookaheadTick", clockNowSec: 15.05 });
+    const wrap2 = session.dispatch({ type: "PlayheadTick", clockNowSec: 15.14 });
+    expect(wrap2.state.effectiveRateBps).toBe(10000);
+    expect(wrap2.effects.some((e) => e.type === "EmitRateChange")).toBe(false);
+
+    // Live SetTempoTrainer mid-play re-anchors with zero playhead jump
+    const rateChange = session.dispatch({
+      type: "SetTempoTrainer",
+      config: { rateBps: 7500, rampStepBps: 0 },
+      clockNowSec: 15.5,
+    });
+    expect(rateChange.state.effectiveRateBps).toBe(7500);
+    expect(rateChange.effects.some((e) => e.type === "CancelVoicesFrom")).toBe(true);
+    expect(rateChange.effects).toContainEqual({ type: "EmitRateChange", rateBps: 7500 });
+  });
+
+  it("applies Spotlight, 2D Stage, and AuditionChord without disturbing active transport", () => {
+    const session = createSession(true);
+    session.dispatch({ type: "LoadPlan", plan: makeSatbPlan(1, 2) });
+    const req = session.dispatch({ type: "RequestPlay" });
+    session.dispatch({
+      type: "BackendAndClockReady",
+      generation: req.state.playGeneration,
+      backend: "synth-fallback",
+      clock: "performance",
+      clockNowSec: 10.0,
+    });
+
+    const mixRes = session.dispatch({
+      type: "SetMixState",
+      mix: { mode: "spotlight", focusedPartId: "p_a", mutedPartIds: [] },
+    });
+    expect(mixRes.state.transport).toBe("playing");
+    const applyMix = mixRes.effects.find((e) => e.type === "ApplyMix");
+    expect(applyMix?.type).toBe("ApplyMix");
+    if (applyMix?.type === "ApplyMix") {
+      expect(applyMix.targets.find((t) => t.partId === "p_s")!.partMixGain).toBe(
+        SPOTLIGHT_NON_FOCUSED_GAIN
+      );
+    }
+
+    const stageRes = session.dispatch({
+      type: "SetStagePosition",
+      partId: "p_s",
+      position: { x: 1.0, y: 0.0 },
+    });
+    expect(stageRes.state.transport).toBe("playing");
+    expect(stageRes.effects[0]).toMatchObject({ type: "ApplyStagePosition", partId: "p_s" });
+
+    const audRes = session.dispatch({
+      type: "AuditionChord",
+      pitches: [67, 63, 58, 51, 67],
+      partRole: "soprano",
+    });
+    expect(audRes.state.transport).toBe("playing");
+    const audEff = audRes.effects[0];
+    expect(audEff?.type).toBe("PlayAuditionChord");
+    if (audEff?.type === "PlayAuditionChord") {
+      expect(audEff.commands).toHaveLength(4);
+    }
+  });
+
+  it("enforces zero-mutation on all domain error codes and idempotent Dispose", () => {
+    const session = createSession(true);
+    session.dispatch({ type: "LoadPlan", plan: makeSatbPlan(1, 2) });
 
     expect(() =>
       session.dispatch({ type: "RequestPlay", fromSec: Number.NaN })
     ).toThrowError(PlaybackDomainError);
+    expect(() =>
+      session.dispatch({ type: "SetLoopBracket", loop: { startMeasureIndex: 3, endMeasureIndex: 1 } })
+    ).toThrowError(PlaybackDomainError);
+    expect(() =>
+      session.dispatch({
+        type: "SetTempoTrainer",
+        config: { rateBps: 4000, rampStepBps: 0 },
+        clockNowSec: 0,
+      })
+    ).toThrowError(PlaybackDomainError);
+    expect(() =>
+      session.dispatch({ type: "SetStagePosition", partId: "", position: { x: 0.5, y: 0.5 } })
+    ).toThrowError(PlaybackDomainError);
+    expect(() =>
+      session.dispatch({ type: "AuditionChord", pitches: [12] })
+    ).toThrowError(PlaybackDomainError);
+
+    expect(session.loadedRevision).toBe(1);
 
     const d1 = session.dispatch({ type: "Dispose" });
-    expect(d1.effects.map((e) => e.type)).toEqual([
-      "StopLoops",
-      "SilenceVoices",
-      "ClearSubscribers",
-      "DisposeSampleCache",
-      "CloseAudioSession",
-    ]);
-
-    // Idempotent second Dispose
-    const d2 = session.dispatch({ type: "Dispose" });
-    expect(d2.effects).toEqual([]);
-
-    // Post-dispose command fails with ErrPlaybackDisposed
-    try {
-      session.dispatch({ type: "RequestPlay" });
-      expect.unreachable("Expected ErrPlaybackDisposed");
-    } catch (err) {
-      expect(err).toBeInstanceOf(PlaybackDomainError);
-      expect((err as PlaybackDomainError).code).toBe("ErrPlaybackDisposed");
-    }
+    expect(d1.state.internalTransport).toBe("disposed");
+    expect(session.dispatch({ type: "Dispose" }).effects).toEqual([]);
+    expect(() => session.dispatch({ type: "Stop" })).toThrowError(PlaybackDomainError);
   });
 });

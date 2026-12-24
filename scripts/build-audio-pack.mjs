@@ -1,0 +1,567 @@
+#!/usr/bin/env node
+/**
+ * Deterministic offline 18-asset SATB + Piano audio pack generator & verifier for jiwa.
+ *
+ * Modes:
+ *   node scripts/build-audio-pack.mjs [--rebuild-piano] [--source-dir <wav-dir>]
+ *       Builds 14 Piano mono 44.1 kHz 96 kbps CBR MP3s (Gb2 + C3..C6) and 4 Vocal
+ *       16-bit 22.05 kHz mono PCM WAV excitation zones (E2, C3, C4, C5) with exact
+ *       zero-crossing loop continuity, writing manifest.json (v2.0) & LICENSE.txt.
+ *
+ *   node scripts/build-audio-pack.mjs --verify
+ *       Verifies all 18 audio files exist, validates manifest.json SHA-256 checksums,
+ *       enforces totalBytes <= 460,800 (450 KB) and vocalBytes <= 131,072 (128 KB),
+ *       checks LICENSE.txt, and asserts |s[loopStart] - s[loopEnd]| < 0.005 on all 4 WAVs.
+ */
+
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+const AUDIO_DIR = path.join(REPO_ROOT, "web", "public", "audio");
+const MANIFEST_PATH = path.join(AUDIO_DIR, "manifest.json");
+const LICENSE_PATH = path.join(AUDIO_DIR, "LICENSE.txt");
+
+const PIANO_SAMPLE_RATE = 44100;
+const PIANO_DURATION_SEC = 1.8;
+const PIANO_BITRATE_KBPS = 96;
+
+const VOCAL_SAMPLE_RATE = 22050;
+const VOCAL_DURATION_SEC = 0.6;
+const MAX_LOOP_DISCONTINUITY = 0.005;
+
+const MAX_BUDGET_BYTES = 460800; // 450 KB total pack ceiling
+const MAX_VOCAL_BUDGET_BYTES = 131072; // 128 KB vocal WAV ceiling
+
+const PIANO_ZONES = [
+  { zoneId: 42, note: "Gb2", slug: "gb2" },
+  { zoneId: 48, note: "C3", slug: "c3" },
+  { zoneId: 51, note: "Eb3", slug: "eb3" },
+  { zoneId: 54, note: "Gb3", slug: "gb3" },
+  { zoneId: 57, note: "A3", slug: "a3" },
+  { zoneId: 60, note: "C4", slug: "c4" },
+  { zoneId: 63, note: "Eb4", slug: "eb4" },
+  { zoneId: 66, note: "Gb4", slug: "gb4" },
+  { zoneId: 69, note: "A4", slug: "a4" },
+  { zoneId: 72, note: "C5", slug: "c5" },
+  { zoneId: 75, note: "Eb5", slug: "eb5" },
+  { zoneId: 78, note: "Gb5", slug: "gb5" },
+  { zoneId: 81, note: "A5", slug: "a5" },
+  { zoneId: 84, note: "C6", slug: "c6" },
+];
+
+const VOCAL_ZONES = [
+  { zoneId: 40, note: "E2", slug: "e2" },
+  { zoneId: 48, note: "C3", slug: "c3" },
+  { zoneId: 60, note: "C4", slug: "c4" },
+  { zoneId: 72, note: "C5", slug: "c5" },
+];
+
+function pianoFilename(zone) {
+  return `piano-${zone.zoneId}-${zone.slug}.mp3`;
+}
+
+function vocalFilename(zone) {
+  return `vocal-${zone.zoneId}-${zone.slug}.wav`;
+}
+
+function midiToFreq(midi) {
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+function createRng(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function synthesizePianoSamples(midi) {
+  const numSamples = Math.floor(PIANO_SAMPLE_RATE * PIANO_DURATION_SEC);
+  const pcm = new Float64Array(numSamples);
+  const f0 = midiToFreq(midi);
+
+  const registerRatio = Math.max(0, Math.min(1, (midi - 42) / (84 - 42)));
+  const B = 0.0001 + 0.00055 * Math.pow(registerRatio, 1.6);
+  const maxPartials = Math.min(18, Math.floor((PIANO_SAMPLE_RATE * 0.44) / f0));
+
+  const partials = [];
+  for (let n = 1; n <= maxPartials; n++) {
+    const fn = n * f0 * Math.sqrt(1 + B * n * n);
+    if (fn >= PIANO_SAMPLE_RATE * 0.45) break;
+
+    const spectralTilt = 1.25 - 0.25 * registerRatio;
+    const amp = Math.pow(n, -spectralTilt) * (n === 1 ? 1.0 : 0.88);
+    const registerDecay = 1.0 + 1.35 * registerRatio;
+    const fastDecay = (4.8 + 1.4 * n) * registerDecay;
+    const slowDecay = (1.15 + 0.35 * Math.sqrt(n)) * registerDecay;
+
+    partials.push({
+      omega: 2 * Math.PI * fn,
+      amp,
+      fastDecay,
+      slowDecay,
+      detuneOmega: 2 * Math.PI * fn * (1 + (n % 2 === 0 ? 0.00045 : -0.00038)),
+    });
+  }
+
+  const rng = createRng(0x4a495741 ^ (midi * 2654435761));
+  let feltLp = 0;
+  const feltCutoff = Math.min(0.45, (f0 * 4.5) / PIANO_SAMPLE_RATE);
+
+  let boardLp = 0;
+  const boardCutoffHz = Math.min(9500, Math.max(2400, f0 * 8.5));
+  const boardAlpha = Math.min(
+    0.92,
+    (2 * Math.PI * boardCutoffHz) / (PIANO_SAMPLE_RATE + 2 * Math.PI * boardCutoffHz)
+  );
+
+  const attackSec = 0.0035;
+  const tailFadeSec = 0.06;
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / PIANO_SAMPLE_RATE;
+    const attackEnv = t < attackSec ? t / attackSec : 1.0;
+    const remaining = PIANO_DURATION_SEC - t;
+    const tailEnv = remaining < tailFadeSec ? Math.max(0, remaining / tailFadeSec) : 1.0;
+
+    let stringSum = 0;
+    for (let p = 0; p < partials.length; p++) {
+      const part = partials[p];
+      const env = 0.42 * Math.exp(-part.fastDecay * t) + 0.58 * Math.exp(-part.slowDecay * t);
+      const wave =
+        0.65 * Math.sin(part.omega * t) +
+        0.35 * Math.sin(part.detuneOmega * t + 0.35);
+      stringSum += part.amp * env * wave;
+    }
+
+    const white = rng() * 2 - 1;
+    feltLp += feltCutoff * (white - feltLp);
+    const hammerBurst = feltLp * Math.exp(-t / 0.0045) * 0.22;
+
+    const raw = (stringSum * 0.38 + hammerBurst) * attackEnv * tailEnv;
+    boardLp += boardAlpha * (raw - boardLp);
+    pcm[i] = boardLp;
+  }
+
+  let peak = 0;
+  for (let i = 0; i < numSamples; i++) {
+    const a = Math.abs(pcm[i]);
+    if (a > peak) peak = a;
+  }
+  const scale = peak > 0 ? 0.841 / peak : 1;
+  const int16 = new Int16Array(numSamples);
+  for (let i = 0; i < numSamples; i++) {
+    int16[i] = Math.round(Math.max(-1, Math.min(1, pcm[i] * scale)) * 32767);
+  }
+  return int16;
+}
+
+/**
+ * Synthesizes a warm band-limited glottal harmonic pulse train at 22.05 kHz
+ * using half-sample symmetric cosine harmonics over an exact integer cycle count.
+ * Because cos(2*pi*h*k0*(i+0.5)/N) satisfies s[0] === s[N-1] and zero DC offset,
+ * looping [0..N) in Web Audio produces seamless zero-click continuity.
+ */
+function synthesizeVocalExcitationSamples(midi) {
+  const numSamples = Math.round(VOCAL_SAMPLE_RATE * VOCAL_DURATION_SEC);
+  const f0 = midiToFreq(midi);
+  const k0 = Math.max(1, Math.round((f0 * numSamples) / VOCAL_SAMPLE_RATE));
+  const maxHarmonic = Math.min(24, Math.floor((numSamples * 0.42) / k0));
+
+  const pcm = new Float64Array(numSamples);
+  for (let i = 0; i < numSamples; i++) {
+    const phaseBase = (2 * Math.PI * k0 * (i + 0.5)) / numSamples;
+    let sum = 0;
+    for (let h = 1; h <= maxHarmonic; h++) {
+      // Soft glottal spectral roll-off (~1/h^1.45) with gentle odd-harmonic warmth
+      const tilt = Math.pow(h, -1.45);
+      const rolloff = 0.5 * (1 + Math.cos((Math.PI * h) / (maxHarmonic + 1)));
+      sum += tilt * rolloff * Math.cos(h * phaseBase);
+    }
+    pcm[i] = sum;
+  }
+
+  let peak = 0;
+  for (let i = 0; i < numSamples; i++) {
+    const a = Math.abs(pcm[i]);
+    if (a > peak) peak = a;
+  }
+  const scale = peak > 0 ? 0.75 / peak : 1;
+  const int16 = new Int16Array(numSamples);
+  for (let i = 0; i < numSamples; i++) {
+    int16[i] = Math.round(Math.max(-1, Math.min(1, pcm[i] * scale)) * 32767);
+  }
+  return int16;
+}
+
+function encodeWav16(int16Samples, sampleRate) {
+  const dataBytes = int16Samples.length * 2;
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write("RIFF", 0);
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write("WAVE", 8);
+  buf.write("fmt ", 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(1, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 2, 28);
+  buf.writeUInt16LE(2, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36);
+  buf.writeUInt32LE(dataBytes, 40);
+  for (let i = 0; i < int16Samples.length; i++) {
+    buf.writeInt16LE(int16Samples[i], 44 + i * 2);
+  }
+  return buf;
+}
+
+function parseWav16Mono(buf) {
+  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
+    throw new Error("Invalid WAV header");
+  }
+  const channels = buf.readUInt16LE(22);
+  const sampleRate = buf.readUInt32LE(24);
+  const bitsPerSample = buf.readUInt16LE(34);
+  if (channels !== 1 || bitsPerSample !== 16) {
+    throw new Error(`Expected 16-bit mono WAV, got ${channels}ch ${bitsPerSample}-bit`);
+  }
+  let offset = 12;
+  while (offset + 8 <= buf.length) {
+    const chunkId = buf.toString("ascii", offset, offset + 4);
+    const chunkSize = buf.readUInt32LE(offset + 4);
+    if (chunkId === "data") {
+      const sampleCount = Math.floor(chunkSize / 2);
+      const samples = new Float32Array(sampleCount);
+      for (let i = 0; i < sampleCount; i++) {
+        samples[i] = buf.readInt16LE(offset + 8 + i * 2) / 32768;
+      }
+      return { sampleRate, samples };
+    }
+    offset += 8 + chunkSize + (chunkSize % 2);
+  }
+  throw new Error("Missing WAV data chunk");
+}
+
+function resolveFfmpegBin() {
+  const candidates = [];
+  if (process.env.FFMPEG_BIN) candidates.push(process.env.FFMPEG_BIN);
+  candidates.push("ffmpeg");
+  for (const bin of candidates) {
+    try {
+      execFileSync(bin, ["-version"], { stdio: "ignore" });
+      return bin;
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
+function findExternalWav(sourceDir, zone) {
+  const candidates = [
+    `piano-${zone.zoneId}-${zone.slug}.wav`,
+    `${zone.zoneId}.wav`,
+    `${zone.note}.wav`,
+    `${zone.slug}.wav`,
+  ];
+  for (const name of candidates) {
+    const candidate = path.join(sourceDir, name);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  throw new Error(`Missing source WAV for zone ${zone.zoneId} (${zone.note}) in ${sourceDir}`);
+}
+
+function transcodeWavToMp3(ffmpegBin, wavPath, mp3Path, applyDurationLimit) {
+  const afFilter = applyDurationLimit
+    ? `atrim=0:${PIANO_DURATION_SEC},afade=t=out:st=${(PIANO_DURATION_SEC - 0.06).toFixed(3)}:d=0.06`
+    : `afade=t=out:st=${(PIANO_DURATION_SEC - 0.06).toFixed(3)}:d=0.06`;
+
+  execFileSync(
+    ffmpegBin,
+    [
+      "-y",
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-i",
+      wavPath,
+      "-vn",
+      "-map_metadata",
+      "-1",
+      "-ac",
+      "1",
+      "-ar",
+      String(PIANO_SAMPLE_RATE),
+      "-af",
+      afFilter,
+      "-c:a",
+      "libmp3lame",
+      "-b:a",
+      `${PIANO_BITRATE_KBPS}k`,
+      "-write_xing",
+      "0",
+      "-id3v2_version",
+      "0",
+      "-bitexact",
+      mp3Path,
+    ],
+    { stdio: "inherit" }
+  );
+}
+
+function sha256File(filePath) {
+  const data = fs.readFileSync(filePath);
+  return {
+    bytes: data.byteLength,
+    sha256: crypto.createHash("sha256").update(data).digest("hex"),
+  };
+}
+
+function writeLicense() {
+  const content = [
+    "jiwa Local SATB + Piano Audio Pack License",
+    "========================================",
+    "License: CC0-1.0 (Public Domain Dedication)",
+    "Origin: Deterministically synthesized in-repo via scripts/build-audio-pack.mjs",
+    "        (zero third-party runtime CDN requests; 100% offline local static assets).",
+    "Format:",
+    "  - 14 Piano zones (Gb2, C3..C6): mono 44.1 kHz, 96 kbps CBR MP3",
+    "  - 4 Vocal excitation zones (E2, C3, C4, C5): 16-bit mono 22.05 kHz PCM WAV",
+    "",
+  ].join("\n");
+  fs.writeFileSync(LICENSE_PATH, content, "utf8");
+}
+
+function buildAudioPack(opts) {
+  fs.mkdirSync(AUDIO_DIR, { recursive: true });
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "jiwa-audio-pack-"));
+  const ffmpegBin = resolveFfmpegBin();
+
+  try {
+    const pianoZones = [];
+    let pianoBytes = 0;
+
+    for (const zone of PIANO_ZONES) {
+      const filename = pianoFilename(zone);
+      const outMp3 = path.join(AUDIO_DIR, filename);
+      const mustBuild = opts.rebuildPiano || Boolean(opts.sourceDir) || !fs.existsSync(outMp3);
+
+      if (mustBuild) {
+        if (!ffmpegBin) {
+          throw new Error(
+            `ffmpeg with libmp3lame is required to build ${filename}. Set FFMPEG_BIN or install ffmpeg.`
+          );
+        }
+        if (opts.sourceDir) {
+          const externalWav = findExternalWav(opts.sourceDir, zone);
+          transcodeWavToMp3(ffmpegBin, externalWav, outMp3, true);
+        } else {
+          const int16 = synthesizePianoSamples(zone.zoneId);
+          const wavPath = path.join(tmpDir, `piano-${zone.zoneId}-${zone.slug}.wav`);
+          fs.writeFileSync(wavPath, encodeWav16(int16, PIANO_SAMPLE_RATE));
+          transcodeWavToMp3(ffmpegBin, wavPath, outMp3, false);
+        }
+      }
+
+      const { bytes, sha256 } = sha256File(outMp3);
+      pianoBytes += bytes;
+      pianoZones.push({
+        zoneId: zone.zoneId,
+        note: zone.note,
+        file: filename,
+        bytes,
+        sha256,
+      });
+    }
+
+    const vocalZones = [];
+    let vocalBytes = 0;
+
+    for (const zone of VOCAL_ZONES) {
+      const filename = vocalFilename(zone);
+      const outWav = path.join(AUDIO_DIR, filename);
+      const int16 = synthesizeVocalExcitationSamples(zone.zoneId);
+      const wavBuf = encodeWav16(int16, VOCAL_SAMPLE_RATE);
+      fs.writeFileSync(outWav, wavBuf);
+
+      const { samples } = parseWav16Mono(wavBuf);
+      const loopStartSample = 0;
+      const loopEndSample = samples.length;
+      const loopDelta = Math.abs(samples[loopStartSample] - samples[samples.length - 1]);
+      if (loopDelta >= MAX_LOOP_DISCONTINUITY) {
+        throw new Error(
+          `Vocal WAV ${filename} loop discontinuity ${loopDelta} >= ${MAX_LOOP_DISCONTINUITY}`
+        );
+      }
+
+      const { bytes, sha256 } = sha256File(outWav);
+      vocalBytes += bytes;
+      vocalZones.push({
+        zoneId: zone.zoneId,
+        note: zone.note,
+        file: filename,
+        bytes,
+        loopStartSample,
+        loopEndSample,
+        loopDelta: Number(loopDelta.toFixed(6)),
+        sha256,
+      });
+    }
+
+    writeLicense();
+
+    const totalBytes = pianoBytes + vocalBytes;
+    const manifest = {
+      schemaVersion: "2.0",
+      license: "CC0-1.0",
+      totalBytes,
+      maxBudgetBytes: MAX_BUDGET_BYTES,
+      vocalBytes,
+      maxVocalBudgetBytes: MAX_VOCAL_BUDGET_BYTES,
+      pianoEncoding: {
+        format: "mp3",
+        channels: 1,
+        sampleRate: PIANO_SAMPLE_RATE,
+        bitrateKbps: PIANO_BITRATE_KBPS,
+      },
+      vocalEncoding: {
+        format: "wav",
+        channels: 1,
+        sampleRate: VOCAL_SAMPLE_RATE,
+        bitDepth: 16,
+        maxLoopDiscontinuity: MAX_LOOP_DISCONTINUITY,
+      },
+      pianoZones,
+      vocalZones,
+    };
+
+    fs.writeFileSync(MANIFEST_PATH, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+    if (vocalBytes > MAX_VOCAL_BUDGET_BYTES) {
+      throw new Error(`Vocal WAV subtotal ${vocalBytes} B exceeds ${MAX_VOCAL_BUDGET_BYTES} B.`);
+    }
+    if (totalBytes > MAX_BUDGET_BYTES) {
+      throw new Error(`Total audio pack ${totalBytes} B exceeds ${MAX_BUDGET_BYTES} B.`);
+    }
+
+    console.log(
+      `Built 18 audio assets (14 Piano MP3 + 4 Vocal WAV) in ${path.relative(REPO_ROOT, AUDIO_DIR)}: total=${totalBytes} B (<= ${MAX_BUDGET_BYTES} B), vocal=${vocalBytes} B (<= ${MAX_VOCAL_BUDGET_BYTES} B).`
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+function verifyAudioPack() {
+  if (!fs.existsSync(LICENSE_PATH)) {
+    throw new Error(`Missing LICENSE.txt at ${LICENSE_PATH}`);
+  }
+  const licenseText = fs.readFileSync(LICENSE_PATH, "utf8");
+  if (!licenseText.includes("CC0")) {
+    throw new Error("LICENSE.txt must document CC0-1.0 licensing.");
+  }
+
+  if (!fs.existsSync(MANIFEST_PATH)) {
+    throw new Error(`Missing manifest.json at ${MANIFEST_PATH}`);
+  }
+  const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+  if (manifest.schemaVersion !== "2.0") {
+    throw new Error(`Expected manifest schemaVersion 2.0, got ${manifest.schemaVersion}`);
+  }
+  if (!Array.isArray(manifest.pianoZones) || manifest.pianoZones.length !== PIANO_ZONES.length) {
+    throw new Error(`Expected ${PIANO_ZONES.length} pianoZones in manifest.json`);
+  }
+  if (!Array.isArray(manifest.vocalZones) || manifest.vocalZones.length !== VOCAL_ZONES.length) {
+    throw new Error(`Expected ${VOCAL_ZONES.length} vocalZones in manifest.json`);
+  }
+
+  let pianoBytes = 0;
+  for (const expected of PIANO_ZONES) {
+    const expectedFile = pianoFilename(expected);
+    const entry = manifest.pianoZones.find((z) => z.zoneId === expected.zoneId);
+    if (!entry || entry.file !== expectedFile) {
+      throw new Error(`Missing or mismatched piano zone ${expected.zoneId}`);
+    }
+    const filePath = path.join(AUDIO_DIR, entry.file);
+    if (!fs.existsSync(filePath)) throw new Error(`Missing MP3 asset: ${filePath}`);
+    const actual = sha256File(filePath);
+    if (actual.bytes <= 0 || actual.bytes !== entry.bytes || actual.sha256 !== entry.sha256) {
+      throw new Error(`Checksum/size mismatch for ${entry.file}`);
+    }
+    pianoBytes += actual.bytes;
+  }
+
+  let vocalBytes = 0;
+  for (const expected of VOCAL_ZONES) {
+    const expectedFile = vocalFilename(expected);
+    const entry = manifest.vocalZones.find((z) => z.zoneId === expected.zoneId);
+    if (!entry || entry.file !== expectedFile) {
+      throw new Error(`Missing or mismatched vocal zone ${expected.zoneId}`);
+    }
+    const filePath = path.join(AUDIO_DIR, entry.file);
+    if (!fs.existsSync(filePath)) throw new Error(`Missing WAV asset: ${filePath}`);
+    const raw = fs.readFileSync(filePath);
+    const actual = sha256File(filePath);
+    if (actual.bytes <= 0 || actual.bytes !== entry.bytes || actual.sha256 !== entry.sha256) {
+      throw new Error(`Checksum/size mismatch for ${entry.file}`);
+    }
+    const { sampleRate, samples } = parseWav16Mono(raw);
+    if (sampleRate !== VOCAL_SAMPLE_RATE || samples.length < 2) {
+      throw new Error(`Invalid WAV format in ${entry.file}`);
+    }
+    const loopStart = entry.loopStartSample ?? 0;
+    const loopEnd = entry.loopEndSample ?? samples.length;
+    const endIdx = loopEnd === samples.length ? samples.length - 1 : loopEnd;
+    const delta = Math.abs(samples[loopStart] - samples[endIdx]);
+    if (delta >= MAX_LOOP_DISCONTINUITY) {
+      throw new Error(
+        `Vocal WAV ${entry.file} failed loop continuity: |s[${loopStart}] - s[${endIdx}]| = ${delta} >= ${MAX_LOOP_DISCONTINUITY}`
+      );
+    }
+    vocalBytes += actual.bytes;
+  }
+
+  const totalBytes = pianoBytes + vocalBytes;
+  if (vocalBytes !== manifest.vocalBytes || totalBytes !== manifest.totalBytes) {
+    throw new Error(`Manifest byte totals mismatch (actual total=${totalBytes}, vocal=${vocalBytes})`);
+  }
+  if (vocalBytes > MAX_VOCAL_BUDGET_BYTES) {
+    throw new Error(`Vocal WAV subtotal ${vocalBytes} B exceeds ${MAX_VOCAL_BUDGET_BYTES} B`);
+  }
+  if (totalBytes > MAX_BUDGET_BYTES) {
+    throw new Error(`Total audio pack ${totalBytes} B exceeds ${MAX_BUDGET_BYTES} B`);
+  }
+
+  console.log(
+    `Verified 18 audio assets (14 Piano MP3 + 4 Vocal WAV), SHA-256 manifest v2.0, LICENSE.txt, and < ${MAX_LOOP_DISCONTINUITY} loop continuity: total=${totalBytes} B (<= ${MAX_BUDGET_BYTES} B), vocal=${vocalBytes} B (<= ${MAX_VOCAL_BUDGET_BYTES} B).`
+  );
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  if (args.includes("--verify")) {
+    verifyAudioPack();
+    return;
+  }
+  const rebuildPiano = args.includes("--rebuild-piano");
+  let sourceDir = null;
+  const sourceIdx = args.indexOf("--source-dir");
+  if (sourceIdx !== -1) {
+    sourceDir = args[sourceIdx + 1];
+    if (!sourceDir) throw new Error("--source-dir requires a directory path argument");
+    sourceDir = path.resolve(sourceDir);
+  }
+  buildAudioPack({ rebuildPiano, sourceDir });
+}
+
+main();

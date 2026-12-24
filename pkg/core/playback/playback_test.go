@@ -98,7 +98,7 @@ func TestPlaybackCompiler(t *testing.T) {
 		}
 		for i, exp := range fix.ExpectedPlaybackPlan.Events {
 			got := plan.Events[i]
-			if got.IsRest != exp.IsRest || got.MIDIPitch != exp.MIDIPitch || got.Velocity != exp.Velocity ||
+			if got.MIDIPitch != exp.MIDIPitch ||
 				!got.StartBeat.Equal(exp.StartBeat) || !got.DurationBeat.Equal(exp.DurationBeat) ||
 				got.StartSec != exp.StartSec || got.DurationSec != exp.DurationSec {
 				t.Fatalf("event[%d] got %+v, want %+v", i, got, exp)
@@ -186,19 +186,18 @@ func TestPlaybackCompiler(t *testing.T) {
 		if plan.TotalDurationSec != 12.5 || !plan.TotalDurationBeat.Equal(measure.MustFraction(25, 4)) {
 			t.Fatalf("expected 12.5s / 25/4, got %v / %s", plan.TotalDurationSec, plan.TotalDurationBeat)
 		}
-		if len(plan.Events) != 26 {
-			t.Fatalf("expected 26 events (25 notes + 1 rest), got %d", len(plan.Events))
+		if len(plan.Events) != 25 {
+			t.Fatalf("expected 25 audio note events, got %d", len(plan.Events))
 		}
-		if plan.Events[0].StartSec != 0.0 || plan.Events[2].StartSec != 0.5 {
-			t.Fatalf("pickup startSec mismatch: ev0=%v ev2=%v", plan.Events[0].StartSec, plan.Events[2].StartSec)
+		if len(plan.PlayheadSpans) != 26 {
+			t.Fatalf("expected 26 playhead spans (25 notes + 1 rest), got %d", len(plan.PlayheadSpans))
 		}
-		last := plan.Events[len(plan.Events)-1]
-		if !last.IsRest || last.MIDIPitch != -1 || last.Velocity != 0 {
-			t.Fatalf("expected trailing rest with midiPitch=-1 velocity=0, got %+v", last)
+		if plan.PlayheadSpans[0].StartSec != 0.0 || plan.PlayheadSpans[2].StartSec != 0.5 {
+			t.Fatalf("pickup startSec mismatch: ev0=%v ev2=%v", plan.PlayheadSpans[0].StartSec, plan.PlayheadSpans[2].StartSec)
 		}
-		for i := 0; i < len(plan.Events)-1; i++ {
-			if plan.Events[i].StartSec+plan.Events[i].DurationSec != plan.Events[i+1].StartSec {
-				t.Fatalf("gap/overlap at event[%d]: %v + %v != %v", i, plan.Events[i].StartSec, plan.Events[i].DurationSec, plan.Events[i+1].StartSec)
+		for i := 0; i < len(plan.PlayheadSpans)-1; i++ {
+			if plan.PlayheadSpans[i].StartSec+plan.PlayheadSpans[i].DurationSec != plan.PlayheadSpans[i+1].StartSec {
+				t.Fatalf("gap/overlap at playheadSpan[%d]: %v + %v != %v", i, plan.PlayheadSpans[i].StartSec, plan.PlayheadSpans[i].DurationSec, plan.PlayheadSpans[i+1].StartSec)
 			}
 		}
 	})
@@ -286,9 +285,9 @@ func TestPlaybackCompiler(t *testing.T) {
 				t.Fatalf("%s totalDurationSec got %v, want %v", tc.ID, plan.TotalDurationSec, tc.ExpectedPlayback.TotalDurationSec)
 			}
 			for i, expStart := range tc.ExpectedPlayback.StartSecs {
-				if math.Abs(plan.Events[i].StartSec-expStart) > 1e-12 ||
-					math.Abs(plan.Events[i].DurationSec-tc.ExpectedPlayback.DurationSecEach) > 1e-12 {
-					t.Fatalf("%s event[%d] time got (%v, %v), want (%v, %v)", tc.ID, i, plan.Events[i].StartSec, plan.Events[i].DurationSec, expStart, tc.ExpectedPlayback.DurationSecEach)
+				if math.Abs(plan.PlayheadSpans[i].StartSec-expStart) > 1e-12 ||
+					math.Abs(plan.PlayheadSpans[i].DurationSec-tc.ExpectedPlayback.DurationSecEach) > 1e-12 {
+					t.Fatalf("%s span[%d] time got (%v, %v), want (%v, %v)", tc.ID, i, plan.PlayheadSpans[i].StartSec, plan.PlayheadSpans[i].DurationSec, expStart, tc.ExpectedPlayback.DurationSecEach)
 				}
 			}
 		}
@@ -305,6 +304,73 @@ func TestPlaybackCompiler(t *testing.T) {
 		}
 		if plan.TotalDurationSec != 600.0 {
 			t.Fatalf("expected 600.0s for 300 bars of 4/4 at 120 BPM, got %v", plan.TotalDurationSec)
+		}
+	})
+
+	t.Run("SATB treble-8vb tie coalescing, hairpins, and deterministic humanization", func(t *testing.T) {
+		s, err := score.NewPreset(score.PresetSATBChoir, score.Config{
+			Measures:     2,
+			KeySignature: note.KeySignature{Fifths: -3, Mode: "major"},
+			Tempo:        score.Tempo{BeatUnit: measure.MustFraction(1, 4), BPM: 96},
+		})
+		if err != nil {
+			t.Fatalf("NewPreset failed: %v", err)
+		}
+		sess := session.NewFromScore(s)
+		// Tenor (part 2, treble-8vb): Bb3(1/2) ~ Bb3(1/4) in bar 0.
+		m0 := s.MeasureMap[0].MeasureID
+		tenorStaff := s.Parts[2].Staves[0].StaffID
+		tenorV0 := score.NodeID(s.Parts[2].Staves[0].Measures[0].Voices[0].VoiceID)
+		bb3 := note.Pitch{Step: note.StepB, Alter: -1, Octave: 3}
+		r1, _ := sess.Dispatch(score.PutEventCommand{
+			MeasureID: m0, VoiceID: tenorV0, Offset: measure.MustFraction(0, 1),
+			Kind: note.KindNote, Duration: measure.MustFraction(1, 2), Pitch: &bb3,
+		})
+		r2, _ := sess.Dispatch(score.PutEventCommand{
+			MeasureID: m0, VoiceID: tenorV0, Offset: measure.MustFraction(1, 2),
+			Kind: note.KindNote, Duration: measure.MustFraction(1, 4), Pitch: &bb3,
+		})
+		_, _ = sess.Dispatch(score.AddSpanCommand{
+			Span: score.Span{
+				Kind: score.SpanTie, StaffID: tenorStaff, VoiceSlot: 0,
+				StartEventID: score.NodeID(r1.CreatedEventID), EndEventID: score.NodeID(r2.CreatedEventID),
+			},
+		})
+		_, _ = sess.Dispatch(score.AddSpanCommand{
+			Span: score.Span{Kind: score.SpanDynamic, StaffID: tenorStaff, StartEventID: score.NodeID(r1.CreatedEventID), Level: score.DynMF},
+		})
+		_, _ = sess.Dispatch(score.AddSpanCommand{
+			Span: score.Span{
+				Kind: score.SpanHairpin, StaffID: tenorStaff,
+				StartEventID: score.NodeID(r1.CreatedEventID), EndEventID: score.NodeID(r2.CreatedEventID), Direction: score.HairpinCresc,
+			},
+		})
+
+		compiler := playback.DefaultPlaybackCompiler{}
+		planClean, err := compiler.Compile(sess.Snapshot(), 1, playback.CompileOptions{Humanize: false})
+		if err != nil {
+			t.Fatalf("Compile failed: %v", err)
+		}
+		if len(planClean.Events) != 1 {
+			t.Fatalf("expected 1 coalesced TimedEvent, got %d", len(planClean.Events))
+		}
+		ev := planClean.Events[0]
+		if ev.MIDIPitch != 58 || ev.DurationSec != 1.875 || len(ev.TiedEventIDs) != 2 {
+			t.Fatalf("unexpected coalesced tenor event: %+v", ev)
+		}
+		if ev.EndVelocity <= ev.Velocity {
+			t.Fatalf("expected cresc hairpin endVelocity > startVelocity: start=%d end=%d", ev.Velocity, ev.EndVelocity)
+		}
+
+		pA, _ := compiler.Compile(sess.Snapshot(), 1, playback.CompileOptions{Humanize: true})
+		pB, _ := compiler.Compile(sess.Snapshot(), 1, playback.CompileOptions{Humanize: true})
+		bA, _ := playback.MarshalPlan(pA)
+		bB, _ := playback.MarshalPlan(pB)
+		if string(bA) != string(bB) {
+			t.Fatalf("humanized PlaybackPlan not byte-deterministic")
+		}
+		if pA.Events[0].TimingOffsetUs < -6000 || pA.Events[0].TimingOffsetUs > 6000 {
+			t.Fatalf("timingOffsetUs out of bounds [-6000..6000]: %d", pA.Events[0].TimingOffsetUs)
 		}
 	})
 }

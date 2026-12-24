@@ -1,20 +1,37 @@
 import type { Command } from "./commands";
 import type { DomainError } from "./errors";
+import type {
+  DslStripRequest,
+  DslSyntaxError,
+  MusicXMLWarning,
+  RehearsalLinkDecodeResult,
+  RehearsalLinkEncodeResult,
+  RehearsalLinkParams,
+} from "./interop";
+import type { LintDiagnostic } from "./lint";
 import type { PlaybackPlan } from "./playback";
-import type { MeasureDTO, MeasureMetaDTO, ScoreDTO } from "./score";
+import type { EnsemblePreset, MeasureDTO, MeasureMetaDTO, ScoreDTO, SpanDTO } from "./score";
+
+export interface StaffMeasurePatch {
+  readonly partId: string;
+  readonly staffId: string;
+  readonly measure: MeasureDTO;
+}
 
 export interface MeasurePatch {
   readonly measureId: string;
   readonly meta: MeasureMetaDTO;
-  readonly measure: MeasureDTO;
+  readonly staffMeasures: readonly StaffMeasurePatch[];
 }
 
 export interface ScoreDelta {
   readonly nextId: number;
   readonly metadata?: { readonly title: string; readonly composer: string };
   readonly measureOrderChanged: boolean;
-  readonly measureIds?: readonly string[];   // Present when measures added/deleted
+  readonly measureIds?: readonly string[];
   readonly updatedMeasures: readonly MeasurePatch[];
+  readonly spansChanged: boolean;
+  readonly spans?: readonly SpanDTO[];
 }
 
 export interface HistoryMeta {
@@ -32,24 +49,36 @@ export type DispatchResult =
       readonly affectedMeasureIds: readonly string[];
       readonly createdEventId?: string;
       readonly delta?: ScoreDelta;
-      readonly fullScore?: ScoreDTO; // Returned on load/structural reset
+      readonly fullScore?: ScoreDTO;
+      readonly diagnostics: readonly LintDiagnostic[];
     }
   | {
       readonly ok: false;
       readonly error: DomainError;
+      readonly dslError?: DslSyntaxError;
       readonly history: HistoryMeta;
     };
 
 export interface ScoreCorePort {
   init(): Promise<void>;
+  newPreset(preset: EnsemblePreset): DispatchResult;
   getScore(): ScoreDTO;
   getHistoryMeta(): HistoryMeta;
   dispatch(cmd: Command): DispatchResult;
+  parseDslAndApply(req: DslStripRequest): DispatchResult;
   undo(): DispatchResult;
   redo(): DispatchResult;
-  compilePlayback(): PlaybackPlan;
+  lint(): readonly LintDiagnostic[];
+  compilePlayback(options?: { readonly humanize?: boolean }): PlaybackPlan;
   exportJson(): string;
   loadJson(rawJson: string): DispatchResult;
+  importMusicXml(rawXml: string): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] };
+  exportMusicXml(): string;
+  encodeRehearsalLink(params: RehearsalLinkParams): RehearsalLinkEncodeResult;
+  decodeRehearsalLink(hash: string): RehearsalLinkDecodeResult & {
+    readonly history?: HistoryMeta;
+    readonly diagnostics?: readonly LintDiagnostic[];
+  };
   markClean(): HistoryMeta;
   dispose(): void;
 }

@@ -7,12 +7,19 @@ import type {
   VerovioRuntimeLoaderPort,
   VerovioToolkitPort,
 } from "../core/ports";
-import { createVerovioEngraver } from "../index";
+import {
+  ClefSpec,
+  EngraverInputSpec,
+  HitMapCoverageSpec,
+  Rational,
+  SpanIndex,
+  createVerovioEngraver,
+} from "../index";
 
-function makeScore(): ScoreDTO {
+function makeMultistaffScore(): ScoreDTO {
   return {
-    schemaVersion: "1.0",
-    nextId: 5,
+    schemaVersion: "2.0",
+    nextId: 10,
     metadata: { title: "Facade Test", composer: "Test" },
     measureMap: [
       {
@@ -26,7 +33,9 @@ function makeScore(): ScoreDTO {
     parts: [
       {
         partId: "p_1",
-        name: "Melody",
+        name: "Soprano",
+        shortName: "S",
+        role: "soprano",
         staves: [
           {
             staffId: "s_1",
@@ -42,7 +51,7 @@ function makeScore(): ScoreDTO {
                         eventId: "e_1",
                         kind: "note",
                         duration: { num: 1, den: 2 },
-                        pitch: { step: "C", alter: 0, octave: 4 },
+                        pitch: { step: "C", alter: 0, octave: 5 },
                       },
                       { eventId: "e_2", kind: "rest", duration: { num: 1, den: 2 } },
                     ],
@@ -53,15 +62,46 @@ function makeScore(): ScoreDTO {
           },
         ],
       },
+      {
+        partId: "p_2",
+        name: "Bass",
+        shortName: "B",
+        role: "bass",
+        staves: [
+          {
+            staffId: "s_2",
+            clef: "bass",
+            measures: [
+              {
+                measureId: "m_1",
+                voices: [
+                  {
+                    voiceId: "v_2",
+                    events: [
+                      {
+                        eventId: "e_3",
+                        kind: "note",
+                        duration: { num: 1, den: 1 },
+                        pitch: { step: "C", alter: 0, octave: 3 },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
     ],
+    spans: [],
   };
 }
 
-function makeFakeDeps(overrides?: { dropEventOnNextExtract?: boolean }) {
+function makeFakeDeps() {
   const setOptions = vi.fn();
   const loadData = vi.fn(() => true);
   const getPageCount = vi.fn(() => 1);
-  const renderToSVG = vi.fn(() => '<svg viewBox="0 0 920 120"></svg>');
+  const renderToSVG = vi.fn(() => '<svg viewBox="0 0 920 240"></svg>');
 
   const toolkit: VerovioToolkitPort = {
     setOptions,
@@ -74,54 +114,77 @@ function makeFakeDeps(overrides?: { dropEventOnNextExtract?: boolean }) {
   const destroyToolkit = vi.fn();
   const loader: VerovioRuntimeLoaderPort = { loadToolkit, destroyToolkit };
 
+  let failCoverage = false;
   const extractPageGeometry = vi.fn(
     (pageIndex: number, svgMarkup: string, startingSystemIndex: number): RawPageGeometry => ({
       pageIndex,
-      viewBox: "0 0 920 120",
+      viewBox: "0 0 920 240",
       width: 920,
-      height: 120,
+      height: 240,
       svgMarkup,
       systemCount: 1,
+      systems: [
+        {
+          systemIndex: startingSystemIndex,
+          bbox: { x: 10, y: 10, width: 300, height: 180 },
+          firstMeasureId: "m_1",
+          lastMeasureId: "m_1",
+        },
+      ],
+      staves: [
+        { staffN: 1, systemIndex: startingSystemIndex, staffTop: 30, staffBottom: 70, leftX: 10, rightX: 310 },
+        { staffN: 2, systemIndex: startingSystemIndex, staffTop: 120, staffBottom: 160, leftX: 10, rightX: 310 },
+      ],
       measures: [
         {
           measureId: "m_1",
           systemIndex: startingSystemIndex,
-          bbox: { x: 10, y: 10, width: 300, height: 80 },
+          bbox: { x: 10, y: 10, width: 300, height: 180 },
+          contentStartX: 50,
           contentEndX: 305,
+          mNumBBox: { x: 12, y: 2, width: 12, height: 10 },
           staffTop: 30,
-          staffBottom: 70,
+          staffBottom: 160,
         },
       ],
-      events: overrides?.dropEventOnNextExtract
-        ? [
-            {
-              eventId: "e_1",
-              measureId: "m_1",
-              systemIndex: startingSystemIndex,
-              bbox: { x: 50, y: 30, width: 14, height: 24 },
-              anchorX: 57,
-              staffTop: 30,
-              staffBottom: 70,
-            },
-          ]
+      events: failCoverage
+        ? []
         : [
             {
               eventId: "e_1",
               measureId: "m_1",
+              staffN: 1,
+              layerN: 1,
               systemIndex: startingSystemIndex,
               bbox: { x: 50, y: 30, width: 14, height: 24 },
               anchorX: 57,
+              noteheadCenterY: 42,
               staffTop: 30,
               staffBottom: 70,
             },
             {
               eventId: "e_2",
               measureId: "m_1",
+              staffN: 1,
+              layerN: 1,
               systemIndex: startingSystemIndex,
               bbox: { x: 150, y: 40, width: 12, height: 12 },
               anchorX: 156,
+              noteheadCenterY: 46,
               staffTop: 30,
               staffBottom: 70,
+            },
+            {
+              eventId: "e_3",
+              measureId: "m_1",
+              staffN: 2,
+              layerN: 1,
+              systemIndex: startingSystemIndex,
+              bbox: { x: 50, y: 120, width: 14, height: 24 },
+              anchorX: 57,
+              noteheadCenterY: 132,
+              staffTop: 120,
+              staffBottom: 160,
             },
           ],
     })
@@ -146,12 +209,23 @@ function makeFakeDeps(overrides?: { dropEventOnNextExtract?: boolean }) {
     destroyToolkit,
     disposeExtractor,
     extractPageGeometry,
+    setFailCoverage: (v: boolean) => {
+      failCoverage = v;
+    },
     now,
   };
 }
 
 describe("VerovioEngraver facade", () => {
-  it("coalesces concurrent init(), caches RenderConfig options, and measures renderDurationMs", async () => {
+  it("exports Epic 2 core value objects and Shared Kernel Rational", () => {
+    expect(Rational.QUARTER.den).toBe(4);
+    expect(ClefSpec.fromKind("alto").shape).toBe("C");
+    expect(SpanIndex).toBeDefined();
+    expect(EngraverInputSpec).toBeDefined();
+    expect(HitMapCoverageSpec).toBeDefined();
+  });
+
+  it("coalesces init(), caches RenderConfig across continuous renders, re-applies on paginated toggle, and disposes cleanly", async () => {
     const deps = makeFakeDeps();
     const engraver: EngraverPort = createVerovioEngraver({
       loader: deps.loader,
@@ -159,31 +233,47 @@ describe("VerovioEngraver facade", () => {
       now: deps.now,
     });
 
-    const score = makeScore();
+    const score = makeMultistaffScore();
     expect(() => engraver.render(score, { pageWidthPx: 920 })).toThrowError(EngraverError);
 
     await Promise.all([engraver.init(), engraver.init()]);
     expect(deps.loadToolkit).toHaveBeenCalledTimes(1);
 
     const r1 = engraver.render(score, { pageWidthPx: 920 });
-    expect(r1.events.size).toBe(2);
+    expect(r1.events.size).toBe(3);
     expect(r1.measures.size).toBe(1);
+    expect(r1.staves).toHaveLength(2);
+    expect(r1.systems).toHaveLength(1);
+    expect(r1.staffNByStaffId.get("s_2")).toBe(2);
     expect(r1.renderDurationMs).toBe(7.5);
     expect(deps.setOptions).toHaveBeenCalledTimes(1);
 
-    // Same options do not re-invoke toolkit.setOptions
-    engraver.render(score, { pageWidthPx: 920, scale: 40 });
+    // Same continuous options do not re-invoke toolkit.setOptions
+    engraver.render(score, { pageWidthPx: 920, scale: 40, layoutMode: "continuous" });
     expect(deps.setOptions).toHaveBeenCalledTimes(1);
 
-    // Changed pageWidthPx re-invokes setOptions
-    engraver.render(score, { pageWidthPx: 800, scale: 40 });
+    // Toggling layoutMode to paginated re-invokes setOptions with adjustPageHeight: false
+    engraver.render(score, { pageWidthPx: 920, scale: 40, layoutMode: "paginated" });
     expect(deps.setOptions).toHaveBeenCalledTimes(2);
+    expect(deps.setOptions.mock.calls[1]?.[0]).toMatchObject({
+      breaks: "auto",
+      condense: "none",
+      adjustPageHeight: false,
+    });
+
+    // Toggling back to continuous re-invokes setOptions with adjustPageHeight: true
+    engraver.render(score, { pageWidthPx: 920, scale: 40, layoutMode: "continuous" });
+    expect(deps.setOptions).toHaveBeenCalledTimes(3);
+    expect(deps.setOptions.mock.calls[2]?.[0]).toMatchObject({
+      breaks: "auto",
+      condense: "none",
+      adjustPageHeight: true,
+    });
 
     engraver.dispose();
     expect(deps.destroyToolkit).toHaveBeenCalledTimes(1);
     expect(deps.disposeExtractor).toHaveBeenCalledTimes(1);
 
-    // Post-dispose render throws ErrEngraverDisposed
     try {
       engraver.render(score, { pageWidthPx: 920 });
       expect.unreachable();
@@ -195,68 +285,7 @@ describe("VerovioEngraver facade", () => {
 
   it("rolls back cleanly on ErrInvalidScoreInput or ErrHitMapIncomplete without poisoning toolkit", async () => {
     const deps = makeFakeDeps();
-    let failCoverage = true;
-    deps.geometryExtractor.extractPageGeometry = (pageIndex, svgMarkup, startingSystemIndex) => {
-      if (failCoverage) {
-        return {
-          pageIndex,
-          viewBox: "0 0 920 120",
-          width: 920,
-          height: 120,
-          svgMarkup,
-          systemCount: 1,
-          measures: [
-            {
-              measureId: "m_1",
-              systemIndex: startingSystemIndex,
-              bbox: { x: 10, y: 10, width: 300, height: 80 },
-              contentEndX: 305,
-              staffTop: 30,
-              staffBottom: 70,
-            },
-          ],
-          events: [],
-        };
-      }
-      return {
-        pageIndex,
-        viewBox: "0 0 920 120",
-        width: 920,
-        height: 120,
-        svgMarkup,
-        systemCount: 1,
-        measures: [
-          {
-            measureId: "m_1",
-            systemIndex: startingSystemIndex,
-            bbox: { x: 10, y: 10, width: 300, height: 80 },
-            contentEndX: 305,
-            staffTop: 30,
-            staffBottom: 70,
-          },
-        ],
-        events: [
-          {
-            eventId: "e_1",
-            measureId: "m_1",
-            systemIndex: startingSystemIndex,
-            bbox: { x: 50, y: 30, width: 14, height: 24 },
-            anchorX: 57,
-            staffTop: 30,
-            staffBottom: 70,
-          },
-          {
-            eventId: "e_2",
-            measureId: "m_1",
-            systemIndex: startingSystemIndex,
-            bbox: { x: 150, y: 40, width: 12, height: 12 },
-            anchorX: 156,
-            staffTop: 30,
-            staffBottom: 70,
-          },
-        ],
-      };
-    };
+    deps.setFailCoverage(true);
 
     const engraver = createVerovioEngraver({
       loader: deps.loader,
@@ -264,14 +293,13 @@ describe("VerovioEngraver facade", () => {
     });
     await engraver.init();
 
-    const valid = makeScore();
-    const invalid = { ...valid, schemaVersion: "2.0" } as unknown as ScoreDTO;
+    const valid = makeMultistaffScore();
+    const invalid = { ...valid, schemaVersion: "1.0" } as unknown as ScoreDTO;
     expect(() => engraver.render(invalid, { pageWidthPx: 920 })).toThrowError(EngraverError);
     expect(() => engraver.render(valid, { pageWidthPx: 920 })).toThrowError(EngraverError);
 
-    // Subsequent valid render succeeds cleanly because session rolled back to Ready
-    failCoverage = false;
+    deps.setFailCoverage(false);
     const ok = engraver.render(valid, { pageWidthPx: 920 });
-    expect(ok.events.size).toBe(2);
+    expect(ok.events.size).toBe(3);
   });
 });

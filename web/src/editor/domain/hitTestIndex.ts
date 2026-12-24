@@ -1,42 +1,84 @@
-import type { RenderedScore } from "../../contracts";
+import type {
+  EventHitBox,
+  MeasureHitBox,
+  Rect,
+  RenderedScore,
+  StaffHitBox,
+} from "../../contracts";
 
-const HIT_PAD_PX = 4;
+function containsPoint(rect: Rect, x: number, y: number, pad = 0): boolean {
+  return (
+    x >= rect.x - pad &&
+    x <= rect.x + rect.width + pad &&
+    y >= rect.y - pad &&
+    y <= rect.y + rect.height + pad
+  );
+}
+
+function rectsIntersect(a: Rect, b: Rect): boolean {
+  return (
+    a.x <= b.x + b.width &&
+    a.x + a.width >= b.x &&
+    a.y <= b.y + b.height &&
+    a.y + a.height >= b.y
+  );
+}
 
 /**
- * Pure spatial hit-test Value Object resolving SVG viewBox coordinates to exact eventId.
+ * Pure Value Object for 0-WASM, 0-DOM-reflow spatial hit-testing in SVG viewBox space.
  */
 export class SpatialHitTestIndex {
-  public hitTest(
-    pageIndex: number,
-    viewBoxX: number,
-    viewBoxY: number,
-    renderedScore: RenderedScore,
-  ): string | null {
-    let bestId: string | null = null;
-    let bestDistSq = Number.POSITIVE_INFINITY;
+  private readonly rendered: RenderedScore;
 
-    for (const hit of renderedScore.events.values()) {
+  private constructor(rendered: RenderedScore) {
+    this.rendered = rendered;
+  }
+
+  public static fromRendered(rendered: RenderedScore): SpatialHitTestIndex {
+    return new SpatialHitTestIndex(rendered);
+  }
+
+  public hitTestEvent(pageIndex: number, x: number, y: number): EventHitBox | null {
+    let best: EventHitBox | null = null;
+    let bestDist = Infinity;
+    for (const hit of this.rendered.events.values()) {
       if (hit.pageIndex !== pageIndex) continue;
-      const minX = hit.bbox.x - HIT_PAD_PX;
-      const maxX = hit.bbox.x + hit.bbox.width + HIT_PAD_PX;
-      const minY = hit.bbox.y - HIT_PAD_PX;
-      const maxY = hit.bbox.y + hit.bbox.height + HIT_PAD_PX;
-
-      if (viewBoxX < minX || viewBoxX > maxX || viewBoxY < minY || viewBoxY > maxY) {
-        continue;
-      }
-
-      const centerY = hit.bbox.y + hit.bbox.height / 2;
-      const dx = viewBoxX - hit.anchorX;
-      const dy = viewBoxY - centerY;
-      const distSq = dx * dx + dy * dy;
-
-      if (distSq < bestDistSq) {
-        bestDistSq = distSq;
-        bestId = hit.eventId;
+      if (!containsPoint(hit.bbox, x, y, 6)) continue;
+      const dist = Math.hypot(x - hit.anchorX, y - hit.noteheadCenterY);
+      if (dist < bestDist) {
+        best = hit;
+        bestDist = dist;
       }
     }
+    return best;
+  }
 
-    return bestId;
+  public hitTestMeasureNumber(pageIndex: number, x: number, y: number): MeasureHitBox | null {
+    for (const m of this.rendered.measures.values()) {
+      if (m.pageIndex !== pageIndex || !m.mNumBBox) continue;
+      if (containsPoint(m.mNumBBox, x, y, 6)) return m;
+    }
+    return null;
+  }
+
+  public hitTestStaff(pageIndex: number, x: number, y: number): StaffHitBox | null {
+    for (const st of this.rendered.staves) {
+      if (st.pageIndex !== pageIndex) continue;
+      if (x >= st.leftX && x <= st.rightX && y >= st.staffTop - 8 && y <= st.staffBottom + 8) {
+        return st;
+      }
+    }
+    return null;
+  }
+
+  public selectEventsInRect(pageIndex: number, rect: Rect): readonly EventHitBox[] {
+    const out: EventHitBox[] = [];
+    for (const hit of this.rendered.events.values()) {
+      if (hit.pageIndex !== pageIndex) continue;
+      if (rectsIntersect(hit.bbox, rect)) {
+        out.push(hit);
+      }
+    }
+    return out;
   }
 }

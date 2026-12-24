@@ -1,483 +1,588 @@
 import type {
-  EngraverPort,
+  EngraverLayoutMode,
+  EnsemblePreset,
   PlaybackPlan,
-  PlaybackPort,
   RenderedScore,
   ScoreCorePort,
+  ScoreDTO,
 } from "../../contracts";
-import type { EditorAction } from "../domain/actions";
-import { CursorPosition } from "../domain/cursor";
+import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { EditorSession, EditorSessionFactory } from "../domain/editorSession";
 import type { EditorEffect } from "../domain/effects";
 import { KeyIntentPolicy } from "../domain/keyIntentPolicy";
-import { OverlayProjector } from "../domain/overlayProjector";
+import { OverlayProjector, PlayheadInterpolationStrategy } from "../domain/overlayProjector";
 import type {
   AsyncLifecyclePort,
   BrowserFilePort,
   CommandDispatcherPort,
+  PlaybackAuditionPort,
   PlaybackControlPort,
   PlaybackObserverPort,
   PlaybackPlanPort,
+  PlaybackRehearsePort,
   ScoreEngraverPort,
+  ScoreInteropPort,
   ScorePersistencePort,
   ScoreQueryPort,
+  UiInteractionPort,
 } from "../domain/ports";
-import { BrowserFileAdapter } from "./browserFileAdapter";
+import { RequiresDirtyDiscardConfirmSpec } from "../domain/specifications";
+import { ChoralLinterRailView } from "./choralLinterRailView";
+import { ChromeHeaderView } from "./chromeHeaderView";
+import { CommandPaletteView } from "./commandPaletteView";
+import { CursorMicroHudView } from "./cursorMicroHudView";
 import { DomFocusAdapter } from "./domFocusAdapter";
+import { EmptyPresetView } from "./emptyPresetView";
 import { ImportErrorBannerView } from "./importErrorBannerView";
+import { MiniDslStripView } from "./miniDslStripView";
+import { RehearseDockView } from "./rehearseDockView";
 import { SheetViewport } from "./sheetViewport";
 import { ShortcutModalView } from "./shortcutModalView";
-import { StatusBarView } from "./statusBarView";
-import { TopBarView } from "./topBarView";
 
 export interface EditorConfig {
-  readonly pageWidthPx: number;
-  readonly scale: number;
-  readonly overflowFlashMs: number;
+  readonly pageWidthPx?: number;
+  readonly scale?: number;
+  readonly layoutMode?: EngraverLayoutMode;
+  readonly overflowFlashMs?: number;
+  readonly initialHash?: string;
+  readonly initialPreset?: EnsemblePreset;
+  readonly viewportWidth?: number;
 }
 
-export interface JiwaMetricsSnapshot {
-  readonly wasmCallsInRaf: number;
-  readonly wasmCallsInHover: number;
-  readonly lastRenderDurationMs: number;
-  readonly lastKeystrokeToPaintMs: number;
-}
-
-declare global {
-  interface Window {
-    __jiwaMetrics?: JiwaMetricsSnapshot;
-  }
+export interface EditorMetrics {
+  wasmCallsInRaf: number;
+  wasmCallsInHover: number;
+  verovioRendersOnSpotlight: number;
+  lastRenderDurationMs: number;
+  lastHotEditCompileMs: number;
+  lastKeystrokeToPaintMs: number;
 }
 
 export interface EditorShellDeps {
-  readonly scoreCore: ScoreCorePort;
-  readonly engraver: EngraverPort;
-  readonly playback: PlaybackPort;
-  readonly config: EditorConfig;
-  readonly fileAdapter?: BrowserFilePort & { dispose(): void };
+  readonly coreLife: AsyncLifecyclePort;
+  readonly coreCmd: CommandDispatcherPort;
+  readonly coreQuery: ScoreQueryPort;
+  readonly corePersist: ScorePersistencePort;
+  readonly coreInterop: ScoreInteropPort;
+  readonly engraver: ScoreEngraverPort;
+  readonly pbCtrl: PlaybackControlPort;
+  readonly pbPlan: PlaybackPlanPort;
+  readonly pbRehearse: PlaybackRehearsePort;
+  readonly pbAudition: PlaybackAuditionPort;
+  readonly pbObs: PlaybackObserverPort;
+  readonly pbDispose?: { dispose(): void };
+  readonly files: BrowserFilePort;
+  readonly ui?: UiInteractionPort;
+  readonly config?: EditorConfig;
 }
 
 /**
- * Orchestrates EditorSession effects across segregated Core, Engraver, Playback, and View ports.
+ * Adapter Coordinator orchestrating EditorSession, 15 ISP ports, rAF coalescing, hot-swap, and #s= hydration.
  */
 export class EditorShell {
+  private readonly deps: EditorShellDeps;
+  private readonly config: EditorConfig;
   private readonly session: EditorSession;
-  private readonly keyPolicy = new KeyIntentPolicy();
-  private readonly cmdPort: CommandDispatcherPort;
-  private readonly queryPort: ScoreQueryPort;
-  private readonly persistPort: ScorePersistencePort;
-  private readonly coreLife: AsyncLifecyclePort;
-  private readonly engraverPort: ScoreEngraverPort;
-  private readonly pbCtrl: PlaybackControlPort;
-  private readonly pbPlan: PlaybackPlanPort;
-  private readonly pbObs: PlaybackObserverPort;
-  private readonly pbDispose: { dispose(): void };
-  private readonly filePort: BrowserFilePort & { dispose(): void };
-  private readonly uiPort: DomFocusAdapter;
-  private readonly topBar: TopBarView;
-  private readonly bannerView: ImportErrorBannerView;
-  private readonly viewport: SheetViewport;
-  private readonly statusBar: StatusBarView;
-  private readonly modalView: ShortcutModalView;
+  private readonly dirtySpec = new RequiresDirtyDiscardConfirmSpec();
+  private readonly metrics: EditorMetrics = {
+    wasmCallsInRaf: 0,
+    wasmCallsInHover: 0,
+    verovioRendersOnSpotlight: 0,
+    lastRenderDurationMs: 0,
+    lastHotEditCompileMs: 0,
+    lastKeystrokeToPaintMs: 0,
+  };
 
-  private renderedScore: RenderedScore | null = null;
+  private activeInRaf = false;
+  private activeInHover = false;
+  private activeInSpotlight = false;
+
+  private header!: ChromeHeaderView;
+  private banner!: ImportErrorBannerView;
+  private tokenView!: import("./onCanvasTokenView").OnCanvasTokenView;
+  private emptyView!: EmptyPresetView;
+  private viewport!: SheetViewport;
+  private linterRail!: ChoralLinterRailView;
+  private microHud!: CursorMicroHudView;
+  private dslStrip!: MiniDslStripView;
+  private rehearseDock!: RehearseDockView;
+  private palette!: CommandPaletteView;
+  private shortcutModal!: ShortcutModalView;
+  private ui!: UiInteractionPort;
+
+  private rendered: RenderedScore | null = null;
   private cachedPlan: PlaybackPlan | null = null;
+  private renderRafId: number | null = null;
+  private pendingRenderLayout: EngraverLayoutMode | null = null;
   private overflowTimer: ReturnType<typeof setTimeout> | null = null;
-  private unsubscribers: (() => void)[] = [];
+  private unsubs: (() => void)[] = [];
   private disposed = false;
 
-  private wasmCallsInRaf = 0;
-  private wasmCallsInHover = 0;
-  private inRafCallback = false;
-  private inHoverCallback = false;
-  private lastRenderDurationMs = 0;
-  private lastKeystrokeToPaintMs = 0;
-  private activeKeystrokeStartMs: number | null = null;
-
-  private readonly onKeyDownBound: (e: KeyboardEvent) => void;
-  private readonly onVisibilityBound: () => void;
-
-  public constructor(root: HTMLElement, deps: EditorShellDeps) {
-    this.cmdPort = deps.scoreCore;
-    this.queryPort = deps.scoreCore;
-    this.persistPort = deps.scoreCore;
-    this.coreLife = deps.scoreCore;
-    this.engraverPort = deps.engraver;
-    this.pbCtrl = deps.playback;
-    this.pbPlan = deps.playback;
-    this.pbObs = deps.playback;
-    this.pbDispose = deps.playback;
-    this.config = deps.config;
-
-    this.session = EditorSessionFactory.createBooting(deps.config.overflowFlashMs);
-    this.filePort = deps.fileAdapter ?? new BrowserFileAdapter();
-
-    const shellEl = document.createElement("div");
-    shellEl.className = "jiwa-shell";
-    const topEl = document.createElement("header");
-    const bannerEl = document.createElement("div");
-    const deskEl = document.createElement("main");
-    const statusEl = document.createElement("footer");
-    const modalEl = document.createElement("div");
-    shellEl.append(topEl, bannerEl, deskEl, statusEl, modalEl);
-    root.replaceChildren(shellEl);
-
-    this.viewport = new SheetViewport(
-      deskEl,
-      (eventId) => this.dispatch({ type: "PointerClickEvent", eventId }),
-      () => {
-        this.inHoverCallback = true;
-        try {
-          /* Hover path reads only cached RenderedScore/DOM, 0 ScoreCore calls */
-        } finally {
-          this.inHoverCallback = false;
-        }
-      },
-    );
-    this.uiPort = new DomFocusAdapter(() => this.viewport.getCanvasElement());
-    this.topBar = new TopBarView(topEl, this.uiPort, (action) => this.dispatch(action));
-    this.bannerView = new ImportErrorBannerView(bannerEl, this.uiPort, () =>
-      this.dispatch({ type: "DismissImportError" }),
-    );
-    this.statusBar = new StatusBarView(statusEl);
-    this.modalView = new ShortcutModalView(modalEl, this.uiPort, () =>
-      this.dispatch({ type: "ToggleShortcutModal", open: false }),
-    );
-
-    this.onKeyDownBound = (e) => this.handleKeyDown(e);
-    this.onVisibilityBound = () => {
-      if (document.visibilityState === "hidden") {
-        this.dispatch({ type: "VisibilityHidden" });
-      }
-    };
-    this.installMetricsHook();
+  public constructor(deps: EditorShellDeps) {
+    this.deps = deps;
+    this.config = deps.config ?? {};
+    this.session = EditorSessionFactory.createBooting({
+      layoutMode: this.config.layoutMode,
+      overflowFlashMs: this.config.overflowFlashMs,
+    });
   }
 
-  private readonly config: EditorConfig;
+  public snapshot(): EditorSnapshot {
+    return this.session.snapshot();
+  }
 
-  public async boot(): Promise<void> {
-    await Promise.all([this.coreLife.init(), this.engraverPort.init()]);
-    if (this.disposed) return;
+  public getMetrics(): Readonly<EditorMetrics> {
+    return Object.freeze({ ...this.metrics });
+  }
 
-    window.addEventListener("keydown", this.onKeyDownBound);
-    document.addEventListener("visibilitychange", this.onVisibilityBound);
+  public async mount(container: HTMLElement): Promise<void> {
+    const dispatch = (action: EditorAction) => this.dispatch(action);
+    this.viewport = new SheetViewport({ dispatch });
+    this.ui = this.deps.ui ?? new DomFocusAdapter(this.viewport.root);
 
-    this.unsubscribers.push(
-      this.pbObs.onPlayhead((frame) => {
-        this.inRafCallback = true;
+    const { OnCanvasTokenView } = await import("./onCanvasTokenView");
+    this.header = new ChromeHeaderView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
+    this.banner = new ImportErrorBannerView(dispatch);
+    this.tokenView = new OnCanvasTokenView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
+    this.emptyView = new EmptyPresetView(dispatch);
+    this.linterRail = new ChoralLinterRailView();
+    this.microHud = new CursorMicroHudView();
+    this.dslStrip = new MiniDslStripView({ dispatch });
+    this.rehearseDock = new RehearseDockView({
+      dispatch,
+      onUnlockAudio: () => this.deps.pbCtrl.unlock(),
+    });
+    this.palette = new CommandPaletteView(dispatch);
+    this.shortcutModal = new ShortcutModalView(dispatch);
+
+    const workspace = document.createElement("div");
+    workspace.className = "jiwa-workspace";
+    workspace.append(this.tokenView.root, this.emptyView.root, this.viewport.root);
+
+    const main = document.createElement("main");
+    main.className = "jiwa-main";
+    main.append(workspace, this.linterRail.root);
+
+    const app = document.createElement("div");
+    app.className = "jiwa-app";
+    app.append(
+      this.header.root,
+      this.banner.root,
+      main,
+      this.microHud.root,
+      this.dslStrip.root,
+      this.rehearseDock.root,
+      this.palette.root,
+      this.shortcutModal.root,
+    );
+    container.replaceChildren(app);
+    this.renderViews(this.session.snapshot());
+
+    if (typeof window !== "undefined") {
+      Object.defineProperty(window, "__jiwaMetrics", {
+        configurable: true,
+        enumerable: true,
+        get: () => this.getMetrics(),
+      });
+      const onKeyDown = (ev: KeyboardEvent) => this.handleKeyDown(ev);
+      const onVisibility = () => {
+        if (document.visibilityState === "hidden") this.dispatch({ type: "VisibilityHidden" });
+      };
+      window.addEventListener("keydown", onKeyDown);
+      document.addEventListener("visibilitychange", onVisibility);
+      this.unsubs.push(
+        () => window.removeEventListener("keydown", onKeyDown),
+        () => document.removeEventListener("visibilitychange", onVisibility),
+      );
+    }
+
+    this.unsubs.push(
+      this.deps.pbObs.onPlayhead((frame) => {
+        this.activeInRaf = true;
         try {
           this.dispatch({ type: "PlayheadTick", frame });
         } finally {
-          this.inRafCallback = false;
+          this.activeInRaf = false;
         }
       }),
-      this.pbObs.onEnded(() => {
-        this.dispatch({ type: "PlaybackEnded" });
-      }),
-      this.pbObs.onBackendChange((backendMode) => {
-        this.dispatch({ type: "BackendChanged", backendMode });
-      }),
+      this.deps.pbObs.onRateChange((rateBps) => this.dispatch({ type: "RateChanged", rateBps })),
+      this.deps.pbObs.onEnded(() => this.dispatch({ type: "PlaybackEnded" })),
     );
 
-    const score = this.queryPort.getScore();
-    const history = this.queryPort.getHistoryMeta();
-    this.dispatch({ type: "BootSucceeded", score, history });
+    await Promise.all([this.deps.coreLife.init(), this.deps.engraver.init()]);
+
+    const hash = this.config.initialHash ?? (typeof window !== "undefined" ? window.location.hash : "");
+    if (hash && hash.startsWith("#s=")) {
+      this.dispatch({ type: "BootWithHash", hash });
+    } else if (this.config.initialPreset) {
+      this.dispatch({ type: "SelectPreset", preset: this.config.initialPreset });
+    } else {
+      this.dispatch({ type: "BootToEmpty" });
+    }
+  }
+
+  public dispatch(action: EditorAction): void {
+    if (this.disposed) return;
+    const prevHover = this.activeInHover;
+    const prevSpot = this.activeInSpotlight;
+    if (action.type === "PointerHoverEvent") this.activeInHover = true;
+    if (
+      action.type === "SetSpotlight" ||
+      action.type === "SetSpotlightByIndex" ||
+      action.type === "SetHardSolo" ||
+      action.type === "SetHardSoloByIndex" ||
+      action.type === "ToggleMissingOne" ||
+      action.type === "SetFullMix"
+    ) {
+      this.activeInSpotlight = true;
+    }
+
+    try {
+      const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+      const { state, effects } = this.session.applyAction(action);
+      this.runEffects(effects, state);
+      this.renderViews(this.session.snapshot());
+      if (action.type !== "PlayheadTick" && typeof performance !== "undefined") {
+        this.metrics.lastKeystrokeToPaintMs = performance.now() - t0;
+      }
+    } finally {
+      this.activeInHover = prevHover;
+      this.activeInSpotlight = prevSpot;
+    }
+  }
+
+  public flushPendingRender(): void {
+    if (this.pendingRenderLayout === null) return;
+    const mode = this.pendingRenderLayout;
+    this.pendingRenderLayout = null;
+    if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.renderRafId);
+      this.renderRafId = null;
+    }
+    this.executeRender(mode);
   }
 
   public dispose(): void {
     this.disposed = true;
-    if (this.overflowTimer !== null) {
-      clearTimeout(this.overflowTimer);
-      this.overflowTimer = null;
+    if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.renderRafId);
     }
-    window.removeEventListener("keydown", this.onKeyDownBound);
-    document.removeEventListener("visibilitychange", this.onVisibilityBound);
-    for (const unsub of this.unsubscribers) unsub();
-    this.unsubscribers = [];
-    this.filePort.dispose();
-    this.viewport.dispose();
-    this.coreLife.dispose();
-    this.engraverPort.dispose();
-    this.pbDispose.dispose();
+    if (this.overflowTimer !== null) clearTimeout(this.overflowTimer);
+    for (const u of this.unsubs) u();
+    this.unsubs = [];
+    this.deps.files.setDirtyUnloadGuard(false);
+    this.deps.pbCtrl.stop();
+    this.deps.pbDispose?.dispose();
+    this.deps.coreLife.dispose();
+    this.deps.engraver.dispose();
   }
 
-  private handleKeyDown(e: KeyboardEvent): void {
-    const snap = this.session.getSnapshot();
-    const intent = this.keyPolicy.resolve(
+  private recordCoreCall(): void {
+    if (this.activeInRaf) this.metrics.wasmCallsInRaf += 1;
+    if (this.activeInHover) this.metrics.wasmCallsInHover += 1;
+  }
+
+  private handleKeyDown(ev: KeyboardEvent): void {
+    const snap = this.session.snapshot();
+    if (snap.focusScope === "Canvas" && this.ui.isEditingTextInput(ev.target)) {
+      return;
+    }
+    const intent = KeyIntentPolicy.resolve(
       {
-        key: e.key,
-        code: e.code,
-        shiftKey: e.shiftKey,
-        ctrlKey: e.ctrlKey,
-        metaKey: e.metaKey,
-        altKey: e.altKey,
-        isEditingTextInput: this.uiPort.isEditingTextInput(e.target),
+        key: ev.key,
+        code: ev.code,
+        shiftKey: ev.shiftKey,
+        ctrlKey: ev.ctrlKey,
+        metaKey: ev.metaKey,
+        altKey: ev.altKey,
       },
-      snap.mode,
-      snap.shortcutModalOpen,
+      {
+        posture: snap.posture,
+        substate: snap.substate,
+        focusScope: snap.focusScope,
+        readOnlyHashLock: snap.rehearsal.readOnlyHashLock,
+        shortcutModalOpen: snap.shortcutModalOpen,
+      },
     );
-    if (intent.preventDefault) e.preventDefault();
-    if (!intent.action) return;
-    this.activeKeystrokeStartMs = performance.now();
-    this.dispatch(intent.action);
-  }
-
-  private dispatch(action: EditorAction): void {
-    if (this.disposed) return;
-    const output = this.session.applyAction(action);
-    this.syncViews(output.snapshot);
-    this.runEffects(output.effects);
-    if (this.activeKeystrokeStartMs !== null && action.type !== "PlayheadTick") {
-      this.lastKeystrokeToPaintMs = performance.now() - this.activeKeystrokeStartMs;
-      this.activeKeystrokeStartMs = null;
+    if (!intent) return;
+    ev.preventDefault();
+    if ("reason" in intent && intent.type === "RejectedInRehearse") {
+      this.header.announce(intent.reason, "polite");
+      return;
     }
+    if (intent.type === "PlayToggle" || intent.type === "PlayFromStart") {
+      this.deps.pbCtrl.unlock();
+    }
+    this.dispatch(intent);
   }
 
-  private syncViews(snapshot: ReturnType<EditorSession["getSnapshot"]>): void {
-    this.topBar.render(snapshot);
-    this.statusBar.render(snapshot);
-    this.bannerView.render(snapshot.importError);
-    this.modalView.render(snapshot.shortcutModalOpen);
-  }
-
-  private runEffects(effects: readonly EditorEffect[]): void {
+  private runEffects(effects: readonly EditorEffect[], snap: EditorSnapshot): void {
     for (const eff of effects) {
-      if (this.disposed) return;
-      this.executeEffect(eff);
-    }
-  }
-
-  private executeEffect(eff: EditorEffect): void {
-    switch (eff.type) {
-      case "SyncUnlockAudio":
-        this.pbCtrl.unlock();
-        return;
-      case "CompilePlanIfStale":
-        if (this.session.isPlanStale(this.cachedPlan)) {
-          this.recordHotPathCoreCall();
-          this.cachedPlan = this.queryPort.compilePlayback();
+      switch (eff.type) {
+        case "HydrateRehearsalLink": {
+          this.recordCoreCall();
+          const res = this.deps.coreInterop.decodeRehearsalLink(eff.hash);
+          if (res.ok) {
+            this.dispatch({
+              type: "BootSucceeded",
+              score: res.score,
+              history: res.history ?? this.deps.coreQuery.getHistoryMeta(),
+              diagnostics: res.diagnostics ?? this.deps.coreQuery.lint(),
+              linkParams: res.params,
+            });
+          } else {
+            this.dispatch({ type: "BootFailed", message: res.error.message });
+            this.dispatch({ type: "BootToEmpty" });
+          }
+          break;
         }
-        this.pbPlan.loadPlan(this.cachedPlan!);
-        return;
-      case "StartPlayback": {
-        const plan = this.cachedPlan;
-        const startSec = plan ? this.session.resolvePlayStartSec(plan, eff.target) : 0;
-        void this.pbCtrl.play(startSec);
-        return;
-      }
-      case "PausePlayback": {
-        const pausedSec = this.pbCtrl.pause();
-        this.dispatch({ type: "PlaybackPausedSynced", pausedSec });
-        return;
-      }
-      case "StopPlayback":
-        this.pbCtrl.stop();
-        this.viewport.updatePlayhead(null);
-        return;
-      case "UpdatePlayheadFastPath":
-        if (this.renderedScore) {
-          const geom = OverlayProjector.projectPlayheadFastPath(
-            eff.frame,
-            this.renderedScore,
-            this.cachedPlan,
-            this.session.getSnapshot().mode === "Paused",
-          );
-          this.viewport.updatePlayhead(geom);
+        case "CreateEnsemblePreset": {
+          this.recordCoreCall();
+          const res = this.deps.corePersist.newPreset(eff.preset);
+          this.handleCoreResult("preset", res);
+          break;
         }
-        return;
-      case "RenderScore":
-        this.renderScoreAndOverlays();
-        return;
-      case "RenderOverlay":
-        this.renderOverlaysOnly();
-        return;
-      case "FocusCanvas":
-        this.uiPort.focusCanvas();
-        return;
-      case "BlurActiveInput":
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
+        case "LoadDemo": {
+          this.recordCoreCall();
+          const res = this.deps.corePersist.newPreset("satb-choir");
+          this.handleCoreResult("preset", res);
+          this.dispatch({ type: "SetMetadata", title: "Abide With Me", composer: "W. H. Monk" });
+          break;
         }
-        return;
-      case "SyncUnloadGuard":
-        this.filePort.setDirtyUnloadGuard(eff.isDirty);
-        return;
-      case "ScrollEventIntoView":
-        if (this.renderedScore) {
-          const hit = this.renderedScore.events.get(eff.eventId);
+        case "DispatchCommand": {
+          this.recordCoreCall();
+          const res = this.deps.coreCmd.dispatch(eff.command);
+          this.handleCoreResult(eff.origin, res);
+          break;
+        }
+        case "DispatchDslStrip": {
+          this.recordCoreCall();
+          const res = this.deps.coreCmd.parseDslAndApply(eff.request);
+          this.handleCoreResult("dsl", res, undefined, eff.advanceBar);
+          break;
+        }
+        case "UndoCommand":
+          this.recordCoreCall();
+          this.handleCoreResult("edit", this.deps.coreCmd.undo());
+          break;
+        case "RedoCommand":
+          this.recordCoreCall();
+          this.handleCoreResult("edit", this.deps.coreCmd.redo());
+          break;
+        case "SaveJson": {
+          this.recordCoreCall();
+          this.deps.files.downloadTextFile("score.jiwa.json", this.deps.corePersist.exportJson(), "application/json");
+          const cleanHistory = this.deps.corePersist.markClean();
+          this.dispatch({ type: "SaveSucceeded", history: cleanHistory });
+          break;
+        }
+        case "ExportMusicXml":
+          this.recordCoreCall();
+          this.deps.files.downloadTextFile("score.musicxml", this.deps.coreInterop.exportMusicXml(), "application/xml");
+          break;
+        case "PickAndLoadJson":
+          if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
+          this.deps.pbCtrl.stop();
+          void this.deps.files.pickTextFile(".json,.jiwa.json").then((f) => {
+            if (f) {
+              this.recordCoreCall();
+              this.handleCoreResult("load", this.deps.corePersist.loadJson(f.content));
+            }
+          });
+          break;
+        case "PickAndImportMusicXml":
+          if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
+          this.deps.pbCtrl.stop();
+          void this.deps.files.pickTextFile(".musicxml,.xml").then((f) => {
+            if (f) {
+              this.recordCoreCall();
+              const res = this.deps.coreInterop.importMusicXml(f.content);
+              this.handleCoreResult("load", res, res.warnings);
+            }
+          });
+          break;
+        case "EncodeAndCopyRehearsalLink": {
+          this.recordCoreCall();
+          const enc = this.deps.coreInterop.encodeRehearsalLink(eff.params);
+          if (enc.ok) {
+            void this.deps.files.copyToClipboard(enc.hash);
+            this.header.announce("Rehearsal link copied.", "polite");
+          } else if (enc.error.code === "ErrPayloadTooLarge") {
+            this.deps.files.downloadTextFile("score.jiwa.json", this.deps.corePersist.exportJson(), "application/json");
+            this.header.announce("Score too large for URL; downloaded .jiwa.json instead.", "polite");
+          }
+          break;
+        }
+        case "CompileAndHotSwapPlan": {
+          this.recordCoreCall();
+          const t0 = typeof performance !== "undefined" ? performance.now() : 0;
+          const nextPlan = this.deps.coreQuery.compilePlayback();
+          if (typeof performance !== "undefined") this.metrics.lastHotEditCompileMs = performance.now() - t0;
+          this.cachedPlan = nextPlan;
+          this.deps.pbPlan.hotSwapPlan(nextPlan);
+          break;
+        }
+        case "CoalescedRenderScore":
+          this.scheduleRender(eff.layoutMode);
+          break;
+        case "RenderOverlay":
+          if (this.rendered) {
+            this.viewport.renderOverlays(OverlayProjector.project(snap, this.rendered, this.cachedPlan));
+          }
+          break;
+        case "UpdatePlayheadFastPath":
+          if (this.rendered) {
+            this.viewport.updatePlayhead(
+              PlayheadInterpolationStrategy.project(eff.frame, this.rendered, this.cachedPlan, snap.transport === "Paused"),
+            );
+          }
+          break;
+        case "ScrollEventIntoView": {
+          const hit = this.rendered?.events.get(eff.eventId);
           if (hit) this.viewport.scrollToPoint(hit.pageIndex, hit.bbox.y);
+          break;
         }
-        return;
-      case "DispatchCommand": {
-        this.recordHotPathCoreCall();
-        const res = this.cmdPort.dispatch(eff.command);
-        const out = this.session.handleDispatchResult(eff.origin, res, this.queryPort.getScore());
-        this.syncViews(out.snapshot);
-        this.runEffects(out.effects);
-        return;
+        case "SyncUnlockAudio":
+          this.deps.pbCtrl.unlock();
+          break;
+        case "StartPlayback":
+          if (!this.cachedPlan) {
+            this.recordCoreCall();
+            this.cachedPlan = this.deps.coreQuery.compilePlayback();
+            this.deps.pbPlan.loadPlan(this.cachedPlan);
+          }
+          void this.deps.pbCtrl.play(eff.fromSec);
+          break;
+        case "PausePlayback":
+          this.deps.pbCtrl.pause();
+          break;
+        case "StopPlayback":
+          this.deps.pbCtrl.stop();
+          break;
+        case "AuditionChord":
+          this.deps.pbAudition.auditionChord(eff.pitches, eff.partRole);
+          break;
+        case "SyncMixState":
+          this.deps.pbRehearse.setMixState(eff.mixState);
+          if (this.rendered && snap.score) {
+            const staffN = snap.posture === "rehearse"
+              ? snap.rehearsal.resolveSpotlightStaffN(snap.score, this.rendered.staffNByStaffId)
+              : null;
+            this.viewport.setSpotlightStaff(staffN);
+          }
+          break;
+        case "SyncSpotlightCssAttr":
+          this.viewport.setSpotlightStaff(eff.staffN);
+          break;
+        case "SyncLoopBracket":
+          this.deps.pbRehearse.setLoopBracket(eff.loop);
+          break;
+        case "SyncTempoTrainer":
+          this.deps.pbRehearse.setTempoTrainer(eff.config);
+          break;
+        case "SyncStagePosition":
+          this.deps.pbRehearse.setStagePosition(eff.partId, eff.position);
+          break;
+        case "SyncUnloadGuard":
+          this.deps.files.setDirtyUnloadGuard(eff.isDirty);
+          break;
+        case "ClearLocationHash":
+          this.ui.clearLocationHash();
+          break;
+        case "FocusCanvas":
+          this.ui.focusCanvas();
+          break;
+        case "FocusScopeElement":
+          if (eff.scope === "MiniDslStrip") this.dslStrip.focus(eff.stripMode ?? "note");
+          else if (eff.scope === "CommandPalette") this.palette.focus();
+          break;
+        case "TriggerOverflowFlash":
+          if (this.overflowTimer !== null) clearTimeout(this.overflowTimer);
+          this.overflowTimer = setTimeout(() => this.dispatch({ type: "DismissError" }), eff.durationMs);
+          break;
+        case "AnnouncePolite":
+          this.header.announce(eff.message, "polite");
+          break;
+        case "AnnounceAssertive":
+          this.header.announce(eff.message, "assertive");
+          break;
       }
-      case "DispatchUndo": {
-        this.recordHotPathCoreCall();
-        const res = this.cmdPort.undo();
-        const out = this.session.handleDispatchResult(eff.origin, res, this.queryPort.getScore());
-        this.syncViews(out.snapshot);
-        this.runEffects(out.effects);
-        return;
-      }
-      case "DispatchRedo": {
-        this.recordHotPathCoreCall();
-        const res = this.cmdPort.redo();
-        const out = this.session.handleDispatchResult(eff.origin, res, this.queryPort.getScore());
-        this.syncViews(out.snapshot);
-        this.runEffects(out.effects);
-        return;
-      }
-      case "TriggerOverflowFlash":
-        if (this.overflowTimer !== null) clearTimeout(this.overflowTimer);
-        this.overflowTimer = setTimeout(() => {
-          this.overflowTimer = null;
-          this.dispatch({ type: "ClearOverflowFeedback" });
-        }, eff.durationMs);
-        return;
-      case "ExportAndDownloadJson": {
-        const snap = this.session.getSnapshot();
-        const base = (snap.score?.metadata.title || "score")
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-|-$/g, "") || "score";
-        this.filePort.downloadJson(`${base}.jiwa.json`, this.persistPort.exportJson());
-        return;
-      }
-      case "MarkClean":
-        this.dispatch({ type: "SaveSucceeded", history: this.persistPort.markClean() });
-        return;
-      case "ConfirmDiscardAndOpen":
-        if (this.uiPort.confirmDiscardUnsaved()) {
-          void this.openAndLoadFile();
-        }
-        return;
-      case "PickAndLoadJson":
-        void this.openAndLoadFile();
-        return;
-      case "ConfirmDiscardAndLoadDemo":
-        if (this.uiPort.confirmDiscardUnsaved()) {
-          void this.loadDemoScore(eff.slug);
-        }
-        return;
-      case "LoadBundledDemo":
-        void this.loadDemoScore(eff.slug);
-        return;
-      case "AnnouncePolite":
-      case "AnnounceAssertive":
-        return;
     }
   }
 
-  private renderScoreAndOverlays(): void {
-    const snap = this.session.getSnapshot();
-    if (!snap.score) return;
-    if (this.cachedPlan && this.cachedPlan.scoreRevision !== snap.history.revision) {
+  private handleCoreResult(
+    origin: "edit" | "chord-stack" | "dsl" | "preset" | "load",
+    res: ReturnType<ScoreCorePort["dispatch"]>,
+    warnings?: readonly import("../../contracts").MusicXMLWarning[],
+    advanceBar?: boolean,
+  ): void {
+    if (res.ok) {
       this.cachedPlan = null;
-    }
-    this.renderedScore = this.engraverPort.render(snap.score, {
-      pageWidthPx: this.config.pageWidthPx,
-      scale: this.config.scale,
-    });
-    this.lastRenderDurationMs = this.renderedScore.renderDurationMs;
-    this.viewport.mountPages(this.renderedScore);
-    this.renderOverlaysOnly();
-    this.scrollCursorIntoViewIfNeeded();
-  }
-
-  private renderOverlaysOnly(): void {
-    if (!this.renderedScore) return;
-    const models = OverlayProjector.project(
-      this.session.getSnapshot(),
-      this.renderedScore,
-      this.cachedPlan,
-    );
-    this.viewport.renderOverlays(models);
-  }
-
-  private scrollCursorIntoViewIfNeeded(): void {
-    const snap = this.session.getSnapshot();
-    if (!snap.score || !this.renderedScore || snap.mode !== "NoteEntry") return;
-    if (snap.cursor.isGhostEnd()) {
-      const lastId = snap.score.measureMap.at(-1)?.measureId;
-      const mHit = lastId ? this.renderedScore.measures.get(lastId) : undefined;
-      if (mHit) this.viewport.scrollToPoint(mHit.pageIndex, mHit.staffTop);
-      return;
-    }
-    const loc = snap.cursor.resolveEventAt(snap.score);
-    const hit = loc ? this.renderedScore.events.get(loc.event.eventId) : undefined;
-    if (hit) this.viewport.scrollToPoint(hit.pageIndex, hit.bbox.y);
-    else {
-      const first = CursorPosition.jumpBoundary(snap.score, "start");
-      const firstHit = first ? this.renderedScore.events.get(first.event.eventId) : undefined;
-      if (firstHit) this.viewport.scrollToPoint(firstHit.pageIndex, firstHit.bbox.y);
-    }
-  }
-
-  private loadJsonText(raw: string): void {
-    const res = this.persistPort.loadJson(raw);
-    if (!res.ok) {
-      this.dispatch({ type: "LoadFailed", error: res.error });
-      return;
-    }
-    this.cachedPlan = null;
-    this.dispatch({
-      type: "LoadSucceeded",
-      score: res.fullScore ?? this.queryPort.getScore(),
-      history: res.history,
-    });
-  }
-
-  private async openAndLoadFile(): Promise<void> {
-    const raw = await this.filePort.pickJsonFile();
-    if (raw === null || this.disposed) return;
-    this.loadJsonText(raw);
-  }
-
-  public async loadDemoScore(slug = "happy-birthday"): Promise<void> {
-    const safeSlug = slug.replace(/[^a-z0-9-]/gi, "");
-    try {
-      const resp = await fetch(`./demos/${safeSlug}.jiwa.json`, { credentials: "same-origin" });
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status} loading demo "${safeSlug}"`);
-      }
-      const raw = await resp.text();
-      if (this.disposed) return;
-      this.loadJsonText(raw);
-    } catch (err) {
-      if (this.disposed) return;
+      const score: ScoreDTO = res.fullScore ?? this.deps.coreQuery.getScore();
       this.dispatch({
-        type: "LoadFailed",
-        error: {
-          code: "ErrInvalidScore",
-          message: err instanceof Error ? err.message : String(err),
-        },
+        type: "DispatchSucceeded",
+        origin,
+        score,
+        history: res.history,
+        diagnostics: res.diagnostics,
+        createdEventId: res.createdEventId,
+        warnings,
+        advanceStripBar: advanceBar,
+      });
+    } else {
+      this.dispatch({
+        type: "DispatchFailed",
+        error: res.error,
+        dslError: res.dslError,
+        history: res.history,
       });
     }
   }
 
-  private recordHotPathCoreCall(): void {
-    if (this.inRafCallback) this.wasmCallsInRaf++;
-    if (this.inHoverCallback) this.wasmCallsInHover++;
+  private scheduleRender(layoutMode: EngraverLayoutMode): void {
+    this.pendingRenderLayout = layoutMode;
+    if (typeof requestAnimationFrame !== "function") {
+      this.flushPendingRender();
+      return;
+    }
+    if (this.renderRafId !== null) return;
+    this.renderRafId = requestAnimationFrame(() => {
+      this.renderRafId = null;
+      this.flushPendingRender();
+    });
   }
 
-  private installMetricsHook(): void {
-    const self = this;
-    Object.defineProperty(window, "__jiwaMetrics", {
-      configurable: true,
-      enumerable: true,
-      get(): JiwaMetricsSnapshot {
-        return Object.freeze({
-          wasmCallsInRaf: self.wasmCallsInRaf,
-          wasmCallsInHover: self.wasmCallsInHover,
-          lastRenderDurationMs: self.lastRenderDurationMs,
-          lastKeystrokeToPaintMs: self.lastKeystrokeToPaintMs,
-        });
-      },
+  private executeRender(layoutMode: EngraverLayoutMode): void {
+    const snap = this.session.snapshot();
+    if (!snap.score) return;
+    if (this.activeInSpotlight) this.metrics.verovioRendersOnSpotlight += 1;
+    const vw = this.config.viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 1200);
+    const scale = this.config.scale ?? (vw <= 767 ? 32 : 40);
+    const rendered = this.deps.engraver.render(snap.score, {
+      pageWidthPx: this.config.pageWidthPx ?? Math.min(1000, vw - 48),
+      scale,
+      layoutMode,
     });
+    this.rendered = rendered;
+    this.metrics.lastRenderDurationMs = rendered.renderDurationMs;
+    this.viewport.mountPages(rendered);
+    const staffN = snap.posture === "rehearse"
+      ? snap.rehearsal.resolveSpotlightStaffN(snap.score, rendered.staffNByStaffId)
+      : null;
+    this.viewport.setSpotlightStaff(staffN);
+    this.viewport.renderOverlays(OverlayProjector.project(snap, rendered, this.cachedPlan));
+  }
+
+  private renderViews(snap: EditorSnapshot): void {
+    this.header.render(snap);
+    this.banner.render(snap);
+    this.tokenView.render(snap);
+    this.emptyView.render(snap);
+    this.linterRail.render(snap);
+    this.microHud.render(snap);
+    this.dslStrip.render(snap);
+    this.rehearseDock.render(snap);
+    this.palette.render(snap);
+    this.shortcutModal.render(snap);
   }
 }

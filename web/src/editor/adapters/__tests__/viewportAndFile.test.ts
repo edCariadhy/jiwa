@@ -1,167 +1,122 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import type { EventHitBox, MeasureHitBox, PageRender, RenderedScore } from "../../../contracts";
+import type { RenderedScore } from "../../../contracts";
 import { BrowserFileAdapter } from "../browserFileAdapter";
 import { SheetViewport } from "../sheetViewport";
-import { SvgOverlayRenderer } from "../svgOverlayRenderer";
 
-function makeMultiPageRendered(pageCount: number): RenderedScore {
-  const pages: PageRender[] = [];
-  const events = new Map<string, EventHitBox>();
-  const measures = new Map<string, MeasureHitBox>();
-
-  for (let p = 0; p < pageCount; p++) {
-    pages.push({
-      pageIndex: p,
-      viewBox: "0 0 920 1200",
-      width: 920,
-      height: 1200,
-      svgMarkup: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 1200"><g id="e_${p + 1}"></g></svg>`,
-    });
-    events.set(`e_${p + 1}`, {
-      eventId: `e_${p + 1}`,
-      measureId: `m_${p + 1}`,
-      pageIndex: p,
-      systemIndex: 0,
-      bbox: { x: 100, y: 120, width: 16, height: 14 },
-      anchorX: 108,
-      staffTop: 100,
-      staffBottom: 140,
-    });
-    measures.set(`m_${p + 1}`, {
-      measureId: `m_${p + 1}`,
-      pageIndex: p,
-      systemIndex: 0,
-      bbox: { x: 90, y: 100, width: 200, height: 40 },
-      contentEndX: 290,
-      staffTop: 100,
-      staffBottom: 140,
-    });
-  }
-
-  return { pages, events, measures, renderDurationMs: 10 };
+function makeRendered(): RenderedScore {
+  return {
+    pages: [{ pageIndex: 0, viewBox: "0 0 1000 400", width: 1000, height: 400, svgMarkup: "<svg></svg>" }],
+    events: new Map([
+      [
+        "e1",
+        {
+          eventId: "e1",
+          partId: "p1",
+          staffId: "s1",
+          voiceId: "v1",
+          measureId: "m1",
+          staffN: 1,
+          layerN: 1,
+          pageIndex: 0,
+          systemIndex: 0,
+          bbox: { x: 100, y: 50, width: 20, height: 30 },
+          anchorX: 110,
+          noteheadCenterY: 65,
+          staffTop: 40,
+          staffBottom: 80,
+        },
+      ],
+    ]),
+    measures: new Map([
+      [
+        "m1",
+        {
+          measureId: "m1",
+          measureNumber: 1,
+          pageIndex: 0,
+          systemIndex: 0,
+          bbox: { x: 50, y: 40, width: 200, height: 100 },
+          contentStartX: 70,
+          contentEndX: 250,
+          mNumBBox: { x: 50, y: 15, width: 24, height: 16 },
+          staffTop: 40,
+          staffBottom: 140,
+        },
+      ],
+      [
+        "m2",
+        {
+          measureId: "m2",
+          measureNumber: 2,
+          pageIndex: 0,
+          systemIndex: 0,
+          bbox: { x: 250, y: 40, width: 200, height: 100 },
+          contentStartX: 260,
+          contentEndX: 450,
+          mNumBBox: { x: 250, y: 15, width: 24, height: 16 },
+          staffTop: 40,
+          staffBottom: 140,
+        },
+      ],
+    ]),
+    staves: [],
+    systems: [],
+    staffNByStaffId: new Map([["s1", 1]]),
+    renderDurationMs: 2,
+  };
 }
 
-describe("SheetViewport, SvgOverlayRenderer & BrowserFileAdapter", () => {
-  it("synchronizes overlay viewBox with notation SVG and updates playhead in-place without node churn", () => {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    const renderer = new SvgOverlayRenderer(svg, "0 0 920 1200", 0);
+describe("SheetViewport, SvgOverlayRenderer & BrowserFileAdapter (EUI-7)", () => {
+  it("sets data-spotlight-staff with 0 SVG remounts and keeps pointer-events: none on overlays", () => {
+    const dispatch = vi.fn();
+    const viewport = new SheetViewport({ dispatch });
+    viewport.mountPages(makeRendered());
 
-    expect(svg.getAttribute("viewBox")).toBe("0 0 920 1200");
-    const playheadGroup = svg.querySelector("g.jiwa-playhead")!;
-    const line = playheadGroup.querySelector("line")!;
-    const diamond = playheadGroup.querySelector("polygon")!;
+    const pageEl = viewport.root.querySelector(".jiwa-page") as HTMLDivElement;
+    const overlaySvg = pageEl.querySelector("svg.jiwa-overlay") as SVGSVGElement;
+    expect(overlaySvg.getAttribute("viewBox")).toBe("0 0 1000 400");
+    expect(overlaySvg.style.pointerEvents).toBe("none");
 
-    renderer.updatePlayhead({
-      pageIndex: 0,
-      x: 150,
-      y1: 88,
-      y2: 152,
-      isPaused: false,
-      diamondSize: 10,
-    });
-    expect(line.getAttribute("x1")).toBe("150");
-    expect(line.getAttribute("stroke-dasharray")).toBeNull();
-    expect(playheadGroup.getAttribute("display")).toBe("inline");
+    viewport.setSpotlightStaff(2);
+    expect(viewport.root.getAttribute("data-spotlight-staff")).toBe("2");
+    expect(viewport.root.querySelector(".jiwa-page")).toBe(pageEl);
 
-    renderer.updatePlayhead({
-      pageIndex: 0,
-      x: 220,
-      y1: 88,
-      y2: 152,
-      isPaused: true,
-      diamondSize: 10,
-    });
-    expect(svg.querySelector("g.jiwa-playhead")?.querySelector("line")).toBe(line);
-    expect(svg.querySelector("g.jiwa-playhead")?.querySelector("polygon")).toBe(diamond);
-    expect(line.getAttribute("x1")).toBe("220");
-    expect(line.getAttribute("stroke-dasharray")).toBe("5 4");
+    viewport.updatePlayhead({ pageIndex: 0, x: 150, y1: 28, y2: 152, isPaused: false });
+    const playhead = overlaySvg.querySelector(".jiwa-playhead")!;
+    expect(playhead.getAttribute("x1")).toBe("150");
+    expect(playhead.getAttribute("visibility")).toBe("visible");
   });
 
-  it("virtualizes > 4 pages while mounting active overlay pages and supporting CTM hit-testing", () => {
-    document.body.innerHTML = `<div id="desk"></div>`;
-    const desk = document.getElementById("desk")!;
-    const clicked: string[] = [];
-    const viewport = new SheetViewport(desk, (eventId) => clicked.push(eventId));
-
-    const rendered = makeMultiPageRendered(12); // e.g. 300-measure multi-page score
-    viewport.mountPages(rendered);
-
-    const canvas = viewport.getCanvasElement();
-    expect(canvas.getAttribute("tabindex")).toBe("0");
-    expect(canvas.getAttribute("role")).toBe("application");
-
-    const pageNodes = desk.querySelectorAll(".jiwa-page");
-    expect(pageNodes).toHaveLength(12);
-
-    // Off-screen page 10 starts unmounted (placeholder only)
-    expect(pageNodes[10]?.querySelector(".jiwa-notation-layer")?.innerHTML).toBe("");
-
-    // Rendering an overlay on page 10 forces page 10 to mount immediately
-    viewport.renderOverlays([
-      {
-        pageIndex: 10,
-        viewBox: "0 0 920 1200",
-        caret: { x: 108, y1: 90, y2: 150, serifHalfWidth: 3, isOverflow: false },
-        lastEnteredHalo: null,
-        ghostEnd: null,
-        overflowBox: null,
-        selectionPill: null,
-        playhead: null,
-      },
-    ]);
-    expect(pageNodes[10]?.querySelector(".jiwa-notation-layer svg")).not.toBeNull();
-    expect(pageNodes[10]?.querySelector("svg.jiwa-overlay")?.getAttribute("viewBox")).toBe(
-      "0 0 920 1200",
-    );
-
-    // Verify CTM pointer hit-testing
-    const page0Svg = pageNodes[0]!.querySelector<SVGSVGElement>(".jiwa-notation-layer svg")!;
-    (page0Svg as unknown as { createSVGPoint: () => unknown }).createSVGPoint = () => ({
+  it("drags mNumBBox to emit SetLoopBracket and manages beforeunload guard", () => {
+    const dispatch = vi.fn();
+    const viewport = new SheetViewport({ dispatch });
+    viewport.mountPages(makeRendered());
+    const pageEl = viewport.root.querySelector(".jiwa-page") as HTMLDivElement;
+    vi.spyOn(pageEl, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 400,
+      right: 1000,
+      bottom: 400,
       x: 0,
       y: 0,
-      matrixTransform: () => ({ x: 108, y: 127 }),
-    });
-    (page0Svg as unknown as { getScreenCTM: () => unknown }).getScreenCTM = () => ({
-      inverse: () => ({}),
+      toJSON: () => ({}),
     });
 
-    pageNodes[0]!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 50, clientY: 50 }));
-    expect(clicked).toEqual(["e_1"]);
-
-    viewport.dispose();
-  });
-
-  it("attaches and detaches window beforeunload guard strictly according to isDirty", () => {
-    const addSpy = vi.spyOn(window, "addEventListener");
-    const removeSpy = vi.spyOn(window, "removeEventListener");
-    const fileAdapter = new BrowserFileAdapter();
-
-    fileAdapter.setDirtyUnloadGuard(true);
-    expect(addSpy).toHaveBeenCalledWith("beforeunload", expect.any(Function));
-
-    fileAdapter.setDirtyUnloadGuard(false);
-    expect(removeSpy).toHaveBeenCalledWith("beforeunload", expect.any(Function));
-    fileAdapter.dispose();
-  });
-
-  it("wraps caret stem and serifs in a <g class='jiwa-caret jiwa-caret-overflow'> group for 2D visibility", () => {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    const renderer = new SvgOverlayRenderer(svg, "0 0 920 1200", 0);
-
-    renderer.renderStatic({
-      pageIndex: 0,
-      viewBox: "0 0 920 1200",
-      caret: { x: 150, y1: 28, y2: 76, serifHalfWidth: 6, isOverflow: true },
-      lastEnteredHalo: null,
-      ghostEnd: null,
-      overflowBox: null,
-      selectionPill: null,
-      playhead: null,
+    pageEl.dispatchEvent(new MouseEvent("pointerdown", { clientX: 58, clientY: 20, bubbles: true }));
+    pageEl.dispatchEvent(new MouseEvent("pointerup", { clientX: 258, clientY: 20, bubbles: true }));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "SetLoopBracket",
+      loop: { startMeasureIndex: 0, endMeasureIndex: 1 },
     });
 
-    const caretGroup = svg.querySelector("g.jiwa-caret.jiwa-caret-overflow");
-    expect(caretGroup).not.toBeNull();
-    expect(caretGroup?.querySelectorAll("line")).toHaveLength(3);
+    const files = new BrowserFileAdapter();
+    files.setDirtyUnloadGuard(true);
+    const ev = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    files.dispose();
   });
 });

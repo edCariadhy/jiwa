@@ -1,10 +1,15 @@
-import { DEFAULT_PITCH_ZONE_CATALOG, type PitchZoneCatalog } from "../core/pitchZones";
-import { applyTrimAndRamp, computeLeadingSilenceTrim } from "../core/silenceTrim";
+import { AudioZoneCatalog, DEFAULT_AUDIO_ZONE_CATALOG } from "../core/audioCatalog";
+import {
+  applyTrimAndRamp,
+  computeLeadingSilenceTrim,
+  verifyLoopContinuity,
+} from "../core/silenceTrim";
 import type {
-  DecodedZoneBuffer,
-  PitchZoneId,
+  DecodedAudioAsset,
+  PianoZoneId,
   SampleDecodeResult,
   SampleLoaderPort,
+  VocalZoneId,
 } from "../ports";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
 
@@ -12,8 +17,9 @@ export interface SampleLoaderOptions {
   readonly audioBaseUrl: string;
   readonly silenceThresholdDb: number;
   readonly maxLeadingTrimMs: number;
+  readonly maxLoopDiscontinuity?: number;
   readonly fetchFn?: typeof fetch;
-  readonly catalog?: PitchZoneCatalog;
+  readonly catalog?: AudioZoneCatalog;
 }
 
 function isRelativeLocalUrl(url: string): boolean {
@@ -21,17 +27,19 @@ function isRelativeLocalUrl(url: string): boolean {
 }
 
 /**
- * Fetches local static piano MP3 assets, decodes required pitch zones
- * within a strict timeout budget, and trims leading MP3 priming silence once.
+ * Fetches strictly relative local Piano MP3 & Vocal WAV assets, decodes them
+ * within timeoutMs, trims MP3 priming silence once, and validates WAV zero-crossing loops.
  */
 export class FetchWebAudioSampleLoader implements SampleLoaderPort {
   private readonly session: WebAudioSessionAdapter;
   private readonly audioBaseUrl: string;
   private readonly silenceThresholdDb: number;
   private readonly maxLeadingTrimMs: number;
+  private readonly maxLoopDiscontinuity: number;
   private readonly fetchFn: typeof fetch;
-  private readonly catalog: PitchZoneCatalog;
-  private readonly cache = new Map<PitchZoneId, DecodedZoneBuffer>();
+  private readonly catalog: AudioZoneCatalog;
+  private readonly pianoCache = new Map<PianoZoneId, DecodedAudioAsset>();
+  private readonly vocalCache = new Map<VocalZoneId, DecodedAudioAsset>();
   private disposed = false;
 
   constructor(session: WebAudioSessionAdapter, options: SampleLoaderOptions) {
@@ -39,19 +47,53 @@ export class FetchWebAudioSampleLoader implements SampleLoaderPort {
     this.audioBaseUrl = options.audioBaseUrl;
     this.silenceThresholdDb = options.silenceThresholdDb;
     this.maxLeadingTrimMs = options.maxLeadingTrimMs;
+    this.maxLoopDiscontinuity = options.maxLoopDiscontinuity ?? 0.005;
     this.fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
-    this.catalog = options.catalog ?? DEFAULT_PITCH_ZONE_CATALOG;
+    this.catalog = options.catalog ?? DEFAULT_AUDIO_ZONE_CATALOG;
   }
 
-  async ensureZonesDecoded(
-    zoneIds: readonly PitchZoneId[],
+  ensurePianoZonesDecoded(
+    zoneIds: readonly PianoZoneId[],
+    timeoutMs: number
+  ): Promise<SampleDecodeResult> {
+    return this.ensureZones("piano", zoneIds, timeoutMs);
+  }
+
+  ensureVocalZonesDecoded(
+    zoneIds: readonly VocalZoneId[],
+    timeoutMs: number
+  ): Promise<SampleDecodeResult> {
+    return this.ensureZones("vocal", zoneIds, timeoutMs);
+  }
+
+  getDecodedAsset(
+    kind: "piano" | "vocal",
+    zoneId: PianoZoneId | VocalZoneId
+  ): DecodedAudioAsset | undefined {
+    return kind === "piano"
+      ? this.pianoCache.get(zoneId as PianoZoneId)
+      : this.vocalCache.get(zoneId as VocalZoneId);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.pianoCache.clear();
+    this.vocalCache.clear();
+  }
+
+  private async ensureZones(
+    kind: "piano" | "vocal",
+    zoneIds: readonly (PianoZoneId | VocalZoneId)[],
     timeoutMs: number
   ): Promise<SampleDecodeResult> {
     if (this.disposed) {
       return { ok: false, reason: "no-context", detail: "SampleLoader disposed" };
     }
 
-    const uniqueMissing = Array.from(new Set(zoneIds)).filter((id) => !this.cache.has(id));
+    const cache = kind === "piano" ? this.pianoCache : this.vocalCache;
+    const uniqueMissing = Array.from(new Set(zoneIds)).filter(
+      (id) => !(cache as Map<number, DecodedAudioAsset>).has(id)
+    );
     if (uniqueMissing.length === 0) {
       return { ok: true, decodedCount: 0, elapsedMs: 0 };
     }
@@ -66,7 +108,7 @@ export class FetchWebAudioSampleLoader implements SampleLoaderPort {
     let timerId: ReturnType<typeof setTimeout> | null = null;
 
     const decodeAllPromise = Promise.all(
-      uniqueMissing.map((zoneId) => this.fetchAndDecodeZone(ctx, zoneId, controller.signal))
+      uniqueMissing.map((zoneId) => this.fetchAndDecodeZone(ctx, kind, zoneId, controller.signal))
     ).then(
       (): SampleDecodeResult => ({
         ok: true,
@@ -87,37 +129,32 @@ export class FetchWebAudioSampleLoader implements SampleLoaderPort {
     });
 
     try {
-      const result = await Promise.race([decodeAllPromise, timeoutPromise]);
-      return result;
+      return await Promise.race([decodeAllPromise, timeoutPromise]);
     } catch (err) {
-      const tagged = err as { reason?: "fetch-error" | "decode-error"; message?: string };
+      const tagged = err as {
+        reason?: "fetch-error" | "decode-error" | "loop-discontinuity";
+        message?: string;
+      };
       return {
         ok: false,
         reason: tagged.reason ?? "fetch-error",
         detail: tagged.message ?? String(err),
       };
     } finally {
-      if (timerId !== null) {
-        clearTimeout(timerId);
-      }
+      if (timerId !== null) clearTimeout(timerId);
     }
-  }
-
-  getDecodedBuffer(zoneId: PitchZoneId): DecodedZoneBuffer | undefined {
-    return this.cache.get(zoneId);
-  }
-
-  dispose(): void {
-    this.disposed = true;
-    this.cache.clear();
   }
 
   private async fetchAndDecodeZone(
     ctx: AudioContext,
-    zoneId: PitchZoneId,
+    kind: "piano" | "vocal",
+    zoneId: PianoZoneId | VocalZoneId,
     signal: AbortSignal
   ): Promise<void> {
-    const zone = this.catalog.getZone(zoneId);
+    const zone =
+      kind === "piano"
+        ? this.catalog.getPianoZone(zoneId as PianoZoneId)
+        : this.catalog.getVocalZone(zoneId as VocalZoneId);
     const url = zone.assetPath(this.audioBaseUrl);
     if (!isRelativeLocalUrl(url)) {
       throw Object.assign(new Error(`Refusing non-local audio asset URL: ${url}`), {
@@ -154,17 +191,45 @@ export class FetchWebAudioSampleLoader implements SampleLoaderPort {
       );
     }
 
-    if (this.disposed) {
+    if (this.disposed) return;
+
+    if (kind === "piano") {
+      const trimmed = this.trimDecodedBuffer(ctx, decoded);
+      this.pianoCache.set(zoneId as PianoZoneId, {
+        kind: "piano",
+        zoneId,
+        sampleRate: trimmed.audioBuffer.sampleRate,
+        durationSec: trimmed.audioBuffer.duration,
+        trimmedLeadingSamples: trimmed.trimmedLeadingSamples,
+        loopStartSec: 0,
+        loopEndSec: trimmed.audioBuffer.duration,
+        audioBuffer: trimmed.audioBuffer,
+      });
       return;
     }
 
-    const trimmedBuffer = this.trimDecodedBuffer(ctx, decoded);
-    this.cache.set(zoneId, {
+    if (decoded.numberOfChannels > 0 && decoded.length > 1) {
+      const ch0 = decoded.getChannelData(0);
+      const check = verifyLoopContinuity(ch0, 0, ch0.length, this.maxLoopDiscontinuity);
+      if (!check.ok) {
+        throw Object.assign(
+          new Error(
+            `Vocal loop discontinuity in ${url}: delta=${check.delta} >= ${this.maxLoopDiscontinuity}`
+          ),
+          { reason: "loop-discontinuity" as const }
+        );
+      }
+    }
+
+    this.vocalCache.set(zoneId as VocalZoneId, {
+      kind: "vocal",
       zoneId,
-      sampleRate: trimmedBuffer.audioBuffer.sampleRate,
-      durationSec: trimmedBuffer.audioBuffer.duration,
-      trimmedLeadingSamples: trimmedBuffer.trimmedLeadingSamples,
-      audioBuffer: trimmedBuffer.audioBuffer,
+      sampleRate: decoded.sampleRate,
+      durationSec: decoded.duration,
+      trimmedLeadingSamples: 0,
+      loopStartSec: 0,
+      loopEndSec: decoded.duration,
+      audioBuffer: decoded,
     });
   }
 
@@ -175,27 +240,19 @@ export class FetchWebAudioSampleLoader implements SampleLoaderPort {
     if (decoded.numberOfChannels === 0 || decoded.length === 0) {
       return { audioBuffer: decoded, trimmedLeadingSamples: 0 };
     }
-
     const ch0 = decoded.getChannelData(0);
     const trimWindow = computeLeadingSilenceTrim(ch0, decoded.sampleRate, {
       thresholdDb: this.silenceThresholdDb,
       maxTrimMs: this.maxLeadingTrimMs,
     });
-
     if (trimWindow.trimSamples === 0 || trimWindow.trimmedSampleCount() === 0) {
       return { audioBuffer: decoded, trimmedLeadingSamples: 0 };
     }
-
     const outLen = trimWindow.trimmedSampleCount();
     const outBuf = ctx.createBuffer(decoded.numberOfChannels, outLen, decoded.sampleRate);
     for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
-      const trimmed = applyTrimAndRamp(decoded.getChannelData(ch), trimWindow);
-      outBuf.getChannelData(ch).set(trimmed);
+      outBuf.getChannelData(ch).set(applyTrimAndRamp(decoded.getChannelData(ch), trimWindow));
     }
-
-    return {
-      audioBuffer: outBuf,
-      trimmedLeadingSamples: trimWindow.trimSamples,
-    };
+    return { audioBuffer: outBuf, trimmedLeadingSamples: trimWindow.trimSamples };
   }
 }

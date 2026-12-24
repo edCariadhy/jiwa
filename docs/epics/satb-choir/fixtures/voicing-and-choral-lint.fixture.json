@@ -1,0 +1,81 @@
+{
+  "fixtureId": "voicing-and-choral-lint",
+  "linkedAC": ["AC-9", "AC-11"],
+  "description": "Golden Fixture #3: Voicing Transforms (CycleVoicingInversion, SetVoicingSpread Close/Open, TogglePedalLock) and Choral Linter positive + zero-false-positive cases.",
+  "voicingTransforms": {
+    "initialSlice": {
+      "keySignature": { "fifths": 0, "mode": "major" },
+      "soprano": { "pitch": "C5", "midi": 72 },
+      "alto": { "pitch": "G4", "midi": 67 },
+      "tenor": { "pitch": "E4", "midi": 64 },
+      "bass": { "pitch": "C3", "midi": 48 }
+    },
+    "cases": [
+      {
+        "name": "closePositionSpread",
+        "command": { "type": "SetVoicingSpread", "mode": "close" },
+        "expectedInvariant": "Soprano == 72 && S >= A >= T >= B && A,T tightly packed below S",
+        "expectedUndoSteps": 1
+      },
+      {
+        "name": "openDrop2SpreadIdempotentRoundTrip",
+        "commands": [
+          { "type": "SetVoicingSpread", "mode": "close" },
+          { "type": "SetVoicingSpread", "mode": "open" },
+          { "type": "SetVoicingSpread", "mode": "close" }
+        ],
+        "expectedRoundTripIdenticalToClose": true,
+        "expectedSopranoLocked": 72
+      },
+      {
+        "name": "cycleInversionWithPedalLock",
+        "pedalLock": true,
+        "command": { "type": "CycleVoicingInversion", "direction": "up" },
+        "expectedSopranoLocked": 72,
+        "expectedBassLocked": 48,
+        "expectedInvariant": "S >= A >= T >= B"
+      }
+    ]
+  },
+  "choralLint": {
+    "positiveCases": [
+      { "id": "tenor_too_high", "part": "tenor", "pitch": "A4", "midi": 69, "duration": { "num": 1, "den": 4 }, "expectedCode": "TESSITURA_HIGH" },
+      { "id": "alto_too_low", "part": "alto", "pitch": "F#3", "midi": 54, "duration": { "num": 1, "den": 4 }, "expectedCode": "TESSITURA_LOW" },
+      { "id": "soprano_too_high", "part": "soprano", "pitch": "A5", "midi": 81, "duration": { "num": 1, "den": 4 }, "expectedCode": "TESSITURA_HIGH" },
+      { "id": "bass_too_low", "part": "bass", "pitch": "E2", "midi": 40, "duration": { "num": 1, "den": 4 }, "expectedCode": "TESSITURA_LOW" },
+      { "id": "tenor_sustained_g4", "part": "tenor", "pitch": "G4", "midi": 67, "duration": { "num": 3, "den": 4 }, "expectedCode": "TESSITURA_STRAIN" },
+      {
+        "id": "parallel_fifth_sb",
+        "voices": {
+          "soprano": [{ "pitch": "G4", "midi": 67, "dur": "1/4" }, { "pitch": "A4", "midi": 69, "dur": "1/4" }],
+          "bass": [{ "pitch": "C3", "midi": 48, "dur": "1/4" }, { "pitch": "D3", "midi": 50, "dur": "1/4" }]
+        },
+        "expectedCode": "PARALLEL_FIFTH"
+      },
+      {
+        "id": "parallel_octave_at",
+        "voices": {
+          "alto": [{ "pitch": "E4", "midi": 64, "dur": "1/4" }, { "pitch": "F4", "midi": 65, "dur": "1/4" }],
+          "tenor": [{ "pitch": "E3", "midi": 52, "dur": "1/4" }, { "pitch": "F3", "midi": 53, "dur": "1/4" }]
+        },
+        "expectedCode": "PARALLEL_OCTAVE"
+      },
+      {
+        "id": "voice_crossing_sa",
+        "voices": {
+          "soprano": [{ "pitch": "D4", "midi": 62, "dur": "1/4" }],
+          "alto": [{ "pitch": "F4", "midi": 65, "dur": "1/4" }]
+        },
+        "expectedCode": "VOICE_CROSSING"
+      }
+    ],
+    "negativeZeroFalsePositiveCases": [
+      { "id": "repeated_chord_p5", "soprano": ["G4", "G4"], "bass": ["C3", "C3"], "expectedDiagnostics": 0 },
+      { "id": "unison_repetition", "soprano": ["G4", "G4"], "alto": ["G4", "G4"], "expectedDiagnostics": 0 },
+      { "id": "contrary_motion_to_p5", "soprano": ["A4", "G4"], "bass": ["B2", "C3"], "expectedDiagnostics": 0 },
+      { "id": "p5_to_diminished_5th", "soprano": ["G4", "F4"], "bass": ["C3", "B2"], "expectedDiagnostics": 0 },
+      { "id": "adjacent_unison_sa", "soprano": ["E4"], "alto": ["E4"], "expectedDiagnostics": 0 },
+      { "id": "piano_parallel_octaves_ignored", "part": "piano", "rh": ["C5", "D5"], "lh": ["C3", "D3"], "expectedDiagnostics": 0 }
+    ]
+  }
+}

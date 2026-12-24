@@ -2,6 +2,45 @@ package note
 
 import "github.com/jiwa/jiwa/pkg/core/measure"
 
+// RestDecompositionStrategy decouples dyadic/compound Western rest decomposition
+// from arbitrary non-dyadic rational meters (Strategy pattern, <= 2 methods).
+type RestDecompositionStrategy interface {
+	Supports(ts measure.TimeSignature, start, end measure.Fraction) bool
+	Decompose(origin, start, end, beatUnit measure.Fraction) []measure.Fraction
+}
+
+// DyadicRestStrategy emits beat-boundary-aligned power-of-two rests.
+type DyadicRestStrategy struct{}
+
+// Supports reports whether ts has a power-of-two beat unit and both span
+// endpoints lie on the minimum dyadic grid (at least 1/16, or 1/beatType).
+func (DyadicRestStrategy) Supports(ts measure.TimeSignature, start, end measure.Fraction) bool {
+	return isDyadicSpan(ts, start, end)
+}
+
+// Decompose emits beat-boundary-aligned power-of-two rests for dyadic intervals.
+func (DyadicRestStrategy) Decompose(origin, start, end, beatUnit measure.Fraction) []measure.Fraction {
+	return decomposeDyadic(origin, start, end, beatUnit)
+}
+
+// NonDyadicRestStrategy decomposes arbitrary rational intervals such as 5/10 or 8/10.
+type NonDyadicRestStrategy struct{}
+
+// Supports accepts any meter/span as the fallback strategy.
+func (NonDyadicRestStrategy) Supports(_ measure.TimeSignature, _, _ measure.Fraction) bool {
+	return true
+}
+
+// Decompose breaks [start, end) along beatUnit grid boundaries with exact remainder.
+func (NonDyadicRestStrategy) Decompose(_, start, end, beatUnit measure.Fraction) []measure.Fraction {
+	return decomposeNonDyadic(start, end, beatUnit)
+}
+
+var restStrategies = []RestDecompositionStrategy{
+	DyadicRestStrategy{},
+	NonDyadicRestStrategy{},
+}
+
 // DecomposeRests computes canonical positive reduced rest durations covering [start, end)
 // inside a measure with time signature ts, metric origin, and bar capacity.
 //
@@ -18,8 +57,10 @@ func DecomposeRests(ts measure.TimeSignature, origin, capacity, start, end measu
 		return []measure.Fraction{capacity}
 	}
 	beatUnit := ts.BeatUnit()
-	if isDyadicSpan(ts, start, end) {
-		return decomposeDyadic(origin, start, end, beatUnit)
+	for _, strat := range restStrategies {
+		if strat.Supports(ts, start, end) {
+			return strat.Decompose(origin, start, end, beatUnit)
+		}
 	}
 	return decomposeNonDyadic(start, end, beatUnit)
 }

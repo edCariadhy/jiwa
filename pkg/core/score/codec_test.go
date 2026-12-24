@@ -55,7 +55,7 @@ func TestJiwaJsonRoundTripAndValidation(t *testing.T) {
 
 	mutators := map[string]func(map[string]any){
 		"missing_schema_version":    func(d map[string]any) { delete(d, "schemaVersion") },
-		"unsupported_major_version": func(d map[string]any) { d["schemaVersion"] = "2.0" },
+		"unsupported_major_version": func(d map[string]any) { d["schemaVersion"] = "3.0" },
 		"zero_denominator_fraction": func(d map[string]any) {
 			ev := firstEventMap(d)
 			ev["duration"] = map[string]any{"num": 1, "den": 0}
@@ -89,7 +89,7 @@ func TestJiwaJsonRoundTripAndValidation(t *testing.T) {
 		},
 		"out_of_range_pitch_octave": func(d map[string]any) {
 			ev := firstEventMap(d)
-			ev["pitch"] = map[string]any{"step": "C", "alter": 0, "octave": 8}
+			ev["pitch"] = map[string]any{"step": "C", "alter": 0, "octave": 9}
 		},
 	}
 

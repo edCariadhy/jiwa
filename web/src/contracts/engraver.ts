@@ -1,26 +1,62 @@
 import type { ScoreDTO } from "./score";
 
-export interface Rect { readonly x: number; readonly y: number; readonly width: number; readonly height: number; }
+export interface Rect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export type EngraverLayoutMode = "continuous" | "paginated";
 
 export interface EventHitBox {
   readonly eventId: string;
+  readonly partId: string;
+  readonly staffId: string;
+  readonly voiceId: string;
   readonly measureId: string;
+  readonly staffN: number;
+  readonly layerN: 1 | 2;
   readonly pageIndex: number;
   readonly systemIndex: number;
-  readonly bbox: Rect;         // Normalized to page SVG viewBox coordinate space
-  readonly anchorX: number;    // Notehead/rest visual center X (excluding leading accidental)
-  readonly staffTop: number;   // Top line Y of owning staff in page viewBox coordinates
-  readonly staffBottom: number;// Bottom line Y of owning staff in page viewBox coordinates
+  readonly bbox: Rect;
+  readonly anchorX: number;
+  readonly noteheadCenterY: number;
+  readonly staffTop: number;
+  readonly staffBottom: number;
 }
 
 export interface MeasureHitBox {
   readonly measureId: string;
+  readonly measureNumber: number;
   readonly pageIndex: number;
   readonly systemIndex: number;
   readonly bbox: Rect;
-  readonly contentEndX: number; // Right barline X for Ghost '+' End Caret & playhead end snap
+  readonly contentStartX: number;
+  readonly contentEndX: number;
+  readonly mNumBBox: Rect | null;
   readonly staffTop: number;
   readonly staffBottom: number;
+}
+
+export interface StaffHitBox {
+  readonly partId: string;
+  readonly staffId: string;
+  readonly staffN: number;
+  readonly pageIndex: number;
+  readonly systemIndex: number;
+  readonly staffTop: number;
+  readonly staffBottom: number;
+  readonly leftX: number;
+  readonly rightX: number;
+}
+
+export interface SystemHitBox {
+  readonly pageIndex: number;
+  readonly systemIndex: number;
+  readonly bbox: Rect;
+  readonly firstMeasureId: string;
+  readonly lastMeasureId: string;
 }
 
 export interface PageRender {
@@ -35,12 +71,16 @@ export interface RenderedScore {
   readonly pages: readonly PageRender[];
   readonly events: ReadonlyMap<string, EventHitBox>;
   readonly measures: ReadonlyMap<string, MeasureHitBox>;
+  readonly staves: readonly StaffHitBox[];
+  readonly systems: readonly SystemHitBox[];
+  readonly staffNByStaffId: ReadonlyMap<string, number>;
   readonly renderDurationMs: number;
 }
 
 export interface EngraverOptions {
-  readonly pageWidthPx: number;   // e.g. 920px matching 03b-design.md --jiwa-sheet-max-w
-  readonly scale?: number;        // Default 40 (Verovio standard legible staff size)
+  readonly pageWidthPx: number;
+  readonly scale?: number;
+  readonly layoutMode?: EngraverLayoutMode;
 }
 
 export interface EngraverPort {

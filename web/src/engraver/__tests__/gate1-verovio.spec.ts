@@ -56,11 +56,20 @@ function buildScore(
   }
 
   return {
-    schemaVersion: "1.0",
+    schemaVersion: "2.0",
     nextId: id,
     metadata: { title, composer: "Gate1" },
     measureMap,
-    parts: [{ partId: "p_1", name: "Melody", staves: [{ staffId: "s_1", clef: "treble", measures }] }],
+    parts: [
+      {
+        partId: "p_1",
+        name: "Melody",
+        shortName: "Mel",
+        role: "melody",
+        staves: [{ staffId: "s_1", clef: "treble", measures }],
+      },
+    ],
+    spans: [],
   };
 }
 
@@ -278,7 +287,7 @@ test("Gate #1: Verovio WASM offline latency, 100% hit-map, non-dyadic 5/10 & 8/1
       const factory = (window as unknown as {
         __createVerovioEngraver: () => {
           init(): Promise<void>;
-          render(s: ScoreDTO, o: { pageWidthPx: number; scale?: number }): {
+          render(s: ScoreDTO, o: { pageWidthPx: number; scale?: number; layoutMode?: "continuous" | "paginated" }): {
             pages: Array<{ pageIndex: number; viewBox: string; width: number; height: number; svgMarkup: string }>;
             events: Map<string, { eventId: string; measureId: string; pageIndex: number; systemIndex: number; bbox: { x: number; y: number; width: number; height: number }; anchorX: number; staffTop: number; staffBottom: number }>;
             measures: Map<string, { measureId: string; pageIndex: number; systemIndex: number; bbox: { x: number; y: number; width: number; height: number }; contentEndX: number; staffTop: number; staffBottom: number }>;
@@ -291,8 +300,8 @@ test("Gate #1: Verovio WASM offline latency, 100% hit-map, non-dyadic 5/10 & 8/1
       const engraver = factory();
       await engraver.init();
 
-      function verifyScore(score: ScoreDTO) {
-        const res = engraver.render(score, { pageWidthPx: 920, scale: 40 });
+      function verifyScore(score: ScoreDTO, layoutMode: "continuous" | "paginated" = "continuous") {
+        const res = engraver.render(score, { pageWidthPx: 920, scale: 40, layoutMode });
         const measures = score.parts[0]!.staves[0]!.measures;
         let expectedEventCount = 0;
         let prevSystem = -1;
@@ -366,7 +375,7 @@ test("Gate #1: Verovio WASM offline latency, 100% hit-map, non-dyadic 5/10 & 8/1
       const res810 = verifyScore(meter810Score);
 
       // Fixture 4: 300-measure multi-page pagination
-      const res300 = verifyScore(stress300);
+      const res300 = verifyScore(stress300, "paginated");
 
       engraver.dispose();
 

@@ -1,8 +1,15 @@
 import type {
   Command,
   DispatchResult,
+  DslStripRequest,
+  EnsemblePreset,
   HistoryMeta,
+  LintDiagnostic,
+  MusicXMLWarning,
   PlaybackPlan,
+  RehearsalLinkDecodeResult,
+  RehearsalLinkEncodeResult,
+  RehearsalLinkParams,
   ScoreCorePort,
   ScoreDTO,
 } from "../contracts";
@@ -48,6 +55,11 @@ export class WasmScoreCoreClient implements ScoreCorePort {
     this.historyMeta = parsed.history;
   }
 
+  public newPreset(preset: EnsemblePreset): DispatchResult {
+    const raw = this.requireBridge().call("newPreset", JSON.stringify({ preset }));
+    return this.applyDispatchResponse(raw);
+  }
+
   public getScore(): ScoreDTO {
     return this.cache.current();
   }
@@ -61,6 +73,11 @@ export class WasmScoreCoreClient implements ScoreCorePort {
     return this.applyDispatchResponse(raw);
   }
 
+  public parseDslAndApply(req: DslStripRequest): DispatchResult {
+    const raw = this.requireBridge().call("parseDslAndApply", JSON.stringify(req));
+    return this.applyDispatchResponse(raw);
+  }
+
   public undo(): DispatchResult {
     const raw = this.requireBridge().call("undo");
     return this.applyDispatchResponse(raw);
@@ -71,8 +88,14 @@ export class WasmScoreCoreClient implements ScoreCorePort {
     return this.applyDispatchResponse(raw);
   }
 
-  public compilePlayback(): PlaybackPlan {
-    const raw = this.requireBridge().call("compilePlayback");
+  public lint(): readonly LintDiagnostic[] {
+    const raw = this.requireBridge().call("lint");
+    return JSON.parse(raw) as readonly LintDiagnostic[];
+  }
+
+  public compilePlayback(options?: { readonly humanize?: boolean }): PlaybackPlan {
+    const arg = options !== undefined ? JSON.stringify(options) : undefined;
+    const raw = this.requireBridge().call("compilePlayback", arg);
     return JSON.parse(raw) as PlaybackPlan;
   }
 
@@ -83,6 +106,38 @@ export class WasmScoreCoreClient implements ScoreCorePort {
   public loadJson(rawJson: string): DispatchResult {
     const raw = this.requireBridge().call("loadJson", rawJson);
     return this.applyDispatchResponse(raw);
+  }
+
+  public importMusicXml(rawXml: string): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] } {
+    const raw = this.requireBridge().call("importMusicXml", rawXMLString(rawXml));
+    return this.applyDispatchResponse(raw) as DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] };
+  }
+
+  public exportMusicXml(): string {
+    return this.requireBridge().call("exportMusicXml");
+  }
+
+  public encodeRehearsalLink(params: RehearsalLinkParams): RehearsalLinkEncodeResult {
+    const raw = this.requireBridge().call("encodeRehearsalLink", JSON.stringify(params));
+    return JSON.parse(raw) as RehearsalLinkEncodeResult;
+  }
+
+  public decodeRehearsalLink(hash: string): RehearsalLinkDecodeResult & {
+    readonly history?: HistoryMeta;
+    readonly diagnostics?: readonly LintDiagnostic[];
+  } {
+    const raw = this.requireBridge().call("decodeRehearsalLink", hash);
+    const parsed = JSON.parse(raw) as RehearsalLinkDecodeResult & {
+      readonly history?: HistoryMeta;
+      readonly diagnostics?: readonly LintDiagnostic[];
+    };
+    if (parsed.history) {
+      this.historyMeta = parsed.history;
+    }
+    if (parsed.ok) {
+      this.cache.replace(parsed.score);
+    }
+    return parsed;
   }
 
   public markClean(): HistoryMeta {
@@ -115,4 +170,8 @@ export class WasmScoreCoreClient implements ScoreCorePort {
     }
     return res;
   }
+}
+
+function rawXMLString(s: string): string {
+  return s;
 }

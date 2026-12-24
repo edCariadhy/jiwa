@@ -51,11 +51,24 @@ var stepIndices = map[PitchStep]int{
 	StepB: 6,
 }
 
-// MinMIDIPitch and MaxMIDIPitch freeze the Epic 1 treble-staff C3..C7 range.
+// MinMIDIPitch and MaxMIDIPitch define the full 88-key sounding piano/choral range A0..C8.
 const (
-	MinMIDIPitch = 48
-	MaxMIDIPitch = 96
+	MinMIDIPitch = 21
+	MaxMIDIPitch = 108
 )
+
+// DefaultOctaveForClef returns the canonical initial octave when placing a first
+// pitch on a staff with the given clef without prior note context.
+func DefaultOctaveForClef(clef string) int {
+	switch clef {
+	case "treble-8vb", "tenor", "bass":
+		return 3
+	case "treble", "alto":
+		return 4
+	default:
+		return 4
+	}
+}
 
 // PitchInput requests automatic nearest-octave and key-signature resolution.
 type PitchInput struct {
@@ -77,7 +90,7 @@ type Pitch struct {
 	Octave int       `json:"octave"`
 }
 
-// Validate verifies step in C..B, alter in [-2..+2], and MIDI in [48..96].
+// Validate verifies step in C..B, alter in [-2..+2], and MIDI in [21..108] (A0..C8).
 func (p Pitch) Validate() error {
 	if _, ok := stepIndices[p.Step]; !ok {
 		return fmt.Errorf("%w: invalid pitch step %q", ErrOutOfRange, p.Step)
@@ -87,7 +100,7 @@ func (p Pitch) Validate() error {
 	}
 	midi := p.MIDI()
 	if midi < MinMIDIPitch || midi > MaxMIDIPitch {
-		return fmt.Errorf("%w: MIDI pitch %d out of treble range [%d..%d]", ErrOutOfRange, midi, MinMIDIPitch, MaxMIDIPitch)
+		return fmt.Errorf("%w: MIDI pitch %d out of range [%d..%d]", ErrOutOfRange, midi, MinMIDIPitch, MaxMIDIPitch)
 	}
 	return nil
 }
@@ -111,7 +124,7 @@ func (p Pitch) WithAlter(alter int) (Pitch, error) {
 	return next, nil
 }
 
-// TransposeOctaves shifts p by delta octaves if the result stays within C3..C7,
+// TransposeOctaves shifts p by delta octaves if the result stays within A0..C8,
 // otherwise returning p unchanged (safe clamping).
 func (p Pitch) TransposeOctaves(delta int) Pitch {
 	if delta == 0 {
@@ -124,7 +137,7 @@ func (p Pitch) TransposeOctaves(delta int) Pitch {
 	return candidate
 }
 
-// TransposeDiatonic steps p diatonically along key, clamping cleanly within C3..C7.
+// TransposeDiatonic steps p diatonically along key, clamping cleanly within A0..C8.
 func (p Pitch) TransposeDiatonic(steps int, key KeySignature) Pitch {
 	if steps == 0 {
 		return p
@@ -157,13 +170,16 @@ func (p Pitch) TransposeDiatonic(steps int, key KeySignature) Pitch {
 }
 
 // NearestOctave selects the unique minimum-diatonic-distance octave for step
-// relative to prev (defaulting to octave 4 when prev is nil), applying key's
-// diatonic accidental and clamping cleanly to [C3..C7].
-func NearestOctave(prev *Pitch, step PitchStep, key KeySignature) Pitch {
+// relative to prev (using defaultOctave when prev is nil, defaulting <= 0 to 4),
+// applying key's diatonic accidental and clamping cleanly to [A0..C8].
+func NearestOctave(prev *Pitch, step PitchStep, key KeySignature, defaultOctave int) Pitch {
 	alter := key.DiatonicAlter(step)
 	targetIdx := stepIndices[step]
 
-	bestOct := 4
+	bestOct := defaultOctave
+	if bestOct <= 0 {
+		bestOct = 4
+	}
 	if prev != nil {
 		prevPos := prev.DiatonicPosition()
 		bestDist := 1 << 30
@@ -188,6 +204,61 @@ func NearestOctave(prev *Pitch, step PitchStep, key KeySignature) Pitch {
 		cand.Octave--
 	}
 	return cand
+}
+
+var sharpSpellingTable = [12]struct {
+	step  PitchStep
+	alter int
+}{
+	{StepC, 0}, {StepC, 1}, {StepD, 0}, {StepD, 1},
+	{StepE, 0}, {StepF, 0}, {StepF, 1}, {StepG, 0},
+	{StepG, 1}, {StepA, 0}, {StepA, 1}, {StepB, 0},
+}
+
+var flatSpellingTable = [12]struct {
+	step  PitchStep
+	alter int
+}{
+	{StepC, 0}, {StepD, -1}, {StepD, 0}, {StepE, -1},
+	{StepE, 0}, {StepF, 0}, {StepG, -1}, {StepG, 0},
+	{StepA, -1}, {StepA, 0}, {StepB, -1}, {StepB, 0},
+}
+
+// PitchFromMIDI deterministically spells a MIDI note clamped to [A0..C8] in key.
+// It prefers diatonic steps belonging to key before falling back to sharp/flat spelling.
+func PitchFromMIDI(midi int, key KeySignature) Pitch {
+	if midi < MinMIDIPitch {
+		midi = MinMIDIPitch
+	}
+	if midi > MaxMIDIPitch {
+		midi = MaxMIDIPitch
+	}
+	pc := ((midi % 12) + 12) % 12
+	octave := midi/12 - 1
+
+	// Prefer diatonic spelling matching the active key signature.
+	for _, step := range orderedSteps {
+		alter := key.DiatonicAlter(step)
+		if ((stepSemitones[step]+alter)%12+12)%12 == pc {
+			cand := Pitch{Step: step, Alter: alter, Octave: octave}
+			// Adjust octave for enharmonic edge cases (e.g. Cb / B#).
+			if cand.MIDI() < midi {
+				cand.Octave++
+			} else if cand.MIDI() > midi {
+				cand.Octave--
+			}
+			if cand.MIDI() == midi && cand.Validate() == nil {
+				return cand
+			}
+		}
+	}
+
+	if key.Fifths < 0 {
+		sp := flatSpellingTable[pc]
+		return Pitch{Step: sp.step, Alter: sp.alter, Octave: octave}
+	}
+	sp := sharpSpellingTable[pc]
+	return Pitch{Step: sp.step, Alter: sp.alter, Octave: octave}
 }
 
 // KeySignature represents circle-of-fifths accidentals in [-7..+7].

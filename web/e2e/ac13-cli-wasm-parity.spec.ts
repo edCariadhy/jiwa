@@ -20,7 +20,7 @@ test("AC-13 Parity: browser WASM .jiwa.json matches native cmd/jiwa-cli output b
       command: {
         type: "PutEvent",
         measureId: idx < 4 ? "m_1" : "m_2",
-        voiceId: idx < 4 ? "v_7" : "v_8",
+        voiceId: idx < 4 ? "v_7" : "v_9",
         offset: Rational.of(idx % 4, 4).toFractionDTO(),
         kind: "note",
         duration: { num: 1, den: 4 },

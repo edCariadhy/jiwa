@@ -1,4 +1,5 @@
-import type { Alter, Pitch, PitchStep } from "../../contracts/score";
+import { Rational } from "../../contracts/rational";
+import type { Alter, NoteEventDTO, Pitch, PitchStep, VoiceDTO } from "../../contracts/score";
 import { EngraverError } from "./errors";
 import type { KeySignatureSpec } from "./keySignature";
 
@@ -19,7 +20,19 @@ export interface ResolvedAccidental {
   readonly isCautionary: boolean;
 }
 
-/** Pure immutable per-(step, octave) accidental state machine across barlines (EI-5). */
+export interface MeasureVoiceAccidentalResult {
+  readonly resolvedByEventId: ReadonlyMap<string, ResolvedAccidental>;
+  readonly nextState: BarAccidentalState;
+}
+
+interface ChronologicalNoteEntry {
+  readonly onset: Rational;
+  readonly layerIdx: number;
+  readonly seqIdx: number;
+  readonly event: NoteEventDTO;
+}
+
+/** Pure immutable per-staff (step, octave) accidental state machine across layers and barlines (EI-5). */
 export class BarAccidentalState {
   private readonly keySig: KeySignatureSpec;
   private readonly barAlters: ReadonlyMap<string, Alter>;
@@ -82,6 +95,38 @@ export class BarAccidentalState {
     };
   }
 
+  /** Resolves all notes across 1-2 voices on a staff in chronological exact rational onset order. */
+  resolveMeasureVoices(voices: readonly VoiceDTO[]): MeasureVoiceAccidentalResult {
+    const entries: ChronologicalNoteEntry[] = [];
+
+    for (let layerIdx = 0; layerIdx < voices.length; layerIdx++) {
+      const voice = voices[layerIdx];
+      if (!voice) continue;
+      let onset = Rational.ZERO;
+      for (let seqIdx = 0; seqIdx < voice.events.length; seqIdx++) {
+        const ev = voice.events[seqIdx]!;
+        if (ev.kind === "note") {
+          entries.push({ onset, layerIdx, seqIdx, event: ev });
+        }
+        onset = onset.add(Rational.fromFraction(ev.duration));
+      }
+    }
+
+    entries.sort(
+      (a, b) => a.onset.compare(b.onset) || a.layerIdx - b.layerIdx || a.seqIdx - b.seqIdx
+    );
+
+    const resolvedByEventId = new Map<string, ResolvedAccidental>();
+    let state: BarAccidentalState = this;
+    for (const entry of entries) {
+      const resolved = state.resolveNote(entry.event.pitch);
+      resolvedByEventId.set(entry.event.eventId, resolved);
+      state = resolved.nextState;
+    }
+
+    return { resolvedByEventId, nextState: state };
+  }
+
   /** Resets per-bar alterations and promotes non-key-default final alters to 1-bar cautionary. */
   advanceBar(): BarAccidentalState {
     const nextCautionary = new Set<string>();
@@ -92,5 +137,10 @@ export class BarAccidentalState {
       }
     }
     return new BarAccidentalState(this.keySig, new Map(), nextCautionary);
+  }
+
+  /** Adopts a mid-score key signature change and clears stale bar/cautionary slots. */
+  resetKeySignature(nextKeySig: KeySignatureSpec): BarAccidentalState {
+    return new BarAccidentalState(nextKeySig, new Map(), new Set());
   }
 }

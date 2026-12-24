@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { KeyEventDTO } from "../actions";
-import { KeyIntentPolicy } from "../keyIntentPolicy";
+import { KeyIntentPolicy, type KeyEventDTO, type KeyIntentContext } from "../keyIntentPolicy";
 
 function key(
   k: string,
@@ -8,180 +7,115 @@ function key(
 ): KeyEventDTO {
   return {
     key: k,
-    code: opts.code ?? "",
+    code: opts.code ?? (k === " " ? "Space" : `Key${k.toUpperCase()}`),
     shiftKey: opts.shiftKey ?? false,
     ctrlKey: opts.ctrlKey ?? false,
     metaKey: opts.metaKey ?? false,
     altKey: opts.altKey ?? false,
-    isEditingTextInput: opts.isEditingTextInput ?? false,
   };
 }
 
-describe("KeyIntentPolicy", () => {
-  const policy = new KeyIntentPolicy();
+const ARRANGE_CANVAS: KeyIntentContext = {
+  posture: "arrange",
+  substate: "NoteEntry",
+  focusScope: "Canvas",
+  readOnlyHashLock: false,
+  shortcutModalOpen: false,
+};
 
-  it("suppresses all score keys except Escape when editing a text input", () => {
-    const gInText = policy.resolve(
-      key("g", { isEditingTextInput: true }),
-      "NoteEntry",
-      false,
-    );
-    expect(gInText.action).toBeNull();
-    expect(gInText.preventDefault).toBe(false);
+const REHEARSE_CANVAS: KeyIntentContext = {
+  posture: "rehearse",
+  substate: "Navigate",
+  focusScope: "Canvas",
+  readOnlyHashLock: false,
+  shortcutModalOpen: false,
+};
 
-    const escInText = policy.resolve(
-      key("Escape", { isEditingTextInput: true }),
-      "NoteEntry",
-      false,
-    );
-    expect(escInText.action).toEqual({ type: "BlurTextInput" });
-    expect(escInText.preventDefault).toBe(true);
-  });
-
-  it("suppresses score keys when shortcut modal is open except Escape and ?", () => {
-    expect(policy.resolve(key("a"), "NoteEntry", true).action).toBeNull();
-    expect(policy.resolve(key("Escape"), "NoteEntry", true).action).toEqual({
-      type: "ToggleShortcutModal",
-      open: false,
-    });
-    expect(policy.resolve(key("?"), "NoteEntry", true).action).toEqual({
-      type: "ToggleShortcutModal",
-      open: false,
-    });
-  });
-
-  it("maps top-row 2..7 and Numpad2..Numpad7 durations plus reserved 1 and . hints", () => {
-    for (const slot of ["2", "3", "4", "5", "6", "7"] as const) {
-      const topRow = policy.resolve(key(slot), "NoteEntry", false);
-      expect(topRow.action).toEqual({ type: "SelectDuration", slot });
-      expect(topRow.preventDefault).toBe(true);
-
-      const numpad = policy.resolve(
-        key(slot, { code: `Numpad${slot}` }),
-        "NoteEntry",
-        false,
-      );
-      expect(numpad.action).toEqual({ type: "SelectDuration", slot });
+describe("KeyIntentPolicy (4-scope collision-free keymap)", () => {
+  it("isolates MiniDslStrip, InlineTokenEditor, and CommandPalette from Canvas/Transport keys", () => {
+    for (const scope of ["MiniDslStrip", "InlineTokenEditor", "CommandPalette"] as const) {
+      const ctx: KeyIntentContext = { ...ARRANGE_CANVAS, focusScope: scope };
+      expect(KeyIntentPolicy.resolve(key(" "), ctx)).toBeNull();
+      expect(KeyIntentPolicy.resolve(key("c"), ctx)).toBeNull();
+      expect(KeyIntentPolicy.resolve(key("m"), ctx)).toBeNull();
+      expect(KeyIntentPolicy.resolve(key("x"), ctx)).toBeNull();
+      expect(KeyIntentPolicy.resolve(key("Escape"), ctx)).toEqual({ type: "CancelFocusScope" });
     }
-
-    expect(policy.resolve(key("1"), "NoteEntry", false).action).toEqual({
-      type: "ReservedKeyHint",
-      key: "1",
-    });
-    expect(policy.resolve(key("."), "NoteEntry", false).action).toEqual({
-      type: "ReservedKeyHint",
-      key: ".",
-    });
   });
 
-  it("maps pitches A-G, rests R, accidentals =/+/#/-/_/0, and transposition arrows", () => {
-    expect(policy.resolve(key("g"), "NoteEntry", false).action).toEqual({
-      type: "EnterPitch",
-      step: "G",
-    });
-    expect(policy.resolve(key("C", { shiftKey: true }), "NoteEntry", false).action).toEqual({
-      type: "EnterPitch",
-      step: "C",
-    });
-    expect(policy.resolve(key("r"), "NoteEntry", false).action).toEqual({
-      type: "EnterRest",
-    });
-
-    for (const sharpKey of ["=", "+", "#"]) {
-      expect(policy.resolve(key(sharpKey), "NoteEntry", false).action).toEqual({
-        type: "SetAccidental",
-        alter: 1,
+  it("keeps A-G sacred for pitch entry and rejects Shift+A..G & Alt+* collisions", () => {
+    for (const step of ["a", "b", "c", "d", "e", "f", "g"]) {
+      expect(KeyIntentPolicy.resolve(key(step), ARRANGE_CANVAS)).toEqual({
+        type: "EnterPitch",
+        step: step.toUpperCase(),
       });
+      // Shift+A..G must never trigger a tool
+      expect(KeyIntentPolicy.resolve(key(step.toUpperCase(), { shiftKey: true }), ARRANGE_CANVAS)).toBeNull();
+      // Alt+* must never trigger anything
+      expect(KeyIntentPolicy.resolve(key(step, { altKey: true }), ARRANGE_CANVAS)).toBeNull();
     }
-    for (const flatKey of ["-", "_"]) {
-      expect(policy.resolve(key(flatKey), "NoteEntry", false).action).toEqual({
-        type: "SetAccidental",
-        alter: -1,
-      });
-    }
-    expect(policy.resolve(key("0"), "NoteEntry", false).action).toEqual({
-      type: "SetAccidental",
-      alter: 0,
-    });
-
-    expect(policy.resolve(key("ArrowUp"), "NoteEntry", false).action).toEqual({
-      type: "TransposePitch",
-      diatonicSteps: 1,
-    });
-    expect(policy.resolve(key("ArrowDown"), "NoteEntry", false).action).toEqual({
-      type: "TransposePitch",
-      diatonicSteps: -1,
-    });
-    expect(
-      policy.resolve(key("ArrowUp", { shiftKey: true }), "NoteEntry", false).action,
-    ).toEqual({ type: "TransposePitch", octaves: 1 });
-    expect(
-      policy.resolve(key("ArrowDown", { metaKey: true }), "NoteEntry", false).action,
-    ).toEqual({ type: "TransposePitch", octaves: -1 });
   });
 
-  it("maps navigation, mode switching, deletion, transport, undo/redo, file, and help", () => {
-    expect(policy.resolve(key("ArrowLeft"), "Navigate", false).action).toEqual({
-      type: "MoveSelection",
-      direction: "left",
+  it("maps Arrange commands without collisions (X, I/Shift+I, [/], Shift+P, K/J, W/Shift+W, Shift+M, `, L, \\)", () => {
+    expect(KeyIntentPolicy.resolve(key("x"), ARRANGE_CANVAS)).toEqual({ type: "ToggleChordStack" });
+    expect(KeyIntentPolicy.resolve(key("i"), ARRANGE_CANVAS)).toEqual({ type: "ApplyVoicing", kind: "invert-up" });
+    expect(KeyIntentPolicy.resolve(key("I", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ApplyVoicing",
+      kind: "invert-down",
     });
-    expect(
-      policy.resolve(key("ArrowRight", { ctrlKey: true }), "Navigate", false).action,
-    ).toEqual({ type: "MoveSelection", direction: "bar-right" });
-    expect(policy.resolve(key("Home"), "Navigate", false).action).toEqual({
-      type: "MoveSelection",
-      direction: "home",
+    expect(KeyIntentPolicy.resolve(key("["), ARRANGE_CANVAS)).toEqual({ type: "ApplyVoicing", kind: "spread-close" });
+    expect(KeyIntentPolicy.resolve(key("]"), ARRANGE_CANVAS)).toEqual({ type: "ApplyVoicing", kind: "spread-open" });
+    expect(KeyIntentPolicy.resolve(key("P", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({ type: "TogglePedalLock" });
+    expect(KeyIntentPolicy.resolve(key("M", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleArrangeStaffMute",
     });
-    expect(policy.resolve(key("End"), "Navigate", false).action).toEqual({
-      type: "MoveSelection",
-      direction: "end",
+    expect(KeyIntentPolicy.resolve(key("k"), ARRANGE_CANVAS)).toEqual({ type: "StepStaff", delta: -1 });
+    expect(KeyIntentPolicy.resolve(key("j"), ARRANGE_CANVAS)).toEqual({ type: "StepStaff", delta: 1 });
+    expect(KeyIntentPolicy.resolve(key("w"), ARRANGE_CANVAS)).toEqual({ type: "SelectVerticalSlice" });
+    expect(KeyIntentPolicy.resolve(key("W", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "SelectVoicePhrase",
     });
+    expect(KeyIntentPolicy.resolve(key("`"), ARRANGE_CANVAS)).toEqual({
+      type: "OpenFocusScope",
+      scope: "MiniDslStrip",
+      stripMode: "note",
+    });
+    expect(KeyIntentPolicy.resolve(key("l"), ARRANGE_CANVAS)).toEqual({
+      type: "OpenFocusScope",
+      scope: "MiniDslStrip",
+      stripMode: "lyric",
+    });
+    expect(KeyIntentPolicy.resolve(key("\\"), ARRANGE_CANVAS)).toEqual({ type: "TogglePosture" });
+  });
 
-    expect(policy.resolve(key("n"), "Navigate", false).action).toEqual({
-      type: "EnterNoteEntry",
+  it("scopes M and 1..5 to Rehearse and rejects Arrange editing keys in Rehearse", () => {
+    expect(KeyIntentPolicy.resolve(key("m"), REHEARSE_CANVAS)).toEqual({ type: "ToggleMissingOne" });
+    expect(KeyIntentPolicy.resolve(key("2"), REHEARSE_CANVAS)).toEqual({ type: "SetSpotlightByIndex", index: 1 });
+    expect(KeyIntentPolicy.resolve(key("2", { shiftKey: true }), REHEARSE_CANVAS)).toEqual({
+      type: "SetHardSoloByIndex",
+      index: 1,
     });
-    expect(policy.resolve(key("Enter"), "Navigate", false).action).toEqual({
-      type: "EnterNoteEntry",
-    });
-    expect(policy.resolve(key("Escape"), "NoteEntry", false).action).toEqual({
-      type: "CancelOrNavigate",
-    });
-    expect(policy.resolve(key("Backspace"), "NoteEntry", false).action).toEqual({
-      type: "BackspaceEvent",
-    });
-    expect(policy.resolve(key("Delete"), "Navigate", false).action).toEqual({
-      type: "DeleteEvent",
-    });
-    expect(policy.resolve(key("b", { metaKey: true }), "NoteEntry", false).action).toEqual({
-      type: "AppendMeasure",
-    });
-    expect(
-      policy.resolve(key("Backspace", { ctrlKey: true }), "Navigate", false).action,
-    ).toEqual({ type: "DeleteMeasure" });
+    expect(KeyIntentPolicy.resolve(key("0"), REHEARSE_CANVAS)).toEqual({ type: "SetFullMix" });
+    expect(KeyIntentPolicy.resolve(key("l"), REHEARSE_CANVAS)).toEqual({ type: "ToggleLoopBracket" });
+    expect(KeyIntentPolicy.resolve(key("c"), REHEARSE_CANVAS)).toMatchObject({ type: "RejectedInRehearse" });
+  });
 
-    expect(policy.resolve(key(" "), "NoteEntry", false).action).toEqual({
-      type: "PlayToggle",
+  it("maps Shift+ArrowUp/Down, Cmd+ArrowUp/Down (+/-1 octave), and Home/End boundary jumps", () => {
+    expect(KeyIntentPolicy.resolve(key("ArrowUp", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "TransposeSelection",
+      octaves: 1,
     });
-    expect(policy.resolve(key(" ", { shiftKey: true }), "NoteEntry", false).action).toEqual({
-      type: "PlayFromStart",
+    expect(KeyIntentPolicy.resolve(key("ArrowDown", { metaKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "TransposeSelection",
+      octaves: -1,
     });
-    expect(policy.resolve(key("z", { metaKey: true }), "NoteEntry", false).action).toEqual({
-      type: "Undo",
+    expect(KeyIntentPolicy.resolve(key("Home"), ARRANGE_CANVAS)).toEqual({
+      type: "MoveBoundary",
+      boundary: "start",
     });
-    expect(
-      policy.resolve(key("Z", { metaKey: true, shiftKey: true }), "NoteEntry", false).action,
-    ).toEqual({ type: "Redo" });
-    expect(policy.resolve(key("y", { ctrlKey: true }), "NoteEntry", false).action).toEqual({
-      type: "Redo",
-    });
-    expect(policy.resolve(key("s", { ctrlKey: true }), "NoteEntry", false).action).toEqual({
-      type: "SaveRequested",
-    });
-    expect(policy.resolve(key("o", { metaKey: true }), "NoteEntry", false).action).toEqual({
-      type: "OpenRequested",
-    });
-    expect(policy.resolve(key("?"), "NoteEntry", false).action).toEqual({
-      type: "ToggleShortcutModal",
+    expect(KeyIntentPolicy.resolve(key("End"), ARRANGE_CANVAS)).toEqual({
+      type: "MoveBoundary",
+      boundary: "end",
     });
   });
 });

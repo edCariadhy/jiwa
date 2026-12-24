@@ -1,76 +1,61 @@
-import "./styles/tokens.css";
 import "./styles/editor.css";
-
-import type { EngraverPort, PlaybackPort, ScoreCorePort } from "./contracts";
+import type { EngraverLayoutMode, EnsemblePreset } from "./contracts";
+import { WasmScoreCoreClient } from "./core-client";
+import { BrowserFileAdapter } from "./editor/adapters/browserFileAdapter";
 import { EditorShell, type EditorConfig } from "./editor/adapters/editorShell";
 import { createVerovioEngraver } from "./engraver";
 import { createWebAudioPlayer } from "./playback";
 
-interface CoreClientModule {
-  readonly WasmScoreCoreClient?: new () => ScoreCorePort;
-  readonly createWasmScoreCoreClient?: () => ScoreCorePort;
+interface AppBootstrapConfig extends EditorConfig {
+  readonly forceSynth: boolean;
 }
 
-const coreClientModules = import.meta.glob<CoreClientModule>(
-  ["./core-client/index.ts", "./core-client/wasmClient.ts"],
-  { eager: true },
-);
+function parseConfig(): AppBootstrapConfig {
+  const params = new URLSearchParams(window.location.search);
+  const layoutMode: EngraverLayoutMode =
+    params.get("layout") === "paginated" ? "paginated" : "continuous";
+  const presetParam = params.get("preset");
+  const initialPreset: EnsemblePreset | undefined =
+    presetParam === "satb-choir" || presetParam === "satb-piano" || presetParam === "single-melody"
+      ? presetParam
+      : undefined;
 
-function parseEditorConfig(search: string): EditorConfig {
-  const params = new URLSearchParams(search);
-  const scaleRaw = Number(params.get("scale"));
   return {
-    pageWidthPx: 920,
-    scale: Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : 40,
-    overflowFlashMs: 600,
+    layoutMode,
+    initialHash: window.location.hash,
+    initialPreset,
+    viewportWidth: window.innerWidth,
+    forceSynth: params.get("audio") === "synth",
   };
 }
 
-function createDefaultScoreCore(): ScoreCorePort {
-  const mod =
-    coreClientModules["./core-client/index.ts"] ??
-    coreClientModules["./core-client/wasmClient.ts"];
-  if (mod?.createWasmScoreCoreClient) {
-    return mod.createWasmScoreCoreClient();
-  }
-  if (mod?.WasmScoreCoreClient) {
-    return new mod.WasmScoreCoreClient();
-  }
-  throw new Error(
-    "WasmScoreCoreClient is not available yet (expected ./core-client/index.ts or ./core-client/wasmClient.ts).",
-  );
-}
+async function bootstrap(): Promise<void> {
+  const appRoot = document.getElementById("app");
+  if (!appRoot) return;
 
-export interface BootPorts {
-  readonly scoreCore?: ScoreCorePort;
-  readonly engraver?: EngraverPort;
-  readonly playback?: PlaybackPort;
-}
+  const config = parseConfig();
+  const core = new WasmScoreCoreClient();
+  const engraver = createVerovioEngraver();
+  const playback = createWebAudioPlayer({ forceSynth: config.forceSynth });
 
-export async function bootEditorApp(
-  root: HTMLElement,
-  ports: BootPorts = {},
-): Promise<EditorShell> {
-  const config = parseEditorConfig(window.location.search);
-  const scoreCore = ports.scoreCore ?? createDefaultScoreCore();
-  const engraver = ports.engraver ?? createVerovioEngraver();
-  const playback = ports.playback ?? createWebAudioPlayer();
-
-  const shell = new EditorShell(root, {
-    scoreCore,
+  const shell = new EditorShell({
+    coreLife: core,
+    coreCmd: core,
+    coreQuery: core,
+    corePersist: core,
+    coreInterop: core,
     engraver,
-    playback,
+    pbCtrl: playback,
+    pbPlan: playback,
+    pbRehearse: playback,
+    pbAudition: playback,
+    pbObs: playback,
+    pbDispose: playback,
+    files: new BrowserFileAdapter(),
     config,
   });
-  await shell.boot();
-  const demoSlug = new URLSearchParams(window.location.search).get("demo");
-  if (demoSlug) {
-    await shell.loadDemoScore(demoSlug);
-  }
-  return shell;
+
+  await shell.mount(appRoot);
 }
 
-const appRoot = document.getElementById("app");
-if (appRoot) {
-  void bootEditorApp(appRoot);
-}
+void bootstrap();

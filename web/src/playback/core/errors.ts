@@ -2,7 +2,11 @@ export type PlaybackErrorCode =
   | "ErrInvalidPlaybackPlan"
   | "ErrPlaybackDisposed"
   | "ErrInvalidSeekTime"
-  | "ErrInvalidPitchZone";
+  | "ErrInvalidPitchZone"
+  | "ErrInvalidLoopBracket"
+  | "ErrInvalidTempoTrainer"
+  | "ErrInvalidStagePosition"
+  | "ErrInvalidAuditionPitch";
 
 export class PlaybackDomainError extends Error {
   readonly code: PlaybackErrorCode;

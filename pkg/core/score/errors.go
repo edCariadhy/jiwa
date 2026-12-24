@@ -26,6 +26,11 @@ const (
 	ErrInvalidTarget        DomainErrorCode = "ErrInvalidTarget"
 	ErrSchemaVersion        DomainErrorCode = "ErrSchemaVersion"
 	ErrInvalidScore         DomainErrorCode = "ErrInvalidScore"
+	ErrInvalidSpan          DomainErrorCode = "ErrInvalidSpan"
+	ErrInvalidClef          DomainErrorCode = "ErrInvalidClef"
+	ErrDslSyntax            DomainErrorCode = "ErrDslSyntax"
+	ErrPayloadTooLarge      DomainErrorCode = "ErrPayloadTooLarge"
+	ErrUnsupportedMusicXML  DomainErrorCode = "ErrUnsupportedMusicXML"
 )
 
 // BarOverflowDetails carries exact rational capacity context on ErrBarOverflow.

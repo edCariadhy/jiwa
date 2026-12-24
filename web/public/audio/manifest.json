@@ -1,15 +1,31 @@
 {
-  "schemaVersion": "1.0",
+  "schemaVersion": "2.0",
   "license": "CC0-1.0",
-  "encoding": {
+  "totalBytes": 413218,
+  "maxBudgetBytes": 460800,
+  "vocalBytes": 106016,
+  "maxVocalBudgetBytes": 131072,
+  "pianoEncoding": {
     "format": "mp3",
     "channels": 1,
     "sampleRate": 44100,
     "bitrateKbps": 96
   },
-  "totalBytes": 285259,
-  "maxBudgetBytes": 409600,
-  "zones": [
+  "vocalEncoding": {
+    "format": "wav",
+    "channels": 1,
+    "sampleRate": 22050,
+    "bitDepth": 16,
+    "maxLoopDiscontinuity": 0.005
+  },
+  "pianoZones": [
+    {
+      "zoneId": 42,
+      "note": "Gb2",
+      "file": "piano-42-gb2.mp3",
+      "bytes": 21943,
+      "sha256": "ea74277e391bc580326f975af9ec61aa40cc2a66f4680bb3113d434e9586ecd6"
+    },
     {
       "zoneId": 48,
       "note": "C3",
@@ -100,6 +116,48 @@
       "file": "piano-84-c6.mp3",
       "bytes": 21943,
       "sha256": "0f5380e67225eb985736a63c260bbc124dd7a86c96b894116fddc0ea3efeb7f5"
+    }
+  ],
+  "vocalZones": [
+    {
+      "zoneId": 40,
+      "note": "E2",
+      "file": "vocal-40-e2.wav",
+      "bytes": 26504,
+      "loopStartSample": 0,
+      "loopEndSample": 13230,
+      "loopDelta": 0,
+      "sha256": "4d1fdc5b65f408c1ae6f7c9271fba51e174dc73f74070170c0ad641b9f4a792f"
+    },
+    {
+      "zoneId": 48,
+      "note": "C3",
+      "file": "vocal-48-c3.wav",
+      "bytes": 26504,
+      "loopStartSample": 0,
+      "loopEndSample": 13230,
+      "loopDelta": 0,
+      "sha256": "b03fe8da9791383c2efefadf9d5d066e796d687514b056e872b120fff33042dd"
+    },
+    {
+      "zoneId": 60,
+      "note": "C4",
+      "file": "vocal-60-c4.wav",
+      "bytes": 26504,
+      "loopStartSample": 0,
+      "loopEndSample": 13230,
+      "loopDelta": 0,
+      "sha256": "666ddd6f8aedbf17f3c70a432d18a6306dc915f5520b523bd7ad6a8cb4240ed5"
+    },
+    {
+      "zoneId": 72,
+      "note": "C5",
+      "file": "vocal-72-c5.wav",
+      "bytes": 26504,
+      "loopStartSample": 0,
+      "loopEndSample": 13230,
+      "loopDelta": 0,
+      "sha256": "2c42b372be9309596e4569dbfb2b0ef24147d8161e66b29b51295e36b3eb3a48"
     }
   ]
 }

@@ -1,7 +1,9 @@
 import type { PlaybackPort } from "../contracts/playback";
+import { HybridAuditionVoiceAdapter } from "./adapters/auditionVoice";
 import { AudioContextClockAdapter, PerformanceClockAdapter } from "./adapters/clocks";
 import { BrowserFrameSchedulerAdapter } from "./adapters/frameScheduler";
-import { PianoSamplerVoiceAdapter } from "./adapters/pianoSamplerVoice";
+import { HybridSampleVoiceAdapter } from "./adapters/hybridVoiceRenderer";
+import { WebAudioPartMixBusAdapter } from "./adapters/partMixBus";
 import { FetchWebAudioSampleLoader } from "./adapters/sampleLoader";
 import { SynthFallbackVoiceAdapter } from "./adapters/synthFallbackVoice";
 import { WebAudioSessionAdapter } from "./adapters/webAudioSession";
@@ -9,20 +11,26 @@ import { type PlaybackConfig, resolvePlaybackConfig } from "./config";
 import { WebAudioPlayer } from "./webAudioPlayer";
 
 export { resolvePlaybackConfig, type PlaybackConfig } from "./config";
-export { PlaybackDomainError, type PlaybackErrorCode } from "./core/errors";
 export {
-  DEFAULT_PITCH_ZONE_CATALOG,
-  PITCH_ZONES,
-  PitchZone,
-  PitchZoneCatalog,
-  type PitchZoneMapping,
-} from "./core/pitchZones";
+  AudioZone,
+  AudioZoneCatalog,
+  DEFAULT_AUDIO_ZONE_CATALOG,
+  PIANO_ZONES,
+  VOCAL_ZONES,
+  type AudioZoneMapping,
+  type RequiredAudioZones,
+} from "./core/audioCatalog";
+export { PlaybackDomainError, type PlaybackErrorCode } from "./core/errors";
+export { StagePositionVO, type PartProfile } from "./core/mixAndStage";
+export { LoopWindow, TempoTrainerState } from "./core/tempoAndLoop";
 export { ValidatedPlaybackPlan } from "./core/validatedPlan";
 export { WebAudioPlayer, type WebAudioPlayerDeps } from "./webAudioPlayer";
 
 /**
  * Composition root constructing a fully wired PlaybackPort backed by
- * local minor-third piano samples with automatic SynthFallback & PerformanceClock.
+ * 14 Piano MP3 + 4 Vocal WAV local assets with 3-band formant bank,
+ * 2D Choir Stage spatializer, two-phase Hot-Swap, Loop/Tempo Trainer,
+ * and automatic SynthFallback + PerformanceClock parity.
  */
 export function createWebAudioPlayer(overrides?: Partial<PlaybackConfig>): PlaybackPort {
   const config = resolvePlaybackConfig(overrides);
@@ -33,13 +41,26 @@ export function createWebAudioPlayer(overrides?: Partial<PlaybackConfig>): Playb
     audioBaseUrl: config.audioBaseUrl,
     silenceThresholdDb: config.silenceThresholdDb,
     maxLeadingTrimMs: config.maxLeadingTrimMs,
+    maxLoopDiscontinuity: config.maxLoopDiscontinuity,
   });
-  const pianoVoice = new PianoSamplerVoiceAdapter(
+  const mixBus = new WebAudioPartMixBusAdapter(audioSession);
+  const hybridVoice = new HybridSampleVoiceAdapter(
     audioSession,
     sampleLoader,
+    mixBus,
     config.releaseFadeSec
   );
-  const synthVoice = new SynthFallbackVoiceAdapter(audioSession, config.releaseFadeSec);
+  const synthVoice = new SynthFallbackVoiceAdapter(
+    audioSession,
+    mixBus,
+    config.releaseFadeSec
+  );
+  const auditionVoice = new HybridAuditionVoiceAdapter(
+    audioSession,
+    sampleLoader,
+    mixBus,
+    config.releaseFadeSec
+  );
   const scheduler = new BrowserFrameSchedulerAdapter();
 
   return new WebAudioPlayer({
@@ -48,8 +69,10 @@ export function createWebAudioPlayer(overrides?: Partial<PlaybackConfig>): Playb
     audioContextClock,
     performanceClock,
     sampleLoader,
-    pianoVoice,
+    mixBus,
+    hybridVoice,
     synthVoice,
+    auditionVoice,
     scheduler,
   });
 }

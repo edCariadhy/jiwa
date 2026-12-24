@@ -2,6 +2,7 @@ import type {
   EventDTO,
   KeySignature,
   MeasureDTO,
+  PartRole,
   ScoreDTO,
   Tempo,
   TimeSignature,
@@ -9,12 +10,24 @@ import type {
 import { Rational } from "../../contracts";
 
 export interface LocatedEvent {
+  readonly partId: string;
+  readonly partRole: PartRole;
+  readonly staffId: string;
+  readonly voiceSlot: 0 | 1;
+  readonly voiceId: string;
   readonly measureId: string;
   readonly measureIndex: number;
-  readonly voiceId: string;
   readonly eventIndex: number;
   readonly event: EventDTO;
   readonly offset: Rational;
+}
+
+export interface StaffDescriptor {
+  readonly partId: string;
+  readonly partRole: PartRole;
+  readonly staffId: string;
+  readonly staffIndex: number;
+  readonly measures: readonly MeasureDTO[];
 }
 
 export function getRootTimeSignature(score: ScoreDTO): TimeSignature {
@@ -29,74 +42,141 @@ export function getActiveTempo(score: ScoreDTO): Tempo {
   return score.measureMap[0]?.tempo ?? { beatUnit: { num: 1, den: 4 }, bpm: 120 };
 }
 
-function getPrimaryMeasures(score: ScoreDTO): readonly MeasureDTO[] {
-  return score.parts[0]?.staves[0]?.measures ?? [];
+export function getTimeSignatureAt(score: ScoreDTO, measureIndex: number): TimeSignature {
+  let active = getRootTimeSignature(score);
+  const limit = Math.min(measureIndex, score.measureMap.length - 1);
+  for (let i = 0; i <= limit; i++) {
+    const ts = score.measureMap[i]?.timeSignature;
+    if (ts) active = ts;
+  }
+  return active;
+}
+
+export function getMeasureCapacity(score: ScoreDTO, measureIndex: number): Rational {
+  const meta = score.measureMap[measureIndex];
+  if (!meta) return Rational.ONE;
+  return Rational.effectiveCapacity(meta, getTimeSignatureAt(score, measureIndex));
 }
 
 /**
- * Pure read-only cursor position over ScoreDTO (SlotCursor | GhostEndCursor).
+ * Pure read-only multistaff cursor position over ScoreDTO (SlotCursor | GhostEndCursor).
  */
 export class CursorPosition {
-  private static readonly GHOST_INSTANCE = new CursorPosition("ghost-end", null, null, null);
-
   public readonly kind: "slot" | "ghost-end";
-  public readonly measureId: string | null;
+  public readonly partId: string | null;
+  public readonly staffId: string | null;
+  public readonly voiceSlot: 0 | 1;
   public readonly voiceId: string | null;
+  public readonly measureId: string | null;
   public readonly offset: Rational | null;
 
   private constructor(
     kind: "slot" | "ghost-end",
-    measureId: string | null,
+    partId: string | null,
+    staffId: string | null,
+    voiceSlot: 0 | 1,
     voiceId: string | null,
+    measureId: string | null,
     offset: Rational | null,
   ) {
     this.kind = kind;
-    this.measureId = measureId;
+    this.partId = partId;
+    this.staffId = staffId;
+    this.voiceSlot = voiceSlot;
     this.voiceId = voiceId;
+    this.measureId = measureId;
     this.offset = offset;
   }
 
   public static slot(
-    measureId: string,
+    partId: string,
+    staffId: string,
+    voiceSlot: 0 | 1,
     voiceId: string,
+    measureId: string,
     offset: Rational,
   ): CursorPosition {
-    return new CursorPosition("slot", measureId, voiceId, offset);
+    return new CursorPosition("slot", partId, staffId, voiceSlot, voiceId, measureId, offset);
   }
 
-  public static ghostEnd(): CursorPosition {
-    return CursorPosition.GHOST_INSTANCE;
+  public static ghostEnd(
+    partId: string | null = null,
+    staffId: string | null = null,
+    voiceSlot: 0 | 1 = 0,
+  ): CursorPosition {
+    return new CursorPosition("ghost-end", partId, staffId, voiceSlot, null, null, null);
+  }
+
+  public static listStaves(score: ScoreDTO): readonly StaffDescriptor[] {
+    const out: StaffDescriptor[] = [];
+    for (const part of score.parts) {
+      for (const staff of part.staves) {
+        out.push({
+          partId: part.partId,
+          partRole: part.role,
+          staffId: staff.staffId,
+          staffIndex: out.length,
+          measures: staff.measures,
+        });
+      }
+    }
+    return out;
   }
 
   public static startOfScore(score: ScoreDTO): CursorPosition {
-    const firstMeasure = getPrimaryMeasures(score)[0];
+    const first = CursorPosition.listStaves(score)[0];
+    const firstMeasure = first?.measures[0];
     const firstVoice = firstMeasure?.voices[0];
-    if (!firstMeasure || !firstVoice) {
-      return CursorPosition.ghostEnd();
+    if (!first || !firstMeasure || !firstVoice) {
+      return CursorPosition.ghostEnd(first?.partId ?? null, first?.staffId ?? null, 0);
     }
-    return CursorPosition.slot(firstMeasure.measureId, firstVoice.voiceId, Rational.ZERO);
+    return CursorPosition.slot(
+      first.partId,
+      first.staffId,
+      0,
+      firstVoice.voiceId,
+      firstMeasure.measureId,
+      Rational.ZERO,
+    );
   }
 
-  public static flattenEvents(score: ScoreDTO): readonly LocatedEvent[] {
-    const measures = getPrimaryMeasures(score);
+  public static flattenEvents(
+    score: ScoreDTO,
+    filterStaffId?: string,
+    filterVoiceSlot?: 0 | 1,
+  ): readonly LocatedEvent[] {
     const out: LocatedEvent[] = [];
-    for (let mIdx = 0; mIdx < measures.length; mIdx++) {
-      const measure = measures[mIdx];
-      const voice = measure?.voices[0];
-      if (!measure || !voice) continue;
-      let cursor = Rational.ZERO;
-      for (let eIdx = 0; eIdx < voice.events.length; eIdx++) {
-        const event = voice.events[eIdx];
-        if (!event) continue;
-        out.push({
-          measureId: measure.measureId,
-          measureIndex: mIdx,
-          voiceId: voice.voiceId,
-          eventIndex: eIdx,
-          event,
-          offset: cursor,
-        });
-        cursor = cursor.add(Rational.fromFraction(event.duration));
+    for (const part of score.parts) {
+      for (const staff of part.staves) {
+        if (filterStaffId !== undefined && staff.staffId !== filterStaffId) continue;
+        for (let mIdx = 0; mIdx < staff.measures.length; mIdx++) {
+          const measure = staff.measures[mIdx];
+          if (!measure) continue;
+          for (let vSlotIdx = 0; vSlotIdx < measure.voices.length; vSlotIdx++) {
+            const vSlot = (vSlotIdx === 1 ? 1 : 0) as 0 | 1;
+            if (filterVoiceSlot !== undefined && vSlot !== filterVoiceSlot) continue;
+            const voice = measure.voices[vSlotIdx];
+            if (!voice) continue;
+            let cursor = Rational.ZERO;
+            for (let eIdx = 0; eIdx < voice.events.length; eIdx++) {
+              const event = voice.events[eIdx];
+              if (!event) continue;
+              out.push({
+                partId: part.partId,
+                partRole: part.role,
+                staffId: staff.staffId,
+                voiceSlot: vSlot,
+                voiceId: voice.voiceId,
+                measureId: measure.measureId,
+                measureIndex: mIdx,
+                eventIndex: eIdx,
+                event,
+                offset: cursor,
+              });
+              cursor = cursor.add(Rational.fromFraction(event.duration));
+            }
+          }
+        }
       }
     }
     return out;
@@ -107,12 +187,46 @@ export class CursorPosition {
     return all.find((item) => item.event.eventId === eventId) ?? null;
   }
 
+  public static previousEventBeforeSlot(
+    score: ScoreDTO,
+    staffId: string | null,
+    voiceSlot: 0 | 1,
+    measureId: string | null,
+    offset: Rational | null,
+  ): LocatedEvent | null {
+    const all = CursorPosition.flattenEvents(score, staffId ?? undefined, voiceSlot);
+    if (all.length === 0) return null;
+    if (!measureId || !offset) return all[all.length - 1] ?? null;
+    const mIdx = score.measureMap.findIndex((m) => m.measureId === measureId);
+    let prev: LocatedEvent | null = null;
+    for (const item of all) {
+      if (item.measureIndex < mIdx || (item.measureIndex === mIdx && item.offset.lt(offset))) {
+        prev = item;
+      } else {
+        break;
+      }
+    }
+    return prev;
+  }
+
+  public static findTiedContinuationIds(score: ScoreDTO): ReadonlySet<string> {
+    const tied = new Set<string>();
+    for (const span of score.spans) {
+      if (span.kind === "tie") {
+        tied.add(span.endEventId);
+      }
+    }
+    return tied;
+  }
+
   public static stepEvent(
     score: ScoreDTO,
     currentEventId: string,
     delta: -1 | 1,
   ): LocatedEvent | null {
-    const all = CursorPosition.flattenEvents(score);
+    const current = CursorPosition.findEventById(score, currentEventId);
+    if (!current) return CursorPosition.flattenEvents(score)[0] ?? null;
+    const all = CursorPosition.flattenEvents(score, current.staffId, current.voiceSlot);
     if (all.length === 0) return null;
     const idx = all.findIndex((item) => item.event.eventId === currentEventId);
     if (idx < 0) return all[0] ?? null;
@@ -125,122 +239,173 @@ export class CursorPosition {
     currentEventId: string,
     delta: -1 | 1,
   ): LocatedEvent | null {
-    const all = CursorPosition.flattenEvents(score);
-    if (all.length === 0) return null;
-    const current = all.find((item) => item.event.eventId === currentEventId);
-    if (!current) return all[0] ?? null;
+    const current = CursorPosition.findEventById(score, currentEventId);
+    if (!current) return CursorPosition.flattenEvents(score)[0] ?? null;
+    const staves = CursorPosition.listStaves(score);
+    const staffDesc = staves.find((s) => s.staffId === current.staffId);
+    if (!staffDesc) return null;
     const targetMeasureIdx = Math.max(
       0,
-      Math.min(score.measureMap.length - 1, current.measureIndex + delta),
+      Math.min(staffDesc.measures.length - 1, current.measureIndex + delta),
     );
-    return all.find((item) => item.measureIndex === targetMeasureIdx) ?? current;
+    const targetMeasure = staffDesc.measures[targetMeasureIdx];
+    const targetVoice = targetMeasure?.voices[current.voiceSlot] ?? targetMeasure?.voices[0];
+    const firstEvent = targetVoice?.events[0];
+    if (!targetMeasure || !targetVoice || !firstEvent) return null;
+    return {
+      partId: staffDesc.partId,
+      partRole: staffDesc.partRole,
+      staffId: staffDesc.staffId,
+      voiceSlot: targetMeasure.voices[current.voiceSlot] ? current.voiceSlot : 0,
+      voiceId: targetVoice.voiceId,
+      measureId: targetMeasure.measureId,
+      measureIndex: targetMeasureIdx,
+      eventIndex: 0,
+      event: firstEvent,
+      offset: Rational.ZERO,
+    };
   }
 
-  public static jumpBoundary(
+  public static stepStaff(
     score: ScoreDTO,
-    edge: "start" | "end",
+    staffId: string,
+    measureIndex: number,
+    offset: Rational,
+    delta: -1 | 1,
+    voiceSlot: 0 | 1 = 0,
   ): LocatedEvent | null {
-    const all = CursorPosition.flattenEvents(score);
-    if (all.length === 0) return null;
-    return edge === "start" ? (all[0] ?? null) : (all[all.length - 1] ?? null);
-  }
-
-  public static previousEventBeforeSlot(
-    score: ScoreDTO,
-    cursor: CursorPosition,
-  ): LocatedEvent | null {
-    const all = CursorPosition.flattenEvents(score);
-    if (all.length === 0) return null;
-    if (cursor.isGhostEnd()) {
-      return all[all.length - 1] ?? null;
+    const staves = CursorPosition.listStaves(score);
+    if (staves.length === 0) return null;
+    const currentIdx = staves.findIndex((s) => s.staffId === staffId);
+    if (currentIdx < 0) return null;
+    const nextIdx = Math.max(0, Math.min(staves.length - 1, currentIdx + delta));
+    const targetStaff = staves[nextIdx];
+    if (!targetStaff) return null;
+    const mIdx = Math.max(0, Math.min(targetStaff.measures.length - 1, measureIndex));
+    const measure = targetStaff.measures[mIdx];
+    if (!measure) return null;
+    const useSlot = measure.voices[voiceSlot] ? voiceSlot : 0;
+    const voice = measure.voices[useSlot];
+    if (!voice || voice.events.length === 0) return null;
+    let cursor = Rational.ZERO;
+    for (let i = 0; i < voice.events.length; i++) {
+      const ev = voice.events[i];
+      if (!ev) continue;
+      const dur = Rational.fromFraction(ev.duration);
+      const end = cursor.add(dur);
+      if (offset.gte(cursor) && offset.lt(end)) {
+        return {
+          partId: targetStaff.partId,
+          partRole: targetStaff.partRole,
+          staffId: targetStaff.staffId,
+          voiceSlot: useSlot,
+          voiceId: voice.voiceId,
+          measureId: measure.measureId,
+          measureIndex: mIdx,
+          eventIndex: i,
+          event: ev,
+          offset: cursor,
+        };
+      }
+      cursor = end;
     }
-    const target = cursor.resolveEventAt(score);
-    if (!target) {
-      return all[all.length - 1] ?? null;
-    }
-    const idx = all.findIndex((item) => item.event.eventId === target.event.eventId);
-    if (idx <= 0) return null;
-    return all[idx - 1] ?? null;
+    const lastIdx = voice.events.length - 1;
+    const lastEv = voice.events[lastIdx]!;
+    return {
+      partId: targetStaff.partId,
+      partRole: targetStaff.partRole,
+      staffId: targetStaff.staffId,
+      voiceSlot: useSlot,
+      voiceId: voice.voiceId,
+      measureId: measure.measureId,
+      measureIndex: mIdx,
+      eventIndex: lastIdx,
+      event: lastEv,
+      offset: cursor.sub(Rational.fromFraction(lastEv.duration)),
+    };
   }
 
   public isGhostEnd(): boolean {
     return this.kind === "ghost-end";
   }
 
+  public resolveEventAt(score: ScoreDTO): LocatedEvent | null {
+    if (this.kind !== "slot" || !this.measureId || !this.staffId || !this.offset) return null;
+    const all = CursorPosition.flattenEvents(score, this.staffId, this.voiceSlot);
+    return (
+      all.find((e) => e.measureId === this.measureId && e.offset.equals(this.offset!)) ?? null
+    );
+  }
+
+  public toggleVoiceSlot(score: ScoreDTO): CursorPosition {
+    if (this.kind !== "slot" || !this.partId || !this.staffId || !this.measureId) return this;
+    const staves = CursorPosition.listStaves(score);
+    const staff = staves.find((s) => s.staffId === this.staffId);
+    const measure = staff?.measures.find((m) => m.measureId === this.measureId);
+    if (!measure || measure.voices.length < 2) return this;
+    const nextSlot: 0 | 1 = this.voiceSlot === 0 ? 1 : 0;
+    const nextVoice = measure.voices[nextSlot];
+    if (!nextVoice) return this;
+    return CursorPosition.slot(
+      this.partId,
+      this.staffId,
+      nextSlot,
+      nextVoice.voiceId,
+      this.measureId,
+      this.offset ?? Rational.ZERO,
+    );
+  }
+
+  public advanceAfterInsert(
+    score: ScoreDTO,
+    measureId: string,
+    offset: Rational,
+    duration: Rational,
+  ): CursorPosition {
+    const staves = CursorPosition.listStaves(score);
+    const targetStaff =
+      staves.find((s) => s.staffId === this.staffId) ?? staves[0];
+    if (!targetStaff) return CursorPosition.ghostEnd();
+
+    let mIdx = targetStaff.measures.findIndex((m) => m.measureId === measureId);
+    if (mIdx < 0) return CursorPosition.ghostEnd(targetStaff.partId, targetStaff.staffId, this.voiceSlot);
+
+    let remainingOffset = offset.add(duration);
+    while (mIdx < targetStaff.measures.length) {
+      const cap = getMeasureCapacity(score, mIdx);
+      if (remainingOffset.lt(cap)) {
+        const measure = targetStaff.measures[mIdx]!;
+        const voice = measure.voices[this.voiceSlot] ?? measure.voices[0];
+        if (!voice) break;
+        return CursorPosition.slot(
+          targetStaff.partId,
+          targetStaff.staffId,
+          measure.voices[this.voiceSlot] ? this.voiceSlot : 0,
+          voice.voiceId,
+          measure.measureId,
+          remainingOffset,
+        );
+      }
+      remainingOffset = remainingOffset.sub(cap);
+      mIdx += 1;
+    }
+
+    return CursorPosition.ghostEnd(targetStaff.partId, targetStaff.staffId, this.voiceSlot);
+  }
+
   public equals(other: CursorPosition): boolean {
     if (this.kind !== other.kind) return false;
-    if (this.kind === "ghost-end") return true;
+    if (this.kind === "ghost-end") {
+      return this.staffId === other.staffId && this.voiceSlot === other.voiceSlot;
+    }
     return (
+      this.staffId === other.staffId &&
+      this.voiceSlot === other.voiceSlot &&
       this.measureId === other.measureId &&
       this.voiceId === other.voiceId &&
       this.offset !== null &&
       other.offset !== null &&
       this.offset.equals(other.offset)
     );
-  }
-
-  public resolveEventAt(score: ScoreDTO): LocatedEvent | null {
-    if (this.kind === "ghost-end" || !this.measureId || !this.offset) {
-      return null;
-    }
-    const measures = getPrimaryMeasures(score);
-    const mIdx = measures.findIndex((m) => m.measureId === this.measureId);
-    if (mIdx < 0) return null;
-    const measure = measures[mIdx];
-    const voice =
-      measure?.voices.find((v) => v.voiceId === this.voiceId) ?? measure?.voices[0];
-    if (!measure || !voice) return null;
-
-    let acc = Rational.ZERO;
-    for (let eIdx = 0; eIdx < voice.events.length; eIdx++) {
-      const event = voice.events[eIdx];
-      if (!event) continue;
-      const dur = Rational.fromFraction(event.duration);
-      const end = acc.add(dur);
-      if (acc.equals(this.offset) || (acc.lte(this.offset) && this.offset.lt(end))) {
-        return {
-          measureId: measure.measureId,
-          measureIndex: mIdx,
-          voiceId: voice.voiceId,
-          eventIndex: eIdx,
-          event,
-          offset: acc,
-        };
-      }
-      acc = end;
-    }
-    return null;
-  }
-
-  public advanceAfterInsert(
-    score: ScoreDTO,
-    insertedMeasureId: string,
-    insertedOffset: Rational,
-    insertedDuration: Rational,
-  ): CursorPosition {
-    const mIdx = score.measureMap.findIndex((m) => m.measureId === insertedMeasureId);
-    if (mIdx < 0) {
-      return CursorPosition.ghostEnd();
-    }
-    const meta = score.measureMap[mIdx];
-    const measures = getPrimaryMeasures(score);
-    const measure = measures[mIdx];
-    const voiceId = measure?.voices[0]?.voiceId ?? this.voiceId ?? "v_1";
-    if (!meta) {
-      return CursorPosition.ghostEnd();
-    }
-    const rootTs = getRootTimeSignature(score);
-    const capacity = Rational.effectiveCapacity(meta, rootTs);
-    const nextOffset = insertedOffset.add(insertedDuration);
-    if (nextOffset.lt(capacity)) {
-      return CursorPosition.slot(insertedMeasureId, voiceId, nextOffset);
-    }
-    const nextMeta = score.measureMap[mIdx + 1];
-    const nextMeasure = measures[mIdx + 1];
-    if (nextMeta && nextMeasure) {
-      const nextVoiceId = nextMeasure.voices[0]?.voiceId ?? voiceId;
-      return CursorPosition.slot(nextMeta.measureId, nextVoiceId, Rational.ZERO);
-    }
-    return CursorPosition.ghostEnd();
   }
 }

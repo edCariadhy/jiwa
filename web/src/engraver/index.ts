@@ -6,21 +6,37 @@ export {
   type RawEventGeometry,
   type RawMeasureGeometry,
   type RawPageGeometry,
+  type RawStaffGeometry,
+  type RawSystemGeometry,
 } from "./core/errors";
 export { Rational } from "../contracts/rational";
+export { ClefSpec, type MeiClefShape } from "./core/clef";
 export { MetricContext } from "./core/metricContext";
 export { DurationSpec, type MeiDur, type TupletRatio } from "./core/duration";
 export { KeySignatureSpec } from "./core/keySignature";
-export { BarAccidentalState, type MeiAccid, type ResolvedAccidental } from "./core/accidentals";
+export { SpanIndex, type EventLocation } from "./core/spanIndex";
+export {
+  BarAccidentalState,
+  type MeasureVoiceAccidentalResult,
+  type MeiAccid,
+  type ResolvedAccidental,
+} from "./core/accidentals";
 export { MetricBeamPolicy, type VoiceBeamItem } from "./core/beaming";
 export { MeiSerializer } from "./core/meiSerializer";
 export { RenderConfig, type VerovioRenderOptions } from "./core/renderConfig";
 export { buildRenderedScore } from "./core/hitMapNormalizer";
 export { EngravingSession, type EngraverLifecycleState } from "./core/session";
-export { validateEngraverInput, validateHitMapCoverage } from "./core/validate";
+export {
+  EngraverInputSpec,
+  HitMapCoverageSpec,
+  type HitMapCoverageCandidate,
+  validateEngraverInput,
+  validateHitMapCoverage,
+} from "./core/validate";
 export type {
   BeamBucketPolicy,
   MeiSerializerPort,
+  Specification,
   SvgGeometryExtractorPort,
   VerovioRuntimeLoaderPort,
   VerovioToolkitPort,

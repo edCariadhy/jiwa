@@ -1,60 +1,94 @@
 import type { AudioBackendMode } from "../../contracts/playback";
-import type { AudioUnlockStatus } from "../ports";
-import type { ClockKind } from "../ports";
-import type { SampleDecodeResult } from "../ports";
-import type { ScheduledNoteCommand } from "../ports";
-import { DEFAULT_PITCH_ZONE_CATALOG, type PitchZoneCatalog } from "./pitchZones";
+import type { AudioUnlockStatus, ClockKind, SampleDecodeResult, ScheduledNoteCommand } from "../ports";
+import { AudioZoneCatalog, DEFAULT_AUDIO_ZONE_CATALOG } from "./audioCatalog";
+import type { ScheduledVoiceRecord } from "./hotSwap";
+import { DEFAULT_RATE_BPS } from "./tempoAndLoop";
 import type { ValidatedPlaybackPlan } from "./validatedPlan";
 
 /**
- * Immutable Value Object tracking active playhead & lookahead cursor state.
+ * Immutable Value Object tracking rate-aware playhead & lookahead cursor state.
  */
 export class PlayheadCursor {
   readonly pausedSec: number;
   readonly pendingStartSec: number;
   readonly anchorSongSec: number;
   readonly anchorClockSec: number;
+  readonly rateBps: number;
   readonly nextScheduleIndex: number;
-  readonly lastPlayheadIndex: number;
+  readonly lastMeasureIndex: number;
+  readonly lastSpanIndexByStaff: Readonly<Record<string, number>>;
 
   private constructor(
     pausedSec: number,
     pendingStartSec: number,
     anchorSongSec: number,
     anchorClockSec: number,
+    rateBps: number,
     nextScheduleIndex: number,
-    lastPlayheadIndex: number
+    lastMeasureIndex: number,
+    lastSpanIndexByStaff: Readonly<Record<string, number>>
   ) {
     this.pausedSec = pausedSec;
     this.pendingStartSec = pendingStartSec;
     this.anchorSongSec = anchorSongSec;
     this.anchorClockSec = anchorClockSec;
+    this.rateBps = rateBps;
     this.nextScheduleIndex = nextScheduleIndex;
-    this.lastPlayheadIndex = lastPlayheadIndex;
+    this.lastMeasureIndex = lastMeasureIndex;
+    this.lastSpanIndexByStaff = lastSpanIndexByStaff;
   }
 
-  static initial(): PlayheadCursor {
-    return new PlayheadCursor(0, 0, 0, 0, 0, 0);
+  static initial(rateBps = DEFAULT_RATE_BPS): PlayheadCursor {
+    return new PlayheadCursor(0, 0, 0, 0, rateBps, 0, 0, {});
+  }
+
+  rateMultiplier(): number {
+    return this.rateBps / DEFAULT_RATE_BPS;
+  }
+
+  songTimeAt(clockNowSec: number): number {
+    return (
+      this.anchorSongSec +
+      Math.max(0, clockNowSec - this.anchorClockSec) * this.rateMultiplier()
+    );
+  }
+
+  clockTimeForSongSec(targetSongSec: number): number {
+    return this.anchorClockSec + (targetSongSec - this.anchorSongSec) / this.rateMultiplier();
   }
 
   anchorAt(
     songTimeSec: number,
     clockNowSec: number,
+    rateBps: number,
     startIndex: number,
-    playheadIndex = 0
+    measureIndex = 0,
+    spanIndicesByStaff: Readonly<Record<string, number>> = {}
   ): PlayheadCursor {
     return new PlayheadCursor(
       0,
       songTimeSec,
       songTimeSec,
       clockNowSec,
+      rateBps,
       startIndex,
-      playheadIndex
+      measureIndex,
+      spanIndicesByStaff
     );
   }
 
-  songTimeAt(clockNowSec: number): number {
-    return this.anchorSongSec + Math.max(0, clockNowSec - this.anchorClockSec);
+  reanchorRate(clockNowSec: number, nextRateBps: number): PlayheadCursor {
+    const curSongSec = this.songTimeAt(clockNowSec);
+    return new PlayheadCursor(
+      this.pausedSec,
+      this.pendingStartSec,
+      curSongSec,
+      clockNowSec,
+      nextRateBps,
+      this.nextScheduleIndex,
+      this.lastMeasureIndex,
+      this.lastSpanIndexByStaff
+    );
   }
 
   advanceScheduleIndex(nextIndex: number): PlayheadCursor {
@@ -63,19 +97,26 @@ export class PlayheadCursor {
       this.pendingStartSec,
       this.anchorSongSec,
       this.anchorClockSec,
+      this.rateBps,
       nextIndex,
-      this.lastPlayheadIndex
+      this.lastMeasureIndex,
+      this.lastSpanIndexByStaff
     );
   }
 
-  advancePlayheadIndex(nextIndex: number): PlayheadCursor {
+  advancePlayheadHints(
+    measureIndex: number,
+    spanIndicesByStaff: Readonly<Record<string, number>>
+  ): PlayheadCursor {
     return new PlayheadCursor(
       this.pausedSec,
       this.pendingStartSec,
       this.anchorSongSec,
       this.anchorClockSec,
+      this.rateBps,
       this.nextScheduleIndex,
-      nextIndex
+      measureIndex,
+      spanIndicesByStaff
     );
   }
 
@@ -85,29 +126,46 @@ export class PlayheadCursor {
       sec,
       this.anchorSongSec,
       this.anchorClockSec,
+      this.rateBps,
       this.nextScheduleIndex,
-      this.lastPlayheadIndex
+      this.lastMeasureIndex,
+      this.lastSpanIndexByStaff
     );
   }
 
-  withPendingStart(sec: number): PlayheadCursor {
+  withPendingStart(sec: number, rateBps = this.rateBps): PlayheadCursor {
     return new PlayheadCursor(
       this.pausedSec,
       sec,
       this.anchorSongSec,
       this.anchorClockSec,
+      rateBps,
       this.nextScheduleIndex,
-      this.lastPlayheadIndex
+      this.lastMeasureIndex,
+      this.lastSpanIndexByStaff
     );
   }
 
-  reset(): PlayheadCursor {
-    return PlayheadCursor.initial();
+  withRate(rateBps: number): PlayheadCursor {
+    return new PlayheadCursor(
+      this.pausedSec,
+      this.pendingStartSec,
+      this.anchorSongSec,
+      this.anchorClockSec,
+      rateBps,
+      this.nextScheduleIndex,
+      this.lastMeasureIndex,
+      this.lastSpanIndexByStaff
+    );
+  }
+
+  reset(rateBps = DEFAULT_RATE_BPS): PlayheadCursor {
+    return PlayheadCursor.initial(rateBps);
   }
 }
 
 /**
- * Pure Policy / Specification governing backend & clock fallback selection (INV-7).
+ * Pure Policy / Specification governing backend & clock fallback selection (INV-10).
  */
 export class BackendSelectionPolicy {
   shouldBypassSampleFetch(forceSynth: boolean, audioStatus: AudioUnlockStatus): boolean {
@@ -118,8 +176,11 @@ export class BackendSelectionPolicy {
     return forceSynth ? "synth-fallback" : "loading";
   }
 
-  resolveBackendAfterDecode(decodeResult: SampleDecodeResult): "piano" | "synth-fallback" {
-    return decodeResult.ok ? "piano" : "synth-fallback";
+  resolveBackendAfterDecode(
+    pianoResult: SampleDecodeResult,
+    vocalResult: SampleDecodeResult
+  ): "hybrid-samples" | "synth-fallback" {
+    return pianoResult.ok && vocalResult.ok ? "hybrid-samples" : "synth-fallback";
   }
 
   resolveClockAfterProbe(clockAdvances: boolean): ClockKind {
@@ -129,12 +190,15 @@ export class BackendSelectionPolicy {
 
 export interface LookaheadCollection {
   readonly commands: readonly ScheduledNoteCommand[];
+  readonly ledgerEntries: readonly ScheduledVoiceRecord[];
   readonly nextIndex: number;
+  readonly rawHorizonSongSec: number;
 }
 
 /**
- * Pure Policy / Specification collecting non-rest notes inside [cursor, songTime + lookaheadSec)
- * monotonically so every event fires at most once (INV-3).
+ * Pure Policy / Specification collecting pitched notes monotonically inside
+ * [cursor, min(rawHorizon, horizonCapSongSec)), applying deterministic humanization,
+ * Tempo Trainer rate scaling, and hairpin velocity envelopes (INV-4).
  */
 export class LookaheadWindowPolicy {
   collectDueNotes(
@@ -142,40 +206,82 @@ export class LookaheadWindowPolicy {
     cursor: PlayheadCursor,
     clockNowSec: number,
     lookaheadWindowSec: number,
-    catalog: PitchZoneCatalog = DEFAULT_PITCH_ZONE_CATALOG
+    horizonCapSongSec: number | null = null,
+    catalog: AudioZoneCatalog = DEFAULT_AUDIO_ZONE_CATALOG
   ): LookaheadCollection {
     const songTimeSec = cursor.songTimeAt(clockNowSec);
-    const horizonSongSec = songTimeSec + lookaheadWindowSec;
+    const rateMult = cursor.rateMultiplier();
+    const rawHorizonSongSec = songTimeSec + lookaheadWindowSec * rateMult;
+    const effectiveHorizonSongSec =
+      horizonCapSongSec !== null
+        ? Math.min(rawHorizonSongSec, horizonCapSongSec)
+        : rawHorizonSongSec;
+
     const commands: ScheduledNoteCommand[] = [];
+    const ledgerEntries: ScheduledVoiceRecord[] = [];
 
     let idx = cursor.nextScheduleIndex;
     while (idx < plan.events.length) {
       const ev = plan.events[idx]!;
-      if (ev.startSec >= horizonSongSec - 1e-9) {
+      if (ev.startSec >= effectiveHorizonSongSec - 1e-9) {
         break;
       }
 
-      if (!ev.isRest) {
-        const mapping = catalog.mapMidi(ev.midiPitch);
-        const targetAudioStartSec =
-          cursor.anchorClockSec + (ev.startSec - cursor.anchorSongSec);
-        const audioStartSec = Math.max(clockNowSec, targetAudioStartSec);
+      const pianoMapping = catalog.mapPianoMidi(ev.midiPitch);
+      const vocalMapping = catalog.mapVocalMidi(ev.midiPitch);
 
-        commands.push({
-          eventId: ev.eventId,
-          midiPitch: ev.midiPitch,
-          rootMidi: mapping.rootMidi,
-          playbackRate: mapping.playbackRate,
-          velocity: ev.velocity,
-          audioStartSec,
-          durationSec: ev.durationSec,
-        });
+      const humanizedSongStartSec = Math.max(0, ev.startSec + ev.timingOffsetUs / 1_000_000);
+      const targetAudioStartSec = cursor.clockTimeForSongSec(humanizedSongStartSec);
+      const audioStartSec = Math.max(clockNowSec, targetAudioStartSec);
+
+      let canonicalDurationSec = ev.durationSec;
+      if (horizonCapSongSec !== null && ev.startSec + canonicalDurationSec > horizonCapSongSec) {
+        canonicalDurationSec = Math.max(0.01, horizonCapSongSec - ev.startSec);
       }
+      const scaledDurationSec = canonicalDurationSec / rateMult;
+      const voiceId = `v_r${plan.scoreRevision}_${ev.eventId}_${idx}_${Math.round(audioStartSec * 10000)}`;
+
+      commands.push({
+        voiceId,
+        eventId: ev.eventId,
+        partId: ev.partId,
+        staffId: ev.staffId,
+        voiceSlot: ev.voiceSlot,
+        instrument: ev.instrument,
+        midiPitch: ev.midiPitch,
+        pianoRootMidi: pianoMapping.rootMidi,
+        pianoPlaybackRate: pianoMapping.playbackRate,
+        vocalRootMidi: vocalMapping.rootMidi,
+        vocalPlaybackRate: vocalMapping.playbackRate,
+        velocity: ev.velocity,
+        endVelocity: ev.endVelocity,
+        audioStartSec,
+        durationSec: scaledDurationSec,
+      });
+
+      ledgerEntries.push({
+        voiceId,
+        eventId: ev.eventId,
+        partId: ev.partId,
+        staffId: ev.staffId,
+        voiceSlot: ev.voiceSlot,
+        instrument: ev.instrument,
+        midiPitch: ev.midiPitch,
+        startSongSec: ev.startSec,
+        endSongSec: ev.startSec + canonicalDurationSec,
+        audioStartSec,
+        audioEndSec: audioStartSec + scaledDurationSec,
+      });
 
       idx++;
     }
 
-    return { commands, nextIndex: idx };
+    return {
+      commands,
+      ledgerEntries,
+      nextIndex: idx,
+      rawHorizonSongSec,
+    };
   }
 }
 

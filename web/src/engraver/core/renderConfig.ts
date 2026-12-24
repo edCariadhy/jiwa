@@ -1,4 +1,4 @@
-import type { EngraverOptions } from "../../contracts/engraver";
+import type { EngraverLayoutMode, EngraverOptions } from "../../contracts/engraver";
 import { EngraverError } from "./errors";
 
 export interface VerovioRenderOptions {
@@ -9,6 +9,9 @@ export interface VerovioRenderOptions {
   readonly svgViewBox: boolean;
   readonly mmOutput: boolean;
   readonly breaks: "auto";
+  readonly condense: "none";
+  readonly mnumInterval: 1;
+  readonly svgAdditionalAttribute: readonly string[];
   readonly header: "none";
   readonly footer: "none";
   readonly pageMarginTop: number;
@@ -22,16 +25,28 @@ export interface VerovioRenderOptions {
 const DEFAULT_SCALE = 40;
 const MIN_SCALE = 15;
 const MAX_SCALE = 100;
-const TARGET_PAGE_HEIGHT_PX = 1200;
+const CONTINUOUS_PAGE_HEIGHT = 60000;
+const PAGINATED_TARGET_HEIGHT_PX = 1200;
+const SVG_ADDITIONAL_ATTRIBUTES: readonly string[] = [
+  "staff@n",
+  "layer@n",
+  "measure@n",
+  "tie@staff",
+  "slur@staff",
+  "dynam@staff",
+  "hairpin@staff",
+];
 
 /** Immutable value object normalizing EngraverOptions into Verovio layout parameters. */
 export class RenderConfig {
   readonly pageWidthPx: number;
   readonly scale: number;
+  readonly layoutMode: EngraverLayoutMode;
 
-  private constructor(pageWidthPx: number, scale: number) {
+  private constructor(pageWidthPx: number, scale: number, layoutMode: EngraverLayoutMode) {
     this.pageWidthPx = pageWidthPx;
     this.scale = scale;
+    this.layoutMode = layoutMode;
   }
 
   static fromOptions(options: EngraverOptions): RenderConfig {
@@ -46,18 +61,30 @@ export class RenderConfig {
         scale,
       });
     }
-    return new RenderConfig(options.pageWidthPx, scale);
+    const layoutMode = options.layoutMode ?? "continuous";
+    if (layoutMode !== "continuous" && layoutMode !== "paginated") {
+      throw new EngraverError("ErrInvalidScoreInput", `Unsupported layoutMode: ${String(layoutMode)}`, {
+        layoutMode,
+      });
+    }
+    return new RenderConfig(options.pageWidthPx, scale, layoutMode);
   }
 
   toVerovioOptions(): VerovioRenderOptions {
+    const isContinuous = this.layoutMode === "continuous";
     return {
       scale: this.scale,
       pageWidth: Math.round((this.pageWidthPx * 100) / this.scale),
-      pageHeight: Math.round((TARGET_PAGE_HEIGHT_PX * 100) / this.scale),
-      adjustPageHeight: true,
+      pageHeight: isContinuous
+        ? CONTINUOUS_PAGE_HEIGHT
+        : Math.round((PAGINATED_TARGET_HEIGHT_PX * 100) / this.scale),
+      adjustPageHeight: isContinuous,
       svgViewBox: true,
       mmOutput: false,
       breaks: "auto",
+      condense: "none",
+      mnumInterval: 1,
+      svgAdditionalAttribute: [...SVG_ADDITIONAL_ATTRIBUTES],
       header: "none",
       footer: "none",
       pageMarginTop: 40,
@@ -71,6 +98,10 @@ export class RenderConfig {
 
   equals(other: RenderConfig | null | undefined): boolean {
     if (!other) return false;
-    return this.pageWidthPx === other.pageWidthPx && this.scale === other.scale;
+    return (
+      this.pageWidthPx === other.pageWidthPx &&
+      this.scale === other.scale &&
+      this.layoutMode === other.layoutMode
+    );
   }
 }

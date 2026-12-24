@@ -1,238 +1,213 @@
-import type { PageRender, RenderedScore } from "../../contracts";
+import type { LoopBracket, RenderedScore } from "../../contracts";
+import type { EditorAction } from "../domain/actions";
 import { SpatialHitTestIndex } from "../domain/hitTestIndex";
 import type { PageOverlayModel, PlayheadGeometry } from "../domain/overlayProjector";
-import type { SheetOverlayViewPort } from "../domain/ports";
+import type { SheetOverlayViewPort, ViewportScrollPort } from "../domain/ports";
 import { SvgOverlayRenderer } from "./svgOverlayRenderer";
 
-const SVG_NS = "http://www.w3.org/2000/svg";
-const VIRTUALIZE_THRESHOLD_PAGES = 4;
-
-interface MountedPage {
-  readonly page: PageRender;
-  readonly container: HTMLDivElement;
-  readonly notationLayer: HTMLDivElement;
-  readonly overlayRenderer: SvgOverlayRenderer;
-  svgMounted: boolean;
+export interface SheetViewportCallbacks {
+  readonly dispatch: (action: EditorAction) => void;
+  readonly onHoverMetric?: () => void;
 }
 
 /**
- * Multi-page virtualized Verovio SVG sheet + unified-viewBox overlay & CTM pointer hit-testing.
+ * Continuous-Flow / Paginated Score Viewport with SVG CTM hit-testing, >4-page virtualization,
+ * 2D drag, mNum loop drag, and 0ms CSS Spotlight.
  */
-export class SheetViewport implements SheetOverlayViewPort {
-  private readonly canvasEl: HTMLDivElement;
-  private readonly hitTestIndex = new SpatialHitTestIndex();
-  private renderedScore: RenderedScore | null = null;
-  private pages: MountedPage[] = [];
+export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
+  public readonly root: HTMLElement;
+  private readonly overlayRenderer = new SvgOverlayRenderer();
+  private readonly cb: SheetViewportCallbacks;
+  private hitIndex: SpatialHitTestIndex | null = null;
+  private rendered: RenderedScore | null = null;
   private observer: IntersectionObserver | null = null;
+  private dragStart: {
+    readonly kind: "event" | "loop";
+    readonly pageIndex: number;
+    readonly startEventId?: string;
+    readonly startStaffIdx?: number;
+    readonly startMeasureIdx?: number;
+  } | null = null;
 
-  public constructor(
-    private readonly deskRoot: HTMLElement,
-    private readonly onEventClick: (eventId: string) => void,
-    private readonly onEventHover?: () => void,
-  ) {
-    this.deskRoot.className = "jiwa-desk";
-    this.canvasEl = document.createElement("div");
-    this.canvasEl.className = "jiwa-viewport";
-    this.canvasEl.tabIndex = 0;
-    this.canvasEl.setAttribute("role", "application");
-    this.canvasEl.setAttribute(
-      "aria-label",
-      "Score editor canvas. Press question mark for keyboard shortcuts.",
-    );
-    this.canvasEl.setAttribute("data-testid", "score-canvas");
-
-    this.renderBootSkeleton();
-    this.deskRoot.replaceChildren(this.canvasEl);
-  }
-
-  public getCanvasElement(): HTMLElement {
-    return this.canvasEl;
+  public constructor(cb: SheetViewportCallbacks) {
+    this.cb = cb;
+    this.root = document.createElement("div");
+    this.root.className = "jiwa-sheet";
+    this.root.setAttribute("role", "application");
+    this.root.setAttribute("aria-label", "SATB Score Editor");
+    this.root.tabIndex = 0;
   }
 
   public mountPages(rendered: RenderedScore): void {
-    this.disconnectObserver();
-    this.renderedScore = rendered;
-    this.pages = [];
+    this.observer?.disconnect();
+    this.observer = null;
+    this.rendered = rendered;
+    this.hitIndex = SpatialHitTestIndex.fromRendered(rendered);
+    this.overlayRenderer.clearAll();
+    this.root.replaceChildren();
 
-    const virtualize = rendered.pages.length > VIRTUALIZE_THRESHOLD_PAGES;
-    const fragment = document.createDocumentFragment();
+    const useVirtualization =
+      rendered.pages.length > 4 && typeof IntersectionObserver === "function";
 
-    if (virtualize && typeof IntersectionObserver !== "undefined") {
-      this.observer = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            const idxStr = (entry.target as HTMLElement).dataset.pageIndex;
-            const idx = Number(idxStr);
-            if (!Number.isInteger(idx)) continue;
-            if (entry.isIntersecting) {
-              this.ensurePageSvgMounted(idx);
-            }
+    if (useVirtualization) {
+      this.observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const el = entry.target as HTMLElement;
+          const idx = Number(el.dataset.pageIndex);
+          const page = this.rendered?.pages[idx];
+          if (!page) continue;
+          if (entry.isIntersecting && !el.dataset.mounted) {
+            this.hydratePage(el, page);
           }
-        },
-        { root: this.deskRoot, rootMargin: "600px 0px" },
-      );
+        }
+      }, { rootMargin: "400px 0px" });
     }
 
     for (const page of rendered.pages) {
-      const container = document.createElement("div");
-      container.className = "jiwa-page";
-      container.dataset.pageIndex = String(page.pageIndex);
-      container.style.aspectRatio = `${page.width} / ${page.height}`;
+      const pageEl = document.createElement("div");
+      pageEl.className = "jiwa-page";
+      pageEl.dataset.pageIndex = String(page.pageIndex);
+      pageEl.style.width = `${page.width}px`;
+      pageEl.style.minHeight = `${page.height}px`;
 
-      const notationLayer = document.createElement("div");
-      notationLayer.className = "jiwa-notation-layer";
-
-      const overlaySvg = document.createElementNS(SVG_NS, "svg");
-      const overlayRenderer = new SvgOverlayRenderer(
-        overlaySvg,
-        page.viewBox,
-        page.pageIndex,
-      );
-
-      container.addEventListener("pointerdown", (e) =>
-        this.handlePointerDown(page.pageIndex, e),
-      );
-      if (this.onEventHover) {
-        container.addEventListener("pointermove", () => this.onEventHover?.());
+      if (!useVirtualization || page.pageIndex < 2) {
+        this.hydratePage(pageEl, page);
+      } else {
+        this.observer?.observe(pageEl);
       }
 
-      container.append(notationLayer, overlaySvg);
-      fragment.append(container);
+      pageEl.addEventListener("pointerdown", (ev) => this.handlePointerDown(page.pageIndex, pageEl, page.viewBox, ev));
+      pageEl.addEventListener("pointermove", (ev) => this.handlePointerMove(page.pageIndex, pageEl, page.viewBox, ev));
+      pageEl.addEventListener("pointerup", (ev) => this.handlePointerUp(page.pageIndex, pageEl, page.viewBox, ev));
 
-      const mounted: MountedPage = {
-        page,
-        container,
-        notationLayer,
-        overlayRenderer,
-        svgMounted: false,
-      };
-      this.pages.push(mounted);
-
-      if (!virtualize || page.pageIndex < 2) {
-        this.ensurePageSvgMounted(page.pageIndex);
-      }
-      this.observer?.observe(container);
+      this.root.appendChild(pageEl);
     }
+  }
 
-    this.canvasEl.replaceChildren(fragment);
+  private hydratePage(pageEl: HTMLElement, page: RenderedScore["pages"][number]): void {
+    pageEl.dataset.mounted = "true";
+    pageEl.innerHTML = page.svgMarkup;
+    this.overlayRenderer.attachPage(page.pageIndex, pageEl, page.viewBox);
   }
 
   public renderOverlays(models: readonly PageOverlayModel[]): void {
-    const byPage = new Map<number, PageOverlayModel>();
-    for (const m of models) {
-      byPage.set(m.pageIndex, m);
-    }
-
-    for (const entry of this.pages) {
-      const idx = entry.page.pageIndex;
-      const model = byPage.get(idx) ?? null;
-      if (
-        model &&
-        (model.caret || model.selectionPill || model.ghostEnd || model.playhead)
-      ) {
-        this.ensurePageSvgMounted(idx);
-      }
-      entry.overlayRenderer.renderStatic(model);
-    }
+    this.overlayRenderer.renderOverlays(models);
   }
 
   public updatePlayhead(geometry: PlayheadGeometry | null): void {
-    if (geometry) {
-      this.ensurePageSvgMounted(geometry.pageIndex);
-    }
-    for (const entry of this.pages) {
-      entry.overlayRenderer.updatePlayhead(geometry);
+    this.overlayRenderer.updatePlayhead(geometry);
+  }
+
+  public setSpotlightStaff(staffN: number | null): void {
+    if (staffN === null) {
+      this.root.removeAttribute("data-spotlight-staff");
+    } else {
+      this.root.setAttribute("data-spotlight-staff", String(staffN));
     }
   }
 
   public scrollToPoint(pageIndex: number, viewBoxY: number): void {
-    const entry = this.pages[pageIndex];
-    if (!entry) return;
-    this.ensurePageSvgMounted(pageIndex);
-    if (typeof entry.container.scrollIntoView === "function") {
-      const ratio = viewBoxY / Math.max(1, entry.page.height);
-      const targetTop =
-        entry.container.offsetTop + ratio * entry.container.clientHeight - 120;
-      if (typeof this.deskRoot.scrollTo === "function") {
-        this.deskRoot.scrollTo({ top: Math.max(0, targetTop), behavior: "auto" });
-      }
+    const pageEl = this.root.querySelector(`[data-page-index="${pageIndex}"]`);
+    if (pageEl && typeof pageEl.scrollIntoView === "function") {
+      pageEl.scrollIntoView({ block: "nearest" });
     }
+    void viewBoxY;
   }
 
-  public dispose(): void {
-    this.disconnectObserver();
-    this.pages = [];
-    this.renderedScore = null;
-  }
-
-  private ensurePageSvgMounted(pageIndex: number): void {
-    const entry = this.pages[pageIndex];
-    if (!entry || entry.svgMounted) return;
-    entry.notationLayer.innerHTML = entry.page.svgMarkup;
-    entry.svgMounted = true;
-  }
-
-  private handlePointerDown(pageIndex: number, event: PointerEvent | MouseEvent): void {
-    if (!this.renderedScore) return;
-    const entry = this.pages[pageIndex];
-    if (!entry) return;
-    const svg = entry.notationLayer.querySelector<SVGSVGElement>("svg");
-    if (!svg) return;
-
-    const coords = this.clientToViewBox(svg, entry.page, event.clientX, event.clientY);
-    if (!coords) return;
-
-    const hitId = this.hitTestIndex.hitTest(
-      pageIndex,
-      coords.x,
-      coords.y,
-      this.renderedScore,
-    );
-    if (hitId) {
-      this.onEventClick(hitId);
-    }
-  }
-
-  private clientToViewBox(
-    svg: SVGSVGElement,
-    page: PageRender,
+  private toViewBoxCoords(
+    pageEl: HTMLElement,
+    viewBox: string,
     clientX: number,
     clientY: number,
-  ): { x: number; y: number } | null {
-    if (typeof svg.createSVGPoint === "function" && typeof svg.getScreenCTM === "function") {
+  ): { readonly x: number; readonly y: number } {
+    const svg = (pageEl.querySelector("svg:not(.jiwa-overlay)") ??
+      pageEl.querySelector("svg.jiwa-overlay")) as SVGSVGElement | null;
+    if (svg && typeof svg.createSVGPoint === "function" && typeof svg.getScreenCTM === "function") {
       const ctm = svg.getScreenCTM();
       if (ctm) {
         const pt = svg.createSVGPoint();
         pt.x = clientX;
         pt.y = clientY;
-        const local = pt.matrixTransform(ctm.inverse());
-        return { x: local.x, y: local.y };
+        const transformed = pt.matrixTransform(ctm.inverse());
+        return { x: transformed.x, y: transformed.y };
       }
     }
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
+    const parts = viewBox.split(/\s+/).map(Number);
+    const vbX = parts[0] ?? 0;
+    const vbY = parts[1] ?? 0;
+    const vbW = parts[2] ?? 1000;
+    const vbH = parts[3] ?? 400;
+    const rect = pageEl.getBoundingClientRect();
+    const w = rect.width || vbW;
+    const h = rect.height || vbH;
     return {
-      x: ((clientX - rect.left) / rect.width) * page.width,
-      y: ((clientY - rect.top) / rect.height) * page.height,
+      x: vbX + ((clientX - rect.left) / w) * vbW,
+      y: vbY + ((clientY - rect.top) / h) * vbH,
     };
   }
 
-  private disconnectObserver(): void {
-    if (this.observer) {
-      this.observer.disconnect();
-      this.observer = null;
+  private handlePointerDown(pageIndex: number, pageEl: HTMLElement, viewBox: string, ev: PointerEvent | MouseEvent): void {
+    if (!this.hitIndex || !this.rendered) return;
+    const pt = this.toViewBoxCoords(pageEl, viewBox, ev.clientX, ev.clientY);
+
+    const mNumHit = this.hitIndex.hitTestMeasureNumber(pageIndex, pt.x, pt.y);
+    if (mNumHit) {
+      this.dragStart = {
+        kind: "loop",
+        pageIndex,
+        startMeasureIdx: Math.max(0, mNumHit.measureNumber - 1),
+      };
+      return;
+    }
+
+    const evHit = this.hitIndex.hitTestEvent(pageIndex, pt.x, pt.y);
+    if (evHit) {
+      this.dragStart = {
+        kind: "event",
+        pageIndex,
+        startEventId: evHit.eventId,
+        startStaffIdx: Math.max(0, evHit.staffN - 1),
+      };
     }
   }
 
-  private renderBootSkeleton(): void {
-    const skel = document.createElement("div");
-    skel.className = "jiwa-skeleton";
-    skel.setAttribute("aria-label", "Loading notation");
-    for (let i = 0; i < 5; i++) {
-      const line = document.createElement("div");
-      line.className = "jiwa-skeleton-line";
-      skel.append(line);
+  private handlePointerMove(pageIndex: number, pageEl: HTMLElement, viewBox: string, ev: PointerEvent | MouseEvent): void {
+    if (!this.hitIndex) return;
+    this.cb.onHoverMetric?.();
+    const pt = this.toViewBoxCoords(pageEl, viewBox, ev.clientX, ev.clientY);
+    const hit = this.hitIndex.hitTestEvent(pageIndex, pt.x, pt.y);
+    this.cb.dispatch({ type: "PointerHoverEvent", eventId: hit?.eventId ?? null });
+  }
+
+  private handlePointerUp(pageIndex: number, pageEl: HTMLElement, viewBox: string, ev: PointerEvent | MouseEvent): void {
+    if (!this.hitIndex || !this.dragStart) return;
+    const pt = this.toViewBoxCoords(pageEl, viewBox, ev.clientX, ev.clientY);
+
+    if (this.dragStart.kind === "loop" && this.dragStart.startMeasureIdx !== undefined) {
+      const mHit = this.hitIndex.hitTestMeasureNumber(pageIndex, pt.x, pt.y);
+      const endIdx = mHit ? Math.max(0, mHit.measureNumber - 1) : this.dragStart.startMeasureIdx;
+      const loop: LoopBracket = {
+        startMeasureIndex: Math.min(this.dragStart.startMeasureIdx, endIdx),
+        endMeasureIndex: Math.max(this.dragStart.startMeasureIdx, endIdx),
+      };
+      this.cb.dispatch({ type: "SetLoopBracket", loop });
+      this.dragStart = null;
+      return;
     }
-    this.canvasEl.replaceChildren(skel);
+
+    if (this.dragStart.kind === "event" && this.dragStart.startEventId) {
+      const endHit = this.hitIndex.hitTestEvent(pageIndex, pt.x, pt.y);
+      if (endHit && endHit.eventId !== this.dragStart.startEventId) {
+        this.cb.dispatch({
+          type: "PointerDragSelection",
+          staffIndices: [this.dragStart.startStaffIdx ?? 0, Math.max(0, endHit.staffN - 1)],
+          startEventId: this.dragStart.startEventId,
+          endEventId: endHit.eventId,
+        });
+      } else {
+        this.cb.dispatch({ type: "PointerClickEvent", eventId: this.dragStart.startEventId });
+      }
+    }
+    this.dragStart = null;
   }
 }

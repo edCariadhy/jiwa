@@ -23,17 +23,33 @@ test("AC-2 Happy Birthday: enters 9-bar pickup score in <= 45 keys and < 60s", a
   const fixture = loadFixtureJson<HappyBirthdayFixture>("happy-birthday.fixture.json");
   const startMs = Date.now();
 
-  await page.getByTestId("title-input").fill(fixture.setup.title);
-  await page.getByTestId("title-input").press("Enter");
-  await page.getByTestId("key-select").selectOption(String(fixture.setup.keySignature.fifths));
-  await page.getByTestId("time-select").selectOption(
+  const tokens = page.locator(".jiwa-token-bar button.jiwa-token-chip");
+  await tokens.nth(0).click();
+  await page.locator(".jiwa-token-input").fill(fixture.setup.title);
+  await page.locator(".jiwa-token-input").press("Enter");
+
+  await tokens.nth(2).click();
+  await page.locator(".jiwa-token-input").fill(
+    `${fixture.setup.keySignature.fifths} ${fixture.setup.keySignature.mode}`,
+  );
+  await page.locator(".jiwa-token-input").press("Enter");
+
+  await tokens.nth(3).click();
+  await page.locator(".jiwa-token-input").fill(
     `${fixture.setup.timeSignature.beats}/${fixture.setup.timeSignature.beatType}`,
   );
-  await page.getByTestId("pickup-select").selectOption(
+  await page.locator(".jiwa-token-input").press("Enter");
+
+  await tokens.nth(4).click();
+  await page.locator(".jiwa-token-input").fill(
     `${fixture.setup.pickupDuration.num}/${fixture.setup.pickupDuration.den}`,
   );
-  await page.getByTestId("tempo-input").fill(String(fixture.setup.tempo.bpm));
-  await page.getByTestId("tempo-input").press("Enter");
+  await page.locator(".jiwa-token-input").press("Enter");
+
+  await tokens.nth(5).click();
+  await page.locator(".jiwa-token-input").fill(String(fixture.setup.tempo.bpm));
+  await page.locator(".jiwa-token-input").press("Enter");
+  await page.locator(".jiwa-sheet").focus();
 
   expect(fixture.keyboardScript.length).toBeLessThanOrEqual(fixture.maxE2EKeystrokeBudget);
   for (const keyToken of fixture.keyboardScript) {

@@ -1,0 +1,103 @@
+import type { EditorAction, EditorSnapshot } from "../domain/actions";
+
+interface PaletteItem {
+  readonly label: string;
+  readonly shortcut: string;
+  readonly action: EditorAction;
+}
+
+const PALETTE_ITEMS: readonly PaletteItem[] = [
+  { label: "Toggle Arrange / Rehearse Posture", shortcut: "\\", action: { type: "TogglePosture" } },
+  { label: "Toggle Chord-Stack Entry", shortcut: "X", action: { type: "ToggleChordStack" } },
+  { label: "Invert Voicing Up", shortcut: "I", action: { type: "ApplyVoicing", kind: "invert-up" } },
+  { label: "Invert Voicing Down", shortcut: "Shift+I", action: { type: "ApplyVoicing", kind: "invert-down" } },
+  { label: "Close Voicing Spread", shortcut: "[", action: { type: "ApplyVoicing", kind: "spread-close" } },
+  { label: "Open Drop-2 Spread", shortcut: "]", action: { type: "ApplyVoicing", kind: "spread-open" } },
+  { label: "Toggle Bass Pedal Lock", shortcut: "Shift+P", action: { type: "TogglePedalLock" } },
+  { label: "Open Mini-DSL Strip", shortcut: "`", action: { type: "OpenFocusScope", scope: "MiniDslStrip", stripMode: "note" } },
+  { label: "Open Lyric Strip", shortcut: "L", action: { type: "OpenFocusScope", scope: "MiniDslStrip", stripMode: "lyric" } },
+  { label: "Append Measure", shortcut: "Cmd+B", action: { type: "AppendMeasure" } },
+  { label: "New: SATB Choir", shortcut: "", action: { type: "SelectPreset", preset: "satb-choir" } },
+  { label: "New: SATB + Piano", shortcut: "", action: { type: "SelectPreset", preset: "satb-piano" } },
+  { label: "Print / Paginated View", shortcut: "", action: { type: "SetLayoutMode", layoutMode: "paginated" } },
+  { label: "Continuous Flow View", shortcut: "", action: { type: "SetLayoutMode", layoutMode: "continuous" } },
+];
+
+export class CommandPaletteView {
+  public readonly root: HTMLElement;
+  private readonly input: HTMLInputElement;
+  private readonly list: HTMLDivElement;
+  private readonly dispatch: (action: EditorAction) => void;
+
+  public constructor(dispatch: (action: EditorAction) => void) {
+    this.dispatch = dispatch;
+    this.root = document.createElement("div");
+    this.root.className = "jiwa-modal-backdrop";
+    this.root.hidden = true;
+    this.root.setAttribute("role", "dialog");
+    this.root.setAttribute("aria-modal", "true");
+    this.root.setAttribute("aria-label", "Command Palette");
+
+    const modal = document.createElement("div");
+    modal.className = "jiwa-modal";
+
+    this.input = document.createElement("input");
+    this.input.type = "text";
+    this.input.className = "jiwa-palette-input";
+    this.input.placeholder = "Type a command…";
+
+    this.list = document.createElement("div");
+    this.list.style.marginTop = "8px";
+
+    this.input.addEventListener("input", () => this.renderList(this.input.value));
+    this.input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        this.dispatch({ type: "CancelFocusScope" });
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        const first = this.list.querySelector("button");
+        first?.click();
+      }
+    });
+
+    modal.append(this.input, this.list);
+    this.root.appendChild(modal);
+    this.root.addEventListener("click", (ev) => {
+      if (ev.target === this.root) this.dispatch({ type: "CancelFocusScope" });
+    });
+  }
+
+  public focus(): void {
+    this.root.hidden = false;
+    this.input.value = "";
+    this.renderList("");
+    this.input.focus();
+  }
+
+  public render(snap: EditorSnapshot): void {
+    const open = snap.focusScope === "CommandPalette";
+    this.root.hidden = !open;
+  }
+
+  private renderList(query: string): void {
+    const q = query.trim().toLowerCase();
+    this.list.replaceChildren();
+    for (const item of PALETTE_ITEMS) {
+      if (q && !item.label.toLowerCase().includes(q)) continue;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "jiwa-btn";
+      btn.style.width = "100%";
+      btn.style.marginBottom = "4px";
+      btn.style.display = "flex";
+      btn.style.justifyContent = "space-between";
+      btn.innerHTML = `<span>${item.label}</span><kbd>${item.shortcut}</kbd>`;
+      btn.addEventListener("click", () => {
+        this.dispatch({ type: "CancelFocusScope" });
+        this.dispatch(item.action);
+      });
+      this.list.appendChild(btn);
+    }
+  }
+}
