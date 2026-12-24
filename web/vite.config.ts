@@ -1,7 +1,22 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
+
+function fileContentHash(relPath: string): string {
+  const abs = resolve(__dirname, relPath);
+  if (!existsSync(abs)) {
+    return "dev";
+  }
+  return createHash("sha256").update(readFileSync(abs)).digest("hex").slice(0, 12);
+}
 
 export default defineConfig({
   base: "./",
+  define: {
+    __JIWA_WASM_HASH__: JSON.stringify(fileContentHash("public/jiwa-core.wasm")),
+    __JIWA_WASM_EXEC_HASH__: JSON.stringify(fileContentHash("public/wasm_exec.js")),
+  },
   build: {
     outDir: "dist",
     assetsDir: "assets",

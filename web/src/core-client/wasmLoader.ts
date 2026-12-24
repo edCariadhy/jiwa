@@ -1,5 +1,26 @@
 import type { WasmCommandBridge, WasmMethod, WasmRuntimeConfig, WasmRuntimeLoader } from "./types";
 
+declare const __JIWA_WASM_HASH__: string | undefined;
+declare const __JIWA_WASM_EXEC_HASH__: string | undefined;
+
+export function appendVersionQuery(url: string, hash: string | undefined): string {
+  if (!hash || hash === "dev") {
+    return url;
+  }
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}v=${encodeURIComponent(hash)}`;
+}
+
+function defaultWasmUrl(): string {
+  const hash = typeof __JIWA_WASM_HASH__ === "string" ? __JIWA_WASM_HASH__ : undefined;
+  return appendVersionQuery("./jiwa-core.wasm", hash);
+}
+
+function defaultWasmExecUrl(): string {
+  const hash = typeof __JIWA_WASM_EXEC_HASH__ === "string" ? __JIWA_WASM_EXEC_HASH__ : undefined;
+  return appendVersionQuery("./wasm_exec.js", hash);
+}
+
 interface GoRuntimeInstance {
   importObject: WebAssembly.Imports;
   run(instance: WebAssembly.Instance): Promise<void>;
@@ -51,8 +72,8 @@ export class BrowserWasmLoader implements WasmRuntimeLoader {
   private loadPromise: Promise<WasmCommandBridge> | null = null;
 
   public constructor(config: WasmRuntimeConfig = {}) {
-    this.wasmUrl = config.wasmUrl ?? "./jiwa-core.wasm";
-    this.wasmExecUrl = config.wasmExecUrl ?? "./wasm_exec.js";
+    this.wasmUrl = config.wasmUrl ?? defaultWasmUrl();
+    this.wasmExecUrl = config.wasmExecUrl ?? defaultWasmExecUrl();
   }
 
   public async load(): Promise<WasmCommandBridge> {

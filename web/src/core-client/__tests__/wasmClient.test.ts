@@ -10,6 +10,7 @@ import type {
 } from "../../contracts";
 import type { WasmCommandBridge, WasmMethod, WasmRuntimeLoader } from "../types";
 import { WasmScoreCoreClient } from "../wasmClient";
+import { appendVersionQuery } from "../wasmLoader";
 
 const baseScore: ScoreDTO = {
   schemaVersion: "2.0",
@@ -282,5 +283,12 @@ describe("WasmScoreCoreClient", () => {
 
     client.dispose();
     expect(disposeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("appends content hash query param for WASM cache busting when non-dev hash is present", () => {
+    expect(appendVersionQuery("./jiwa-core.wasm", "a1b2c3d4e5f6")).toBe("./jiwa-core.wasm?v=a1b2c3d4e5f6");
+    expect(appendVersionQuery("./jiwa-core.wasm?foo=1", "a1b2c3d4e5f6")).toBe("./jiwa-core.wasm?foo=1&v=a1b2c3d4e5f6");
+    expect(appendVersionQuery("./jiwa-core.wasm", "dev")).toBe("./jiwa-core.wasm");
+    expect(appendVersionQuery("./jiwa-core.wasm", undefined)).toBe("./jiwa-core.wasm");
   });
 });
