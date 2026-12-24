@@ -17,6 +17,8 @@
    - Delegate Western staff engraving behind a narrow `Engraver` port (`Score -> RenderedSVG + Map<eventId, BBox>`) using an existing open-source engraver (**Verovio WASM** via MEI-to-SVG or **VexFlow**).
    - Do **not** build a custom Western staff-engraving engine from scratch in Epic 1+.
    - Keep the semantic AST strictly notation-agnostic (pitch, key, rational duration, lyrics) so alternative renderers (such as Indonesian numbered musical notation / *notasi angka*) can be added later without altering the AST.
+   - Keep *notasi angka* strictly as an optional pluggable Lens Extension with zero core/default UI footprint (not a main feature or default toolbar control).
+   - **Cache-bust unbundled runtime assets:** Any static asset fetched alongside Vite-hashed JS (such as `jiwa-core.wasm` and `wasm_exec.js`) must carry a build-time content hash query parameter (`?v=<sha256>`) to prevent JS↔WASM version skew behind CDN caches.
 
 ## 2. Clean Repository & Spec Conventions
 
@@ -28,4 +30,4 @@
 Before marking any task complete:
 1. **Go Core:** `go test -race -count=1 ./...` passes with pure unit, invariant, and golden fixture tests.
 2. **Engraving Contract:** Every AST `eventId` in a rendered score resolves to a valid non-zero bounding box in the hit-map.
-3. **Web UI:** TypeScript typecheck, unit tests, and end-to-end keyboard/playback browser checks pass with zero errors.
+3. **Web UI:** TypeScript typecheck, unit tests, and end-to-end keyboard/playback browser checks pass with zero errors. Demo and golden-score E2E tests must invoke the real user entry point (e.g., clicking the Demo button) and assert actual rendered musical content (e.g., SVG `g.note` count and score metadata), not just container visibility.
