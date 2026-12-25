@@ -163,7 +163,7 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
     tmpDir = mkdtempSync(path.join(tmpdir(), "jiwa-gate2-"));
     cliBin = path.join(tmpDir, "jiwa-cli");
     execFileSync("go", ["build", "-o", cliBin, "./cmd/jiwa-cli"], { cwd: REPO_ROOT, env: { ...process.env, GOMAXPROCS: "2" } });
-  });
+  }, 60_000);
 
   afterAll(() => {
     rmSync(tmpDir, { recursive: true, force: true });
