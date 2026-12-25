@@ -1,0 +1,166 @@
+{
+  "version": 1,
+  "count": 16,
+  "scores": [
+    {
+      "id": "bach-bwv1.6",
+      "path": "testdata/corpus/choral/bach-bwv1.6.mxl",
+      "category": "choral",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/bach/bwv1.6.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 7187,
+      "sha256": "54915cba7b1dd0e2a10e973d2365c0342e1ed3616ca28b5e54fd6c5c2c20c6d4"
+    },
+    {
+      "id": "bach-bwv10.7",
+      "path": "testdata/corpus/choral/bach-bwv10.7.mxl",
+      "category": "choral",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/bach/bwv10.7.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 4666,
+      "sha256": "6dc6f5dc66f895c99d762032b89d3d39a959e57ad6dd22bea1c436f177b69c92"
+    },
+    {
+      "id": "bach-bwv101.7",
+      "path": "testdata/corpus/choral/bach-bwv101.7.mxl",
+      "category": "choral",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/bach/bwv101.7.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 4449,
+      "sha256": "2bbdabf8c1059e9887834797a5aa216a86787795563019edf78c50f28811d652"
+    },
+    {
+      "id": "monteverdi-madrigal-3-1",
+      "path": "testdata/corpus/choral/monteverdi-madrigal-3-1.mxl",
+      "category": "choral",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/monteverdi/madrigal.3.1.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 23408,
+      "sha256": "d4f7bb23242f3a0992d56ab56c4baf803cbd431cadc6af40ef04ace2337af94a"
+    },
+    {
+      "id": "chorale-with-parallels",
+      "path": "testdata/corpus/choral/chorale-with-parallels.mxl",
+      "category": "choral",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/demos/chorale_with_parallels.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 2058,
+      "sha256": "e09dd15f83d9dcdeda64413753f4f1f8c63c29526afabeb8f715f1526ce064f6"
+    },
+    {
+      "id": "mozart-k155-mvt1",
+      "path": "testdata/corpus/chamber/mozart-k155-mvt1.mxl",
+      "category": "chamber",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/mozart/k155/movement1.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 18428,
+      "sha256": "5cf25b53e4cea60bcd7e7a7f32f8226c7b43b4bf25550bd782d21ac10c056941"
+    },
+    {
+      "id": "mozart-k458-mvt2",
+      "path": "testdata/corpus/chamber/mozart-k458-mvt2.mxl",
+      "category": "chamber",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/mozart/k458/movement2.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 8935,
+      "sha256": "e9fe6f5487a287aa25112914e285adbd0e15af231e8795695b72365ee4c2adac"
+    },
+    {
+      "id": "haydn-op74no1-mvt3",
+      "path": "testdata/corpus/chamber/haydn-op74no1-mvt3.mxl",
+      "category": "chamber",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/haydn/opus74no1/movement3.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 11640,
+      "sha256": "36463daa2f580e9041b5065f5bef8a7ef82c8baf7b530e9ee7f5d9b23e710e95"
+    },
+    {
+      "id": "schumann-op41no1-mvt2",
+      "path": "testdata/corpus/chamber/schumann-op41no1-mvt2.mxl",
+      "category": "chamber",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/schumann_robert/opus41no1/movement2.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 14163,
+      "sha256": "24729d8380f43fdc5f53a44af49dd0d5f23f1b76958fa0f0ac53d31165cce1a2"
+    },
+    {
+      "id": "corelli-op3no1-grave",
+      "path": "testdata/corpus/chamber/corelli-op3no1-grave.xml",
+      "category": "chamber",
+      "format": "xml",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/corelli/opus3no1/1grave.xml",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 102397,
+      "sha256": "aec1ffc19a401f73d3ff406d9bed3b76b1db1f4e5ecd23ae5b31c02009d7f79d"
+    },
+    {
+      "id": "weber-concertino-clarinet",
+      "path": "testdata/corpus/ensemble/weber-concertino-clarinet.mxl",
+      "category": "ensemble",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/weber/concertino_clarinet.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 69892,
+      "sha256": "344a87bde10672d391e8de38da09a7270fc4cbebc36832617c035b6f75fbde08"
+    },
+    {
+      "id": "handel-lascia-chio-pianga",
+      "path": "testdata/corpus/ensemble/handel-lascia-chio-pianga.mxl",
+      "category": "ensemble",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/handel/rinaldo/Lascia_chio_pianga.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 7717,
+      "sha256": "e41299096f92837d9fadbc67c13e0e8c7336549d97777009b383447332709346"
+    },
+    {
+      "id": "verdi-la-donna-e-mobile",
+      "path": "testdata/corpus/ensemble/verdi-la-donna-e-mobile.mxl",
+      "category": "ensemble",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/verdi/laDonnaEMobile.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 7842,
+      "sha256": "5e7ebb833c29d4ac7f194e0b0f6f3437d413532882b601cfdd1be5224158b026"
+    },
+    {
+      "id": "schumann-dichterliebe-no2",
+      "path": "testdata/corpus/keyboard-vocal/schumann-dichterliebe-no2.xml",
+      "category": "keyboard-vocal",
+      "format": "xml",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/schumann_robert/dichterliebe_no2.xml",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 122482,
+      "sha256": "dc61c2c89539bd9f0ae93ad2af3808e99fa4622a18a5332661789a43a2f564d8"
+    },
+    {
+      "id": "mozart-k545-mvt1-expo",
+      "path": "testdata/corpus/keyboard-vocal/mozart-k545-mvt1-expo.mxl",
+      "category": "keyboard-vocal",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/mozart/k545/movement1_exposition.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 4238,
+      "sha256": "5b72d6c0ad5aa935865e30e80fc91422b5a131d3f72caf8303cc75d00c5a1556"
+    },
+    {
+      "id": "joplin-maple-leaf-rag",
+      "path": "testdata/corpus/keyboard-vocal/joplin-maple-leaf-rag.mxl",
+      "category": "keyboard-vocal",
+      "format": "mxl",
+      "source_url": "https://raw.githubusercontent.com/cuthbertLab/music21/master/music21/corpus/joplin/maple_leaf_rag.mxl",
+      "license": "Public Domain composition; music21 BSD-3-Clause corpus",
+      "bytes": 21974,
+      "sha256": "5fe979be991095d18bb9ee3394bf70d26237e37903ab7e751ee32e30b8e6460a"
+    }
+  ]
+}
