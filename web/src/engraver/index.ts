@@ -44,6 +44,14 @@ export {
   groupLayerItems,
   type VoiceLayerItem,
 } from "./core/tupletGrace";
+export {
+  RepeatVoltaSpec,
+  VoltaEndingSpec,
+  groupSectionRuns,
+  type LeftBarlineStyle,
+  type RightBarlineStyle,
+  type SectionRun,
+} from "./core/repeats";
 export { MeiSerializer } from "./core/meiSerializer";
 export { RenderConfig, type VerovioRenderOptions } from "./core/renderConfig";
 export { buildRenderedScore } from "./core/hitMapNormalizer";

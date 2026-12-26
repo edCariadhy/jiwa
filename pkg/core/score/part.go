@@ -15,6 +15,37 @@ type MeasureMeta struct {
 	CapacityOverride *measure.Fraction      `json:"capacityOverride,omitempty"`
 	KeySignature     *note.KeySignature     `json:"keySignature,omitempty"`
 	Tempo            *Tempo                 `json:"tempo,omitempty"`
+	BarlineLeft      BarlineStyle           `json:"barlineLeft,omitempty"`
+	BarlineRight     BarlineStyle           `json:"barlineRight,omitempty"`
+	RepeatTimes      int                    `json:"repeatTimes,omitempty"`
+	Volta            *VoltaMeta             `json:"volta,omitempty"`
+}
+
+// ValidateBarlines checks orthogonal barline placement, RepeatTimes bounds, and Volta validity.
+func (mm MeasureMeta) ValidateBarlines() error {
+	if !mm.BarlineLeft.IsValidLeft() {
+		return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s has invalid barlineLeft %q", mm.MeasureID, mm.BarlineLeft))
+	}
+	if !mm.BarlineRight.IsValidRight() {
+		return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s has invalid barlineRight %q", mm.MeasureID, mm.BarlineRight))
+	}
+	if mm.RepeatTimes != 0 {
+		if !mm.BarlineRight.IsRepeatEnd() {
+			return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s sets repeatTimes=%d without repeat-end/repeat-both barlineRight", mm.MeasureID, mm.RepeatTimes))
+		}
+		if mm.RepeatTimes < MinRepeatTimes || mm.RepeatTimes > MaxRepeatTimes {
+			return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s repeatTimes %d must be in [%d..%d]", mm.MeasureID, mm.RepeatTimes, MinRepeatTimes, MaxRepeatTimes))
+		}
+	}
+	if mm.Volta != nil {
+		return mm.Volta.Validate()
+	}
+	return nil
+}
+
+// HasRepeatOrVolta reports whether the measure carries any non-default barline, repeat, or volta metadata.
+func (mm MeasureMeta) HasRepeatOrVolta() bool {
+	return mm.BarlineLeft != BarlineRegular || mm.BarlineRight != BarlineRegular || mm.RepeatTimes != 0 || mm.Volta != nil
 }
 
 // EffectiveCapacity returns CapacityOverride when set on measure 0, else ts.BarDuration().
@@ -60,6 +91,7 @@ func (mm MeasureMeta) Clone() MeasureMeta {
 		tp := *mm.Tempo
 		cp.Tempo = &tp
 	}
+	cp.Volta = mm.Volta.Clone()
 	return cp
 }
 

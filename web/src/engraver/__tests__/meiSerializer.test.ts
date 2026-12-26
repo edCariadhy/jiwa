@@ -1268,4 +1268,165 @@ describe("MeiSerializer", () => {
       '<tuplet num="5" numbase="4" bracket.visible="false" num.visible="false">'
     );
   });
+
+  it("serializes literal MEI barline attrs, adjacent back-to-back repeats, and omits non-MEI repeatTimes (F-09A, F-09N2, M-19)", () => {
+    const bar = (
+      id: string,
+      index: number,
+      extra: Partial<MeasureMetaDTO> = {}
+    ): MeasureMetaDTO => ({
+      measureId: id,
+      index,
+      ...(index === 0
+        ? { timeSignature: { beats: 4, beatType: 4 }, keySignature: { fifths: 0, mode: "major" } }
+        : {}),
+      ...extra,
+    });
+
+    const measureMap: MeasureMetaDTO[] = [
+      bar("m1", 0, { barlineLeft: "repeat-start", barlineRight: "repeat-end", repeatTimes: 3 }),
+      bar("m2", 1, { barlineLeft: "repeat-start", barlineRight: "repeat-both" }),
+      bar("m3", 2, { barlineLeft: "double", barlineRight: "double" }),
+      bar("m4", 3, { barlineRight: "final" }),
+    ];
+
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 50,
+      metadata: { title: "Barlines", composer: "Test" },
+      measureMap,
+      parts: [
+        {
+          partId: "p1",
+          name: "Melody",
+          shortName: "Mel",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s1",
+              clef: "treble",
+              measures: measureMap.map((m, i) => ({
+                measureId: m.measureId,
+                voices: [{ voiceId: `v${i}`, events: [{ eventId: `e${i}`, kind: "rest", duration: { num: 1, den: 1 } }] }],
+              })),
+            },
+          ],
+        },
+      ],
+      spans: [],
+    };
+
+    const xml = serializer.serialize(score).xml;
+    expect(xml).toContain('<measure xml:id="m1" n="1" left="rptstart" right="rptend">');
+    expect(xml).toContain('<measure xml:id="m2" n="2" left="rptstart" right="rptboth">');
+    expect(xml).toContain('<measure xml:id="m3" n="3" left="dbl" right="dbl">');
+    expect(xml).toContain('<measure xml:id="m4" n="4" right="end">');
+    expect(xml).not.toContain("repeatTimes");
+  });
+
+  it("serializes grouped <ending> containers, hook symbols, XML-escaped text, and mid-score <scoreDef> placement (F-09B, F-09C, F-09N3, M-20)", () => {
+    const measureMap: MeasureMetaDTO[] = [
+      {
+        measureId: "m1",
+        index: 0,
+        timeSignature: { beats: 4, beatType: 4 },
+        keySignature: { fifths: 0, mode: "major" },
+        barlineLeft: "repeat-start",
+      },
+      // Opening bar of 4-bar 1st ending carries a key change -> <scoreDef> MUST precede <ending>
+      {
+        measureId: "m2",
+        index: 1,
+        keySignature: { fifths: 1, mode: "major" },
+        volta: { groupId: "vol_1", numbers: [1], openRight: false },
+      },
+      // Inner bar of 4-bar 1st ending carries a meter+key change -> <scoreDef> MUST sit inside <ending>
+      {
+        measureId: "m3",
+        index: 2,
+        timeSignature: { beats: 3, beatType: 4 },
+        keySignature: { fifths: 2, mode: "major" },
+        volta: { groupId: "vol_1", numbers: [1], openRight: false },
+      },
+      {
+        measureId: "m4",
+        index: 3,
+        volta: { groupId: "vol_1", numbers: [1], openRight: false },
+      },
+      {
+        measureId: "m5",
+        index: 4,
+        barlineRight: "repeat-end",
+        volta: { groupId: "vol_1", numbers: [1], openRight: false },
+      },
+      // Open 2nd ending with XML-escaped custom label
+      {
+        measureId: "m6",
+        index: 5,
+        barlineRight: "final",
+        volta: { groupId: "vol_2", numbers: [2], text: '2nd & "Alt"', openRight: true },
+      },
+    ];
+
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 100,
+      metadata: { title: "Voltas", composer: "Test" },
+      measureMap,
+      parts: [
+        {
+          partId: "p1",
+          name: "Melody",
+          shortName: "Mel",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s1",
+              clef: "treble",
+              measures: measureMap.map((m, i) => ({
+                measureId: m.measureId,
+                voices: [
+                  {
+                    voiceId: `v${i}`,
+                    events: [
+                      i === 2
+                        ? {
+                            eventId: `e${i}`,
+                            kind: "note",
+                            duration: { num: 3, den: 4 },
+                            pitch: { step: "F", alter: 1, octave: 4 },
+                          }
+                        : {
+                            eventId: `e${i}`,
+                            kind: "rest",
+                            duration: i >= 2 ? { num: 3, den: 4 } : { num: 1, den: 1 },
+                          },
+                    ],
+                  },
+                ],
+              })),
+            },
+          ],
+        },
+      ],
+      spans: [],
+    };
+
+    const xml = serializer.serialize(score).xml;
+    // Exactly 2 <ending> containers total (1 for 4-bar vol_1, 1 for 1-bar vol_2)
+    expect(xml.match(/<ending\b/g)).toHaveLength(2);
+    expect(xml).toContain('<ending n="1." lendsym="angledown" rendsym="angledown">');
+    expect(xml).toContain('<ending n="2nd &amp; &quot;Alt&quot;" lendsym="angledown" rendsym="none">');
+
+    // Case 1: <scoreDef keysig="1s"/> appears BEFORE <ending n="1.">
+    expect(xml).toMatch(/<scoreDef keysig="1s"\/>\s*<ending n="1\." lendsym="angledown" rendsym="angledown">/);
+
+    // Case 2: <scoreDef keysig="2s" meter.count="3" meter.unit="4"/> appears INSIDE <ending n="1."> before m3
+    expect(xml).toMatch(
+      /<ending n="1\."[\s\S]*?<scoreDef keysig="2s" meter\.count="3" meter\.unit="4"\/>\s*<measure xml:id="m3"/
+    );
+
+    // BarAccidentalState reset to D major (2s) so F#4 in m3 emits accid.ges="s"
+    expect(xml).toContain('<note xml:id="e2" pname="f" oct="4" dur="2" dots="1" accid.ges="s"/>');
+  });
 });

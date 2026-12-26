@@ -855,6 +855,101 @@ function buildGoldenGraceTupletScore(): ScoreDTO {
   };
 }
 
+function buildGoldenRepeatsVoltasScore(): ScoreDTO {
+  const note = (
+    id: string,
+    num: number,
+    den: number,
+    step: Pitch["step"],
+    alter: Pitch["alter"],
+    octave: number
+  ): EventDTO => ({
+    eventId: id,
+    kind: "note",
+    duration: { num, den },
+    pitch: { step, alter, octave },
+  });
+
+  const measureMap: MeasureMetaDTO[] = [
+    {
+      measureId: "m_rv_1",
+      index: 0,
+      timeSignature: { beats: 4, beatType: 4 },
+      keySignature: { fifths: 0, mode: "major" },
+      barlineLeft: "repeat-start",
+    },
+    { measureId: "m_rv_2", index: 1, barlineRight: "repeat-end" },
+    { measureId: "m_rv_3", index: 2, barlineLeft: "repeat-start", barlineRight: "repeat-both" },
+    { measureId: "m_rv_4", index: 3, barlineLeft: "double", barlineRight: "double" },
+    // Opening bar of 2-bar closed 1st ending changes key -> <scoreDef> BEFORE <ending>
+    {
+      measureId: "m_rv_5",
+      index: 4,
+      keySignature: { fifths: 1, mode: "major" },
+      volta: { groupId: "rv_v1", numbers: [1], openRight: false },
+    },
+    // Second bar inside 2-bar 1st ending changes key & meter -> <scoreDef> INSIDE <ending>
+    {
+      measureId: "m_rv_6",
+      index: 5,
+      timeSignature: { beats: 3, beatType: 4 },
+      keySignature: { fifths: 2, mode: "major" },
+      barlineRight: "repeat-end",
+      volta: { groupId: "rv_v1", numbers: [1], openRight: false },
+    },
+    // Open discontinue 2nd ending
+    {
+      measureId: "m_rv_7",
+      index: 6,
+      volta: { groupId: "rv_v2", numbers: [2], openRight: true },
+    },
+    // Custom text label ending + final barline
+    {
+      measureId: "m_rv_8",
+      index: 7,
+      barlineRight: "final",
+      volta: { groupId: "rv_v3", numbers: [1, 2], text: "1., 2.", openRight: false },
+    },
+  ];
+
+  const barEvents: EventDTO[][] = [
+    [note("rv_e1a", 1, 2, "C", 0, 5), note("rv_e1b", 1, 2, "D", 0, 5)],
+    [note("rv_e2", 1, 1, "E", 0, 5)],
+    [note("rv_e3", 1, 1, "F", 0, 5)],
+    [note("rv_e4", 1, 1, "G", 0, 5)],
+    [note("rv_e5", 1, 1, "F", 1, 5)],
+    [note("rv_e6", 3, 4, "C", 1, 5)],
+    [note("rv_e7", 3, 4, "D", 0, 5)],
+    [note("rv_e8", 3, 4, "G", 0, 4)],
+  ];
+
+  return {
+    schemaVersion: "2.0",
+    nextId: 200,
+    metadata: { title: "Golden Repeats & Voltas", composer: "Gate 1" },
+    measureMap,
+    parts: [
+      {
+        partId: "p_rv_1",
+        name: "Melody",
+        shortName: "Mel",
+        role: "melody",
+        staves: [
+          {
+            staffId: "s_rv_1",
+            clef: "treble",
+            measures: measureMap.map((m, i) => ({
+              measureId: m.measureId,
+              voices: [{ voiceId: `v_rv_${i + 1}`, events: barEvents[i]! }],
+            })),
+          },
+        ],
+      },
+    ],
+    spans: [],
+  };
+}
+
 function p95(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
@@ -979,6 +1074,7 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   const fourVoiceChordScore = buildFourVoiceChordPartialTieScore();
   const expressionScore = buildGoldenExpressionScore();
   const graceTupletScore = buildGoldenGraceTupletScore();
+  const repeatsVoltasScore = buildGoldenRepeatsVoltasScore();
 
   const report = await page.evaluate(
     async ({
@@ -990,6 +1086,7 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
       fourVoiceChordScore,
       expressionScore,
       graceTupletScore,
+      repeatsVoltasScore,
     }) => {
       const factory = (window as unknown as {
         __createVerovioEngraver: () => {
@@ -1213,6 +1310,39 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
       const gtAnchorTrailingOk = gtRes.events.get("gt_m3")!.anchorX < gtRes.events.get("gt_trail")!.anchorX;
       const gtPollutedKeys = Array.from(gtRes.events.keys()).filter((id) => id.includes("__p"));
 
+      // Fixture 8: Golden Repeats & Voltas Fixture (AC-9, AC-10, F-09C, F-10A, F-10N1, F-10N2, M-19..M-21)
+      const rvRes = verifyRendered(repeatsVoltasScore, "continuous");
+      const rvSvg = rvRes.pages.map((p) => p.svgMarkup).join("\n");
+      const rvHost = document.createElement("div");
+      rvHost.style.position = "fixed";
+      rvHost.style.left = "-100000px";
+      rvHost.style.visibility = "hidden";
+      rvHost.innerHTML = rvSvg;
+      document.body.appendChild(rvHost);
+      const countRvPositive = (selector: string): number => {
+        const els = Array.from(rvHost.querySelectorAll(selector));
+        let valid = 0;
+        for (const el of els) {
+          const box = (el as unknown as SVGGraphicsElement).getBBox();
+          if (box.width > 0 && box.height > 0) valid += 1;
+        }
+        return valid;
+      };
+      const rvVoltaBracketVisible = countRvPositive("g.voltaBracket");
+      const rvBarLineVisible = countRvPositive("g.barLine");
+      const rvBarLineCountByMeasure = Array.from(rvHost.querySelectorAll("g.measure")).map((m) => ({
+        id: m.id,
+        barLines: m.querySelectorAll("g.barLine").length,
+      }));
+      const rvEndingEventBoxesOk = ["rv_e5", "rv_e6", "rv_e7", "rv_e8"].every((id) => {
+        const ev = rvRes.events.get(id);
+        return ev !== undefined && ev.bbox.width > 0 && ev.bbox.height > 0;
+      });
+      const rvMeasureContentBoundsOk = Array.from(rvRes.measures.values()).every(
+        (m) => m.contentStartX <= m.contentEndX
+      );
+      rvHost.remove();
+
       engraver.dispose();
 
       // Lifecycle check: 10 sequential init -> render -> dispose cycles
@@ -1265,10 +1395,17 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         gtAnchorLeadingOk,
         gtAnchorTrailingOk,
         gtPollutedKeys,
+        rvEventsCount: rvRes.events.size,
+        rvMeasuresCount: rvRes.measures.size,
+        rvVoltaBracketVisible,
+        rvBarLineVisible,
+        rvBarLineCountByMeasure,
+        rvEndingEventBoxesOk,
+        rvMeasureContentBoundsOk,
         leakedHosts,
       };
     },
-    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore, expressionScore, graceTupletScore }
+    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore, expressionScore, graceTupletScore, repeatsVoltasScore }
   );
 
   expect(externalUrls).toEqual([]);
@@ -1278,7 +1415,7 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   const satbPianoP95 = p95(report.satbPianoTimings);
   const stress32P95 = p95(report.stress32Timings);
   console.log(
-    `[Gate #1 Multistaff Metrics] satbPianoP95=${satbPianoP95.toFixed(2)}ms stress32P95=${stress32P95.toFixed(2)}ms satbPianoSystems=${report.satbPianoSystems} satbPianoStaves=${report.satbPianoStaves} paginatedPages=${report.satbPianoPagesPaginated}`
+    `[Gate #1 Multistaff Metrics] satbPianoP95=${satbPianoP95.toFixed(2)}ms stress32P95=${stress32P95.toFixed(2)}ms satbPianoSystems=${report.satbPianoSystems} satbPianoStaves=${report.satbPianoStaves} paginatedPages=${report.satbPianoPagesPaginated} rvVolta=${report.rvVoltaBracketVisible} rvBarLine=${report.rvBarLineVisible} rvByBar=${JSON.stringify(report.rvBarLineCountByMeasure)}`
   );
 
   expect(report.abideMeasures).toBe(8);
@@ -1324,5 +1461,11 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   expect(report.gtAnchorLeadingOk).toBe(true);
   expect(report.gtAnchorTrailingOk).toBe(true);
   expect(report.gtPollutedKeys).toEqual([]);
+  expect(report.rvEventsCount).toBe(9);
+  expect(report.rvMeasuresCount).toBe(8);
+  expect(report.rvVoltaBracketVisible).toBeGreaterThanOrEqual(3);
+  expect(report.rvBarLineVisible).toBeGreaterThanOrEqual(8);
+  expect(report.rvEndingEventBoxesOk).toBe(true);
+  expect(report.rvMeasureContentBoundsOk).toBe(true);
   expect(report.leakedHosts).toBe(0);
 });

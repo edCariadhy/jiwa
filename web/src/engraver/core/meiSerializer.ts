@@ -7,6 +7,7 @@ import type {
   PartRole,
   ScoreDTO,
   StaffDTO,
+  TimeSignature,
   VoiceSlot,
 } from "../../contracts/score";
 import { BarAccidentalState, type ResolvedAccidental } from "./accidentals";
@@ -18,6 +19,12 @@ import { EventExpressionSpec } from "./expression";
 import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { BeamBucketPolicy, MeiSerializerPort } from "./ports";
+import {
+  RepeatVoltaSpec,
+  groupSectionRuns,
+  type LeftBarlineStyle,
+  type RightBarlineStyle,
+} from "./repeats";
 import { SpanIndex, chordNoteXmlId, type EventLocation } from "./spanIndex";
 import { GraceTupletSpec, groupLayerItems, type VoiceLayerItem } from "./tupletGrace";
 import { EngraverInputSpec } from "./validate";
@@ -29,6 +36,37 @@ interface StaffEntry {
 }
 
 const VOCAL_ROLES: ReadonlySet<PartRole> = new Set(["soprano", "alto", "tenor", "bass"]);
+
+const MEI_LEFT_BARLINE: Readonly<Record<LeftBarlineStyle, string>> = { "repeat-start": "rptstart", double: "dbl" };
+const MEI_RIGHT_BARLINE: Readonly<Record<RightBarlineStyle, string>> = {
+  double: "dbl",
+  final: "end",
+  "repeat-end": "rptend",
+  "repeat-both": "rptboth",
+};
+
+function buildMidScoreDefXml(
+  index: number,
+  meta: MeasureMetaDTO,
+  activeTs: TimeSignature,
+  accStates: BarAccidentalState[]
+): { xml: string | null; nextTs: TimeSignature } {
+  if (index === 0 || (meta.timeSignature === undefined && meta.keySignature === undefined)) {
+    return { xml: null, nextTs: activeTs };
+  }
+  const attrs: string[] = [];
+  let nextTs = activeTs;
+  if (meta.keySignature !== undefined) {
+    const nextKey = KeySignatureSpec.fromDTO(meta.keySignature);
+    attrs.push(`keysig="${nextKey.toMeiKeySig()}"`);
+    for (let s = 0; s < accStates.length; s++) accStates[s] = accStates[s]!.resetKeySignature(nextKey);
+  }
+  if (meta.timeSignature !== undefined) {
+    nextTs = meta.timeSignature;
+    attrs.push(`meter.count="${nextTs.beats}" meter.unit="${nextTs.beatType}"`);
+  }
+  return { xml: `          <scoreDef ${attrs.join(" ")}/>`, nextTs };
+}
 
 function escapeXml(value: string): string {
   return value
@@ -161,30 +199,34 @@ export class MeiSerializer implements MeiSerializerPort {
     let activeTs = rootTs;
     const sectionItems: string[] = [];
 
-    for (let i = 0; i < score.measureMap.length; i++) {
-      const meta = score.measureMap[i]!;
-      if (i > 0 && (meta.timeSignature !== undefined || meta.keySignature !== undefined)) {
-        const scoreDefAttrs: string[] = [];
-        if (meta.keySignature !== undefined) {
-          const nextKey = KeySignatureSpec.fromDTO(meta.keySignature);
-          scoreDefAttrs.push(`keysig="${nextKey.toMeiKeySig()}"`);
-          for (let s = 0; s < accStates.length; s++) {
-            accStates[s] = accStates[s]!.resetKeySignature(nextKey);
-          }
-        }
-        if (meta.timeSignature !== undefined) {
-          activeTs = meta.timeSignature;
-          scoreDefAttrs.push(
-            `meter.count="${activeTs.beats}" meter.unit="${activeTs.beatType}"`
-          );
-        }
-        sectionItems.push(`          <scoreDef ${scoreDefAttrs.join(" ")}/>`);
+    for (const run of groupSectionRuns(score.measureMap)) {
+      if (run.kind === "measure") {
+        const meta = score.measureMap[run.index]!;
+        const sd = buildMidScoreDefXml(run.index, meta, activeTs, accStates);
+        activeTs = sd.nextTs;
+        if (sd.xml) sectionItems.push(sd.xml);
+        sectionItems.push(
+          this.serializeMeasure(run.index, meta, new MetricContext(meta, activeTs, hasPickup), staffEntries, accStates, spanIndex, staffNByStaffId)
+        );
+        continue;
       }
-
-      const metricCtx = new MetricContext(meta, activeTs, hasPickup);
-      sectionItems.push(
-        this.serializeMeasure(i, meta, metricCtx, staffEntries, accStates, spanIndex, staffNByStaffId)
-      );
+      const openSd = buildMidScoreDefXml(run.indices[0]!, score.measureMap[run.indices[0]!]!, activeTs, accStates);
+      activeTs = openSd.nextTs;
+      if (openSd.xml) sectionItems.push(openSd.xml);
+      const endingChildren: string[] = [];
+      for (let pos = 0; pos < run.indices.length; pos++) {
+        const idx = run.indices[pos]!;
+        const meta = score.measureMap[idx]!;
+        if (pos > 0) {
+          const innerSd = buildMidScoreDefXml(idx, meta, activeTs, accStates);
+          activeTs = innerSd.nextTs;
+          if (innerSd.xml) endingChildren.push(`  ${innerSd.xml}`);
+        }
+        endingChildren.push(
+          this.serializeMeasure(idx, meta, new MetricContext(meta, activeTs, hasPickup), staffEntries, accStates, spanIndex, staffNByStaffId)
+        );
+      }
+      sectionItems.push(`          <ending ${run.spec.toMeiAttrs(escapeXml)}>\n${endingChildren.join("\n")}\n          </ending>`);
     }
 
     const title = escapeXml(score.metadata?.title ?? "");
@@ -234,6 +276,11 @@ export class MeiSerializer implements MeiSerializerPort {
   ): string {
     const barNum = metricCtx.displayBarNumber(index);
     const metconAttr = metricCtx.isPickup() ? ' metcon="false"' : "";
+    const rvSpec = RepeatVoltaSpec.fromMeasureMeta(meta);
+    const leftStyle = rvSpec.leftBarlineStyle();
+    const rightStyle = rvSpec.rightBarlineStyle();
+    const leftAttr = leftStyle ? ` left="${MEI_LEFT_BARLINE[leftStyle]}"` : "";
+    const rightAttr = rightStyle ? ` right="${MEI_RIGHT_BARLINE[rightStyle]}"` : "";
     const measureIdAttr = escapeXml(meta.measureId);
     const measureChildren: string[] = [];
 
@@ -292,7 +339,7 @@ export class MeiSerializer implements MeiSerializerPort {
     );
 
     return [
-      `            <measure xml:id="${measureIdAttr}" n="${barNum}"${metconAttr}>`,
+      `            <measure xml:id="${measureIdAttr}" n="${barNum}"${metconAttr}${leftAttr}${rightAttr}>`,
       ...measureChildren,
       "            </measure>",
     ].join("\n");

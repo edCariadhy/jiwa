@@ -21,6 +21,13 @@ func appendSynchronizedMeasure(next *Score, ts measure.TimeSignature) MeasureIns
 func insertSynchronizedMeasure(next *Score, ts measure.TimeSignature, idx int) MeasureInsertOp {
 	mID := next.MintID(PrefixMeasure)
 	meta := MeasureMeta{MeasureID: mID, Index: idx}
+	if idx > 0 && idx < len(next.MeasureMap) {
+		left := next.MeasureMap[idx-1].Volta
+		right := next.MeasureMap[idx].Volta
+		if left != nil && right != nil && left.GroupID == right.GroupID {
+			meta.Volta = left.Clone()
+		}
+	}
 
 	mm := make([]MeasureMeta, 0, len(next.MeasureMap)+1)
 	mm = append(mm, next.MeasureMap[:idx]...)
@@ -65,6 +72,27 @@ func buildBar0MetaPatch(before, after *Score) Patch {
 			BeforeMeta: before.MeasureMap[0].Clone(), AfterMeta: after.MeasureMap[0].Clone(),
 			BeforeMeasure: origM.Clone(), AfterMeasure: origM.Clone(),
 		}},
+	}
+}
+
+func buildMeasureMetaPatch(before, after *Score, indices []int) Patch {
+	touched := make([]StaffMeasureDeltaEntry, 0, len(indices))
+	for _, mIdx := range indices {
+		origM := before.Parts[0].Staves[0].Measures[mIdx]
+		touched = append(touched, StaffMeasureDeltaEntry{
+			PartIdx:       0,
+			StaffIdx:      0,
+			MeasureIdx:    mIdx,
+			BeforeMeta:    before.MeasureMap[mIdx].Clone(),
+			AfterMeta:     after.MeasureMap[mIdx].Clone(),
+			BeforeMeasure: origM.Clone(),
+			AfterMeasure:  origM.Clone(),
+		})
+	}
+	return Patch{
+		BeforeNextID: before.NextID,
+		AfterNextID:  after.NextID,
+		Touched:      touched,
 	}
 }
 
@@ -168,6 +196,12 @@ func measureMetaEqual(a, b MeasureMeta) bool {
 	}
 	if (a.Tempo == nil) != (b.Tempo == nil) ||
 		(a.Tempo != nil && (a.Tempo.BPM != b.Tempo.BPM || !a.Tempo.BeatUnit.Equal(b.Tempo.BeatUnit))) {
+		return false
+	}
+	if a.BarlineLeft != b.BarlineLeft || a.BarlineRight != b.BarlineRight || a.RepeatTimes != b.RepeatTimes {
+		return false
+	}
+	if !a.Volta.Equal(b.Volta) {
 		return false
 	}
 	return true

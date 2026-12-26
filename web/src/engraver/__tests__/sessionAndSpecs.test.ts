@@ -652,6 +652,37 @@ describe("EngraverInputSpec & HitMapCoverageSpec", () => {
     ]);
     expect(spec.failureReasons(nonContig).join(" ")).toContain("Non-contiguous tuplet groupId tup_1");
   });
+
+  it("wires RepeatVoltaSpec.validateMeasureMap into EngraverInputSpec end-to-end (F-09N1, M-19, M-20)", () => {
+    const spec = new EngraverInputSpec();
+    const base = validMultistaffScore();
+
+    const validRepeats: ScoreDTO = {
+      ...base,
+      measureMap: [
+        {
+          ...base.measureMap[0]!,
+          barlineLeft: "repeat-start",
+          barlineRight: "repeat-end",
+          repeatTimes: 3,
+          volta: { groupId: "v1", numbers: [1], openRight: false },
+        },
+      ],
+    };
+    expect(spec.isSatisfiedBy(validRepeats)).toBe(true);
+
+    const invalidBarline: ScoreDTO = {
+      ...base,
+      measureMap: [{ ...base.measureMap[0]!, barlineLeft: "final" }],
+    };
+    expect(spec.failureReasons(invalidBarline).join(" ")).toContain("barlineLeft");
+
+    const invalidRepeatTimes: ScoreDTO = {
+      ...base,
+      measureMap: [{ ...base.measureMap[0]!, barlineRight: "double", repeatTimes: 3 }],
+    };
+    expect(spec.failureReasons(invalidRepeatTimes).join(" ")).toContain("repeatTimes");
+  });
 });
 
 describe("EngravingSession State Machine", () => {
