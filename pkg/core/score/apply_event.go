@@ -121,6 +121,9 @@ func (s *Score) applyPutEventAutoTie(pIdx, sIdx, mIdx, vIdx int, c PutEventComma
 			insOp := appendSynchronizedMeasure(next, next.ActiveTimeSignature(curMIdx-1))
 			inserted = append(inserted, insOp)
 		}
+		beforeM := next.Parts[pIdx].Staves[sIdx].Measures[curMIdx].Clone()
+		provisionVoiceSlot(next, pIdx, sIdx, curMIdx, vIdx)
+
 		barCap := next.EffectiveCapacity(curMIdx)
 		avail, _ := barCap.Sub(curOffset)
 		seg := rem
@@ -160,7 +163,7 @@ func (s *Score) applyPutEventAutoTie(pIdx, sIdx, mIdx, vIdx int, c PutEventComma
 				MeasureIdx:    curMIdx,
 				BeforeMeta:    s.MeasureMap[curMIdx].Clone(),
 				AfterMeta:     next.MeasureMap[curMIdx].Clone(),
-				BeforeMeasure: origM.Clone(),
+				BeforeMeasure: beforeM,
 				AfterMeasure:  afterM.Clone(),
 			})
 		}
@@ -241,18 +244,43 @@ func (s *Score) applySetEventPitch(c SetEventPitchCommand) (*Score, Patch, []str
 }
 
 func (s *Score) applyTransposeEvent(c TransposeEventCommand) (*Score, Patch, []string, bool, error) {
-	pIdx, sIdx, mIdx, vIdx, evIdx, origM, origV, err := s.locateNoteEvent(c.MeasureID, c.VoiceID, c.EventID)
+	pIdx, sIdx, mIdx, vIdx, evIdx, origM, origV, err := s.locatePitchedEvent(c.MeasureID, c.VoiceID, c.EventID)
 	if err != nil {
 		return nil, Patch{}, nil, false, err
 	}
-	oldPitch := *origV.Events[evIdx].Pitch
-	p := oldPitch.TransposeOctaves(c.Octaves).TransposeDiatonic(c.DiatonicSteps, s.ActiveKeySignature(mIdx))
-	if p == oldPitch {
+	origEv := origV.Events[evIdx]
+	key := s.ActiveKeySignature(mIdx)
+	if origEv.IsNote() {
+		oldPitch := *origEv.Pitch
+		p := oldPitch.TransposeOctaves(c.Octaves).TransposeDiatonic(c.DiatonicSteps, key)
+		if p == oldPitch {
+			return s, Patch{}, nil, false, nil
+		}
+		updatedEv, err := origEv.WithPitch(p)
+		if err != nil {
+			return nil, Patch{}, nil, false, err
+		}
+		return replaceSingleEvent(s, pIdx, sIdx, mIdx, vIdx, origM, origV, evIdx, updatedEv)
+	}
+	transposed := make([]note.Pitch, len(origEv.Pitches))
+	changed := false
+	for i, oldP := range origEv.Pitches {
+		nextP := oldP.TransposeOctaves(c.Octaves).TransposeDiatonic(c.DiatonicSteps, key)
+		transposed[i] = nextP
+		if nextP != oldP {
+			changed = true
+		}
+	}
+	if !changed {
 		return s, Patch{}, nil, false, nil
 	}
-	updatedEv, err := origV.Events[evIdx].WithPitch(p)
+	norm, err := note.NormalizeChordPitches(transposed)
 	if err != nil {
-		return nil, Patch{}, nil, false, err
+		return nil, Patch{}, nil, false, NewDomainError(ErrOutOfRange, fmt.Sprintf("chord transposition collapsed MIDI pitches: %v", err))
+	}
+	updatedEv, err := origEv.WithPitches(norm)
+	if err != nil {
+		return nil, Patch{}, nil, false, ToDomainError(err)
 	}
 	return replaceSingleEvent(s, pIdx, sIdx, mIdx, vIdx, origM, origV, evIdx, updatedEv)
 }
@@ -367,7 +395,7 @@ func collectSurvivingNotes(v note.Voice, exclStart, exclEnd measure.Fraction, sk
 	cur := measure.Fraction{Num: 0, Den: 1}
 	for _, ev := range v.Events {
 		evEnd, _ := cur.Add(ev.Duration)
-		if ev.IsNote() && ev.EventID != skipID {
+		if ev.IsPitched() && ev.EventID != skipID {
 			overlaps := hasExcl && cur.Cmp(exclEnd) < 0 && exclStart.Cmp(evEnd) < 0
 			if !overlaps {
 				pinned = append(pinned, note.PinnedSpan{Offset: cur, Event: ev.Clone()})

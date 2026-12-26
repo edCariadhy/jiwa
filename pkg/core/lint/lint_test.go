@@ -194,6 +194,75 @@ func TestChoralLinterPositiveAndNegativeVectors(t *testing.T) {
 			t.Fatalf("piano parallel octaves should be ignored, got %+v", diags)
 		}
 	})
+
+	t.Run("chord tessitura, partial-tie strain, and voice-leading safety (F-04N5)", func(t *testing.T) {
+		s, _ := score.NewPreset(score.PresetSATBChoir, score.Config{Measures: 2})
+		sess := session.NewFromScore(s)
+		m0 := s.MeasureMap[0].MeasureID
+		m1 := s.MeasureMap[1].MeasureID
+		sv0 := score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
+		sv1 := score.NodeID(s.Parts[0].Staves[0].Measures[1].Voices[0].VoiceID)
+		av0 := score.NodeID(s.Parts[1].Staves[0].Measures[0].Voices[0].VoiceID)
+		sSt := s.Parts[0].Staves[0].StaffID
+
+		c4 := note.Pitch{Step: note.StepC, Octave: 4}
+		e4 := note.Pitch{Step: note.StepE, Octave: 4}
+		g5 := note.Pitch{Step: note.StepG, Octave: 5}
+		c7 := note.Pitch{Step: note.StepC, Octave: 7}
+		h := measure.MustFraction(1, 2)
+
+		// Soprano bar 0: chord [C4, E4, C7] -> C7 exceeds tessitura high without panic.
+		res1, err := sess.Dispatch(score.PutChordCommand{
+			MeasureID: m0, VoiceID: sv0, Offset: measure.MustFraction(0, 1), Duration: h, Pitches: []note.Pitch{c4, e4, c7},
+		})
+		if err != nil {
+			t.Fatalf("PutChord soprano bar 0 failed: %v", err)
+		}
+		// Soprano bar 0 beat 2..4 + bar 1 beat 0..2: G5 partially tied across barline (total G5 dur = 1 >= 3/4 -> TESSITURA_STRAIN).
+		res2, err := sess.Dispatch(score.PutChordCommand{
+			MeasureID: m0, VoiceID: sv0, Offset: h, Duration: h, Pitches: []note.Pitch{c4, g5},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res3, err := sess.Dispatch(score.PutChordCommand{
+			MeasureID: m1, VoiceID: sv1, Offset: measure.MustFraction(0, 1), Duration: h, Pitches: []note.Pitch{e4, g5},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tp := g5
+		if _, err := sess.Dispatch(score.AddSpanCommand{Span: score.Span{
+			Kind: score.SpanTie, StaffID: sSt, VoiceSlot: 0,
+			StartEventID: score.NodeID(res2.CreatedEventID), EndEventID: score.NodeID(res3.CreatedEventID), TiePitch: &tp,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		// Alto bar 0: G4 crosses above Soprano chord bottom C4 -> VOICE_CROSSING.
+		g4 := note.Pitch{Step: note.StepG, Octave: 4}
+		if _, err := sess.Dispatch(score.PutEventCommand{
+			MeasureID: m0, VoiceID: av0, Offset: measure.MustFraction(0, 1), Kind: note.KindNote, Duration: h, Pitch: &g4,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		diags := linter.Analyze(sess.Snapshot())
+		var gotHigh, gotStrain, gotCross bool
+		for _, d := range diags {
+			if d.Code == lint.CodeTessituraHigh && d.EventIDs[0] == res1.CreatedEventID {
+				gotHigh = true
+			}
+			if d.Code == lint.CodeTessituraStrain && d.EventIDs[0] == res2.CreatedEventID {
+				gotStrain = true
+			}
+			if d.Code == lint.CodeVoiceCrossing {
+				gotCross = true
+			}
+		}
+		if !gotHigh || !gotStrain || !gotCross {
+			t.Fatalf("expected high=%v strain=%v cross=%v, got diags=%+v", gotHigh, gotStrain, gotCross, diags)
+		}
+	})
 }
 
 func BenchmarkLint(b *testing.B) {

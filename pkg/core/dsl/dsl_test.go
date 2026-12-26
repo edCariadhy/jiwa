@@ -168,4 +168,55 @@ func TestDslParserAndLyricStrip(t *testing.T) {
 			t.Fatalf("Score mutated on failed DSL parse")
 		}
 	})
+
+	t.Run("lyric strip targets chords and partially-tied chords, skipping fully-tied", func(t *testing.T) {
+		s := score.New(score.Config{Measures: 1})
+		sess := session.NewFromScore(s)
+		m0 := s.MeasureMap[0].MeasureID
+		v0 := score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
+		stID := s.Parts[0].Staves[0].StaffID
+		c4 := note.Pitch{Step: note.StepC, Octave: 4}
+		e4 := note.Pitch{Step: note.StepE, Octave: 4}
+		g4 := note.Pitch{Step: note.StepG, Octave: 4}
+		q := measure.MustFraction(1, 4)
+
+		r1, _ := sess.Dispatch(score.PutChordCommand{MeasureID: m0, VoiceID: v0, Offset: measure.MustFraction(0, 1), Duration: q, Pitches: []note.Pitch{c4, e4}})
+		r2, _ := sess.Dispatch(score.PutChordCommand{MeasureID: m0, VoiceID: v0, Offset: q, Duration: q, Pitches: []note.Pitch{c4, e4}})
+		r3, _ := sess.Dispatch(score.PutChordCommand{MeasureID: m0, VoiceID: v0, Offset: measure.MustFraction(1, 2), Duration: q, Pitches: []note.Pitch{c4, g4}})
+		// Tie both C4 and E4 into r2 (fully tied -> skip), and only C4 into r3 (partially tied -> keep).
+		tpC, tpE := c4, e4
+		for _, sp := range []score.Span{
+			{Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: score.NodeID(r1.CreatedEventID), EndEventID: score.NodeID(r2.CreatedEventID), TiePitch: &tpC},
+			{Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: score.NodeID(r1.CreatedEventID), EndEventID: score.NodeID(r2.CreatedEventID), TiePitch: &tpE},
+			{Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: score.NodeID(r2.CreatedEventID), EndEventID: score.NodeID(r3.CreatedEventID), TiePitch: &tpC},
+		} {
+			if _, err := sess.Dispatch(score.AddSpanCommand{Span: sp}); err != nil {
+				t.Fatalf("AddSpan failed: %v", err)
+			}
+		}
+
+		batch, err := parser.Parse(sess.Snapshot(), dsl.ParseRequest{
+			Input: "L: One Two", Mode: "auto", StaffID: stID, MeasureID: m0, VoiceID: v0, Offset: measure.MustFraction(0, 1),
+		})
+		if err != nil {
+			t.Fatalf("lyric strip on chords failed: %v", err)
+		}
+		if _, err := sess.Dispatch(batch); err != nil {
+			t.Fatalf("Dispatch failed: %v", err)
+		}
+		snap := sess.Snapshot()
+		findLyrics := func(id string) []note.Lyric {
+			_, _, mi, vi, ei, _ := snap.FindEventLocation(score.NodeID(id))
+			return snap.Parts[0].Staves[0].Measures[mi].Voices[vi].Events[ei].Lyrics
+		}
+		if l1 := findLyrics(r1.CreatedEventID); len(l1) != 1 || l1[0].Text != "One" {
+			t.Fatalf("expected r1='One', got %+v", l1)
+		}
+		if l2 := findLyrics(r2.CreatedEventID); len(l2) != 0 {
+			t.Fatalf("fully tied r2 must be skipped, got %+v", l2)
+		}
+		if l3 := findLyrics(r3.CreatedEventID); len(l3) != 1 || l3[0].Text != "Two" {
+			t.Fatalf("partially tied r3 must receive 'Two', got %+v", l3)
+		}
+	})
 }

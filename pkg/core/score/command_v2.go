@@ -446,6 +446,14 @@ func (s *Score) applyWithoutReconcile(cmd Command) (*Score, Patch, []string, str
 		return s.applyRemoveSpan(c)
 	case ApplyVoicingTransformCommand:
 		return s.applyVoicingTransform(c)
+	case AddChordToneCommand:
+		return s.applyAddChordTone(c)
+	case RemoveChordToneCommand:
+		return s.applyRemoveChordTone(c)
+	case SetChordPitchesCommand:
+		return s.applySetChordPitches(c)
+	case PutChordCommand:
+		return s.applyPutChord(c)
 	default:
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unsupported command %s", cmd.CommandType()))
 	}
