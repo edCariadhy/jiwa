@@ -1,5 +1,6 @@
 import type {
   ArticulationKind,
+  BarlineStyle,
   ClefKind,
   Command,
   DomainError,
@@ -106,6 +107,16 @@ export type EditorAction =
   | { readonly type: "ToggleGraceSlash" }
   | { readonly type: "ApplyTuplet"; readonly actualNotes: number; readonly normalNotes: number }
   | { readonly type: "RemoveTuplet" }
+  | { readonly type: "ToggleRepeat"; readonly side: "start" | "end"; readonly times?: number }
+  | { readonly type: "CycleVolta" }
+  | { readonly type: "SetVolta"; readonly numbers: readonly number[]; readonly openRight?: boolean }
+  | { readonly type: "CycleBarline" }
+  | {
+      readonly type: "SetBarline";
+      readonly barlineLeft?: BarlineStyle | "";
+      readonly barlineRight?: BarlineStyle | "";
+    }
+  | { readonly type: "ClearVolta"; readonly wholeGroup?: boolean }
   | { readonly type: "AddDynamic"; readonly level: DynamicLevel }
   | { readonly type: "AddHairpin"; readonly direction: "cresc" | "dim" }
   | { readonly type: "ApplyVoicing"; readonly kind: VoicingTransformKind }

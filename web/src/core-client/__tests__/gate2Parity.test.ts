@@ -632,6 +632,31 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       ],
     };
 
+    // Slice 5 Fixture #8: Repeats, Voltas & Barlines + AppendMeasure inside multi-bar volta + Undo/Redo
+    client.newPreset("single-melody");
+    const rSeedScore = client.getScore();
+    const rm0 = rSeedScore.measureMap[0]!.measureId;
+    const rm1 = rSeedScore.measureMap[1]!.measureId;
+    const rm2 = rSeedScore.measureMap[2]!.measureId;
+    const rm3 = rSeedScore.measureMap[3]!.measureId;
+    const repeatParityScript: ReplayScript = {
+      initialScore: rSeedScore,
+      ops: [
+        { op: "dispatch", command: { type: "SetBarline", measureId: rm3, barlineRight: "final" } },
+        { op: "dispatch", command: { type: "ToggleRepeat", measureId: rm0, side: "start" } },
+        { op: "dispatch", command: { type: "ToggleRepeat", measureId: rm1, side: "end", times: 3 } },
+        { op: "dispatch", command: { type: "ToggleRepeat", measureId: rm1, side: "end" } },
+        { op: "dispatch", command: { type: "ToggleRepeat", measureId: rm1, side: "end", times: 3 } },
+        { op: "dispatch", command: { type: "SetVolta", measureIds: [rm1, rm2], numbers: [1], text: "1.", openRight: false } },
+        { op: "dispatch", command: { type: "AppendMeasure", afterMeasureId: rm1 } },
+        { op: "dispatch", command: { type: "SetVolta", measureIds: [rm3], numbers: [2], text: "2.", openRight: true } },
+        { op: "dispatch", command: { type: "ClearVolta", measureId: rm1, wholeGroup: false } },
+        { op: "dispatch", command: { type: "ClearVolta", measureId: rm2, wholeGroup: true } },
+        { op: "undo" },
+        { op: "redo" },
+      ],
+    };
+
     for (const [name, script] of [
       ["Epic 1 C-Major Scale", { initialScore: base, ops: ep1CMajorOps } satisfies ReplayScript],
       ["Epic 2 Fixture #1 (Abide With Me SATB)", abideScript],
@@ -641,6 +666,7 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       ["Epic 3 Fixture #5 (Chords, 4-Voice & Partial Tie)", chordParityScript],
       ["Slice 3 Fixture #6 (Articulations, Fermatas & Ornaments)", exprParityScript],
       ["Slice 4 Fixture #7 (Grace Notes & Tuplets)", graceParityScript],
+      ["Slice 5 Fixture #8 (Repeats, Voltas & Barlines)", repeatParityScript],
     ] as const) {
       const cliOut = runReplayViaCli(cliBin, script);
       const wasmOut = runReplayViaWasm(client, script);
@@ -677,6 +703,26 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
     const m0 = client.getScore().measureMap[0]!.measureId;
     expect(client.dispatch({ type: "DeleteMeasure", measureId: m0 }).ok).toBe(true);
     expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
+    expect(client.undo().ok).toBe(true);
+    expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
+    expect(client.redo().ok).toBe(true);
+    expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
+
+    // Slice 5 delta-cache parity on SetBarline / ToggleRepeat / SetVolta / ClearVolta / Undo / Redo
+    client.newPreset("single-melody");
+    const rm0 = client.getScore().measureMap[0]!.measureId;
+    const rm1 = client.getScore().measureMap[1]!.measureId;
+    const rm2 = client.getScore().measureMap[2]!.measureId;
+    for (const cmd of [
+      { type: "SetBarline", measureId: rm2, barlineRight: "double" },
+      { type: "ToggleRepeat", measureId: rm0, side: "start" },
+      { type: "ToggleRepeat", measureId: rm1, side: "end", times: 3 },
+      { type: "SetVolta", measureIds: [rm1], numbers: [1], text: "1.", openRight: false },
+      { type: "ClearVolta", measureId: rm1, wholeGroup: true },
+    ] satisfies Command[]) {
+      expect(client.dispatch(cmd).ok).toBe(true);
+      expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
+    }
     expect(client.undo().ok).toBe(true);
     expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
     expect(client.redo().ok).toBe(true);
@@ -794,6 +840,14 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       encodeRehearsalLink(params?: string): string;
     };
 
+    const repeatedStepExpectations: Record<string, number> = {
+      "ensemble/verdi-la-donna-e-mobile.mxl": 70,
+      "chamber/mozart-k458-mvt2.mxl": 122,
+      "chamber/haydn-op74no1-mvt3.mxl": 208,
+      "chamber/schumann-op41no1-mvt2.mxl": 103,
+      "keyboard-vocal/joplin-maple-leaf-rag.mxl": 145,
+    };
+
     for (const relPath of [
       "choral/bach-bwv1.6.mxl",
       "choral/bach-bwv10.7.mxl",
@@ -803,6 +857,9 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       "ensemble/handel-lascia-chio-pianga.mxl",
       "keyboard-vocal/schumann-dichterliebe-no2.xml",
       "chamber/haydn-op74no1-mvt3.mxl",
+      "ensemble/verdi-la-donna-e-mobile.mxl",
+      "chamber/mozart-k458-mvt2.mxl",
+      "chamber/schumann-op41no1-mvt2.mxl",
     ] as const) {
       const mxlPath = path.join(CORPUS_DIR, relPath);
       const cliOut = runMxlImportViaCli(cliBin, mxlPath);
@@ -813,11 +870,15 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       if (!wasmRes.ok) continue;
 
       expect(wasmRes.warnings ?? [], `${relPath} warnings parity`).toEqual(cliOut.warnings);
+      const expectedSteps = repeatedStepExpectations[relPath];
       for (const w of wasmRes.warnings ?? []) {
         expect(w.code, `${relPath} forbidden warning`).not.toBe("WarnChordTruncated");
         expect(w.code, `${relPath} forbidden warning`).not.toBe("WarnExtraVoiceDropped");
         const wText = `${w.code} ${w.element} ${w.message}`;
         expect(wText, `${relPath} forbidden grace/tuplet warning`).not.toMatch(/grace|tuplet|time-modification/i);
+        if (expectedSteps !== undefined) {
+          expect(wText, `${relPath} forbidden repeat/ending warning`).not.toMatch(/repeat|ending|volta/i);
+        }
         if (relPath === "choral/bach-bwv10.7.mxl" || relPath === "ensemble/weber-concertino-clarinet.mxl") {
           expect(w.element, `${relPath} forbidden expression warning`).not.toMatch(/articulation|fermata|ornament/i);
         }
@@ -828,7 +889,14 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       const wasmPlaybackClean = core.compilePlayback(JSON.stringify({ humanize: false }));
       expect(wasmPlaybackHuman, `${relPath} humanized playback parity`).toBe(cliOut.playbackHuman);
       expect(wasmPlaybackClean, `${relPath} clean playback parity`).toBe(cliOut.playbackClean);
-      expect(() => ValidatedPlaybackPlan.fromDTO(JSON.parse(wasmPlaybackClean) as PlaybackPlan), `${relPath} ValidatedPlaybackPlan`).not.toThrow();
+      const parsedPlan = JSON.parse(wasmPlaybackClean) as PlaybackPlan;
+      const validated = ValidatedPlaybackPlan.fromDTO(parsedPlan);
+      if (expectedSteps !== undefined) {
+        expect(validated.measureSpans.length, `${relPath} unrolled measureSpans`).toBe(expectedSteps);
+        const midSec = validated.totalDurationSec * 0.5;
+        expect(() => validated.resolveFrameAt(midSec, 10000), `${relPath} resolveFrameAt`).not.toThrow();
+        expect(() => validated.resolveLoopWindow({ startMeasureIndex: 0, endMeasureIndex: expectedSteps - 1 }), `${relPath} resolveLoopWindow`).not.toThrow();
+      }
       expect(core.lint(), `${relPath} lint parity`).toBe(cliOut.lintJson);
       expect(core.exportMusicXml(), `${relPath} exportMusicXml parity`).toBe(cliOut.musicXml);
 

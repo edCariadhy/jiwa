@@ -1,5 +1,6 @@
 import type {
   ArticulationKind,
+  BarlineStyle,
   ClefKind,
   DynamicLevel,
   EnsemblePreset,
@@ -244,4 +245,29 @@ export type Command =
       readonly measureId: string;
       readonly voiceId: string;
       readonly groupId: string;
+    }
+  | {
+      readonly type: "SetBarline";
+      readonly measureId: string;
+      readonly barlineLeft?: BarlineStyle | "";
+      readonly barlineRight?: BarlineStyle | "";
+      readonly repeatTimes?: number;
+    }
+  | {
+      readonly type: "ToggleRepeat";
+      readonly measureId: string;
+      readonly side: "start" | "end";
+      readonly times?: number;
+    }
+  | {
+      readonly type: "SetVolta";
+      readonly measureIds: readonly string[];
+      readonly numbers: readonly number[];
+      readonly text?: string;
+      readonly openRight?: boolean;
+    }
+  | {
+      readonly type: "ClearVolta";
+      readonly measureId: string;
+      readonly wholeGroup?: boolean;
     };

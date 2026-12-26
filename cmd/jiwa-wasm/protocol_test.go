@@ -590,3 +590,119 @@ func TestWasmProtocolGraceNotesTupletsAndMxlCorpus(t *testing.T) {
 		}
 	}
 }
+
+func TestWasmProtocolRepeatsVoltasBarlinesAndMxlCorpus(t *testing.T) {
+	h := NewBridgeHandler()
+	snap := h.session.Snapshot()
+	m0 := string(snap.MeasureMap[0].MeasureID)
+	m1 := string(snap.MeasureMap[1].MeasureID)
+	m2 := string(snap.MeasureMap[2].MeasureID)
+	m3 := string(snap.MeasureMap[3].MeasureID)
+
+	// Invalid-target rejection leaves session byte-identical.
+	beforeRejectJSON := h.ExportJSON()
+	for _, badCmd := range []string{
+		`{"type":"SetBarline","measureId":"m_missing","barlineRight":"double"}`,
+		`{"type":"ToggleRepeat","measureId":"` + m0 + `","side":"start","times":3}`,
+		`{"type":"SetVolta","measureIds":["` + m0 + `","` + m2 + `"],"numbers":[1]}`,
+		`{"type":"ClearVolta","measureId":"m_missing","wholeGroup":true}`,
+	} {
+		raw := h.Dispatch(badCmd)
+		var resp DispatchResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+			t.Fatalf("unmarshal bad repeat/volta resp: %v (%s)", err, raw)
+		}
+		if resp.Ok || resp.Error == nil {
+			t.Fatalf("expected error for %s, got %s", badCmd, raw)
+		}
+		if got := h.ExportJSON(); got != beforeRejectJSON {
+			t.Fatalf("session mutated after rejected command %s", badCmd)
+		}
+	}
+
+	// SetBarline, ToggleRepeat (start, end with times:3), SetVolta (closed 1st + open 2nd), ClearVolta.
+	for _, cmd := range []string{
+		`{"type":"SetBarline","measureId":"` + m3 + `","barlineRight":"final"}`,
+		`{"type":"ToggleRepeat","measureId":"` + m0 + `","side":"start"}`,
+		`{"type":"ToggleRepeat","measureId":"` + m1 + `","side":"end","times":3}`,
+		`{"type":"SetVolta","measureIds":["` + m1 + `","` + m2 + `"],"numbers":[1],"text":"1.","openRight":false}`,
+		`{"type":"SetVolta","measureIds":["` + m3 + `"],"numbers":[2],"text":"2.","openRight":true}`,
+	} {
+		raw := h.Dispatch(cmd)
+		var resp DispatchResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil || !resp.Ok {
+			t.Fatalf("repeat/volta command failed: %s -> %s (%v)", cmd, raw, err)
+		}
+	}
+	afterSet := h.session.Snapshot()
+	if afterSet.MeasureMap[0].BarlineLeft != score.BarlineRepeatStart {
+		t.Fatalf("expected repeat-start on m0, got %+v", afterSet.MeasureMap[0].BarlineLeft)
+	}
+	if afterSet.MeasureMap[1].BarlineRight != score.BarlineRepeatEnd || afterSet.MeasureMap[1].RepeatTimes != 3 {
+		t.Fatalf("expected repeat-end x3 on m1, got barline=%+v times=%d", afterSet.MeasureMap[1].BarlineRight, afterSet.MeasureMap[1].RepeatTimes)
+	}
+	if afterSet.MeasureMap[1].Volta == nil || afterSet.MeasureMap[2].Volta == nil || afterSet.MeasureMap[1].Volta.GroupID != afterSet.MeasureMap[2].Volta.GroupID {
+		t.Fatalf("expected contiguous 2-bar volta 1 on m1..m2, got %+v / %+v", afterSet.MeasureMap[1].Volta, afterSet.MeasureMap[2].Volta)
+	}
+	if afterSet.MeasureMap[3].Volta == nil || !afterSet.MeasureMap[3].Volta.OpenRight {
+		t.Fatalf("expected open volta 2 on m3, got %+v", afterSet.MeasureMap[3].Volta)
+	}
+
+	// ClearVolta wholeGroup on m1 clears both m1 and m2 atomically; Undo/Redo restores byte-identically.
+	beforeClearJSON := h.ExportJSON()
+	clearRaw := h.Dispatch(`{"type":"ClearVolta","measureId":"` + m1 + `","wholeGroup":true}`)
+	if !strings.Contains(clearRaw, `"ok":true`) {
+		t.Fatalf("ClearVolta failed: %s", clearRaw)
+	}
+	afterClearJSON := h.ExportJSON()
+	cleared := h.session.Snapshot()
+	if cleared.MeasureMap[1].Volta != nil || cleared.MeasureMap[2].Volta != nil {
+		t.Fatalf("expected volta cleared on m1 and m2, got %+v / %+v", cleared.MeasureMap[1].Volta, cleared.MeasureMap[2].Volta)
+	}
+	if undoRaw := h.Undo(); !strings.Contains(undoRaw, `"ok":true`) {
+		t.Fatalf("Undo ClearVolta failed: %s", undoRaw)
+	}
+	if got := h.ExportJSON(); got != beforeClearJSON {
+		t.Fatalf("expected byte-identical JSON after Undo ClearVolta")
+	}
+	if redoRaw := h.Redo(); !strings.Contains(redoRaw, `"ok":true`) {
+		t.Fatalf("Redo ClearVolta failed: %s", redoRaw)
+	}
+	if got := h.ExportJSON(); got != afterClearJSON {
+		t.Fatalf("expected byte-identical JSON after Redo ClearVolta")
+	}
+
+	// Import Joplin (145 unrolled steps) & Schumann (103 unrolled steps) via ImportMusicXMLBytes.
+	cases := []struct {
+		rel       string
+		wantSteps int
+	}{
+		{rel: "testdata/corpus/keyboard-vocal/joplin-maple-leaf-rag.mxl", wantSteps: 145},
+		{rel: "testdata/corpus/chamber/schumann-op41no1-mvt2.mxl", wantSteps: 103},
+	}
+	for _, tc := range cases {
+		data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(tc.rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.rel, err)
+		}
+		raw := h.ImportMusicXMLBytes(data)
+		var resp DispatchResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil || !resp.Ok || resp.FullScore == nil {
+			t.Fatalf("ImportMusicXMLBytes(%s) failed: err=%v ok=%v", tc.rel, err, resp.Ok)
+		}
+		for _, w := range resp.Warnings {
+			lower := strings.ToLower(string(w.Code) + " " + w.Message)
+			if strings.Contains(lower, "repeat") || strings.Contains(lower, "ending") || strings.Contains(lower, "volta") {
+				t.Fatalf("%s emitted forbidden repeat/ending warning %s: %s", tc.rel, w.Code, w.Message)
+			}
+		}
+		pbRaw := h.CompilePlayback(`{"humanize":false}`)
+		var plan playback.Plan
+		if err := json.Unmarshal([]byte(pbRaw), &plan); err != nil {
+			t.Fatalf("unmarshal CompilePlayback(%s): %v", tc.rel, err)
+		}
+		if len(plan.MeasureSpans) != tc.wantSteps {
+			t.Fatalf("%s unrolled measureSpans=%d, want %d", tc.rel, len(plan.MeasureSpans), tc.wantSteps)
+		}
+	}
+}

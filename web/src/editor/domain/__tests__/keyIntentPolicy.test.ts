@@ -231,4 +231,63 @@ describe("KeyIntentPolicy (4-scope collision-free keymap)", () => {
     expect(KeyIntentPolicy.resolve(key("/"), REHEARSE_CANVAS)).toMatchObject({ type: "RejectedInRehearse" });
     expect(KeyIntentPolicy.resolve(key("y"), REHEARSE_CANVAS)).toMatchObject({ type: "RejectedInRehearse" });
   });
+
+  it("F-12A/F-12N1: maps collision-free repeat/volta/barline shortcuts ({, }, ;, ', Shift+L) without clobbering [, ], \", L, or Alt+*", () => {
+    expect(KeyIntentPolicy.resolve(key("{", { code: "BracketLeft", shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleRepeat",
+      side: "start",
+    });
+    expect(KeyIntentPolicy.resolve(key("}", { code: "BracketRight", shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleRepeat",
+      side: "end",
+    });
+    expect(KeyIntentPolicy.resolve(key(";", { code: "Semicolon" }), ARRANGE_CANVAS)).toEqual({
+      type: "CycleVolta",
+    });
+    expect(KeyIntentPolicy.resolve(key("'", { code: "Quote" }), ARRANGE_CANVAS)).toEqual({
+      type: "CycleBarline",
+    });
+    expect(KeyIntentPolicy.resolve(key("L", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ClearVolta",
+      wholeGroup: true,
+    });
+
+    // Preserved bindings: [, ], UK Shift+2 ("), Arrange L, Rehearse L
+    expect(KeyIntentPolicy.resolve(key("[", { code: "BracketLeft" }), ARRANGE_CANVAS)).toEqual({
+      type: "ApplyVoicing",
+      kind: "spread-close",
+    });
+    expect(KeyIntentPolicy.resolve(key("]", { code: "BracketRight" }), ARRANGE_CANVAS)).toEqual({
+      type: "ApplyVoicing",
+      kind: "spread-open",
+    });
+    expect(KeyIntentPolicy.resolve(key('"', { code: "Quote", shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "AddChordInterval",
+      interval: 2,
+    });
+    expect(KeyIntentPolicy.resolve(key("l"), ARRANGE_CANVAS)).toEqual({
+      type: "OpenFocusScope",
+      scope: "MiniDslStrip",
+      stripMode: "lyric",
+    });
+    expect(KeyIntentPolicy.resolve(key("l"), REHEARSE_CANVAS)).toEqual({
+      type: "ToggleLoopBracket",
+    });
+
+    // Alt+* rejected globally
+    for (const k of ["{", "}", ";", "'", "L"]) {
+      expect(KeyIntentPolicy.resolve(key(k, { altKey: true, shiftKey: k === "L" }), ARRANGE_CANVAS)).toBeNull();
+    }
+
+    // Non-Canvas isolation & Rehearse rejection
+    const dslCtx: KeyIntentContext = { ...ARRANGE_CANVAS, focusScope: "MiniDslStrip" };
+    for (const k of ["{", "}", ";", "'"]) {
+      expect(KeyIntentPolicy.resolve(key(k), dslCtx)).toBeNull();
+      expect(KeyIntentPolicy.resolve(key(k), REHEARSE_CANVAS)).toMatchObject({ type: "RejectedInRehearse" });
+    }
+    expect(KeyIntentPolicy.resolve(key("L", { shiftKey: true }), dslCtx)).toBeNull();
+    expect(KeyIntentPolicy.resolve(key("L", { shiftKey: true }), REHEARSE_CANVAS)).toMatchObject({
+      type: "RejectedInRehearse",
+    });
+  });
 });

@@ -229,4 +229,27 @@ describe("EditorShell Integration (EUI-8)", () => {
 
     shell.dispose();
   });
+
+  it("F-12A/F-12N2: forwards repeat/volta/barline commands through EditorShell and ignores empty ClearVolta", async () => {
+    const root = document.createElement("div");
+    const { shell, core } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    // ClearVolta on measure with no volta is a polite no-op (zero dispatch)
+    shell.dispatch({ type: "ClearVolta", wholeGroup: true });
+    expect(core.dispatched.some((c) => c.type === "ClearVolta")).toBe(false);
+
+    shell.dispatch({ type: "ToggleRepeat", side: "start" });
+    shell.dispatch({ type: "ToggleRepeat", side: "end" });
+    shell.dispatch({ type: "CycleVolta" });
+    shell.dispatch({ type: "CycleBarline" });
+
+    expect(core.dispatched.some((c) => c.type === "ToggleRepeat" && c.side === "start")).toBe(true);
+    expect(core.dispatched.some((c) => c.type === "ToggleRepeat" && c.side === "end")).toBe(true);
+    expect(core.dispatched.some((c) => c.type === "SetVolta")).toBe(true);
+    expect(core.dispatched.some((c) => c.type === "SetBarline")).toBe(true);
+
+    shell.dispose();
+  });
 });

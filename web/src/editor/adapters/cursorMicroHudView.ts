@@ -3,6 +3,7 @@ import { ChordVoicePolicy } from "../domain/chordVoicePolicy";
 import { CursorPosition, getRootTimeSignature } from "../domain/cursor";
 import { ExpressionBadgeSpec, ExpressionPolicy } from "../domain/expressionPolicy";
 import { GraceTupletBadgeSpec } from "../domain/graceTupletPolicy";
+import { RepeatVoltaBadgeSpec, RepeatVoltaPolicy } from "../domain/repeatVoltaPolicy";
 
 /**
  * ~28px Contextual Cursor Micro-HUD Pill (Arrange posture only).
@@ -50,7 +51,13 @@ export class CursorMicroHudView {
     );
     const exprTokens = ExpressionBadgeSpec.fromEvent(hudEv).tokens();
     const graceTupletTokens = GraceTupletBadgeSpec.fromEvent(hudEv).tokens();
-    const badgeText = [...exprTokens, ...graceTupletTokens].join(", ");
+    const activeMeta = RepeatVoltaPolicy.resolveActiveMeasureMeta(
+      snap.score,
+      snap.cursor,
+      snap.selection,
+    );
+    const repeatVoltaTokens = RepeatVoltaBadgeSpec.fromMeasureMeta(activeMeta).tokens();
+    const badgeText = [...exprTokens, ...graceTupletTokens, ...repeatVoltaTokens].join(", ");
     const exprSuffix = badgeText ? ` · ${badgeText}` : "";
     this.root.textContent = `${part?.name ?? "Part"} · ${voiceLabel} · ${durLabel} · ${modeLabel}${exprSuffix}${pedal}`;
   }

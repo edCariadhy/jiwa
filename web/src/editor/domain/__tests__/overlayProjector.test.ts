@@ -302,4 +302,101 @@ describe("OverlayProjector & SpatialHitTestIndex", () => {
     const model = OverlayProjector.project(session.snapshot(), renderedWithGrace, null)[0]!;
     expect(model.shadowStems.map((s) => s.x)).toEqual([110, 90]);
   });
+
+  it("WR-4: matches repeated playheadSpans occurrence by frame.timeSec and clamps endX across volta-skip boundaries", () => {
+    const base = makeRendered();
+    // m1 has e_s1 (anchorX 110) followed by e_v1 (anchorX 200) on pass 1, and e_s1 followed by m2/e_v2 (anchorX 420) on pass 2.
+    const rendered: RenderedScore = {
+      ...base,
+      events: new Map([
+        ...base.events,
+        [
+          "e_v1",
+          {
+            eventId: "e_v1",
+            partId: "p_s",
+            staffId: "s_s",
+            voiceId: "v_s1",
+            measureId: "m1",
+            staffN: 1,
+            layerN: 1,
+            pageIndex: 0,
+            systemIndex: 0,
+            bbox: { x: 190, y: 40, width: 20, height: 30 },
+            anchorX: 200,
+            noteheadCenterY: 52,
+            staffTop: 40,
+            staffBottom: 80,
+          },
+        ],
+        [
+          "e_v2",
+          {
+            eventId: "e_v2",
+            partId: "p_s",
+            staffId: "s_s",
+            voiceId: "v_s1",
+            measureId: "m2",
+            staffN: 1,
+            layerN: 1,
+            pageIndex: 0,
+            systemIndex: 0,
+            bbox: { x: 410, y: 40, width: 20, height: 30 },
+            anchorX: 420,
+            noteheadCenterY: 52,
+            staffTop: 40,
+            staffBottom: 80,
+          },
+        ],
+      ]),
+    };
+    const plan: PlaybackPlan = {
+      scoreRevision: 2,
+      tempoBpm: 120,
+      totalDurationBeat: { num: 2, den: 1 },
+      totalDurationSec: 4.0,
+      events: [],
+      measureSpans: [],
+      playheadSpans: [
+        // Pass 1: e_s1 [0..1] -> e_v1 (same measure m1) [1..2]
+        { eventId: "e_s1", partId: "p_s", staffId: "s_s", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 2 }, startSec: 0, durationSec: 1 },
+        { eventId: "e_v1", partId: "p_s", staffId: "s_s", measureId: "m1", startBeat: { num: 1, den: 2 }, durationBeat: { num: 1, den: 2 }, startSec: 1, durationSec: 1 },
+        // Pass 2: e_s1 [2..3] -> e_v2 (different measure m2, skipping volta 1) [3..4]
+        { eventId: "e_s1", partId: "p_s", staffId: "s_s", measureId: "m1", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 2 }, startSec: 2, durationSec: 1 },
+        { eventId: "e_v2", partId: "p_s", staffId: "s_s", measureId: "m2", startBeat: { num: 3, den: 2 }, durationBeat: { num: 1, den: 2 }, startSec: 3, durationSec: 1 },
+      ],
+    };
+
+    // Pass 1 at t=0.5 interpolates from 110 toward e_v1 (200) -> 155
+    const pass1 = PlayheadInterpolationStrategy.project(
+      {
+        timeSec: 0.5,
+        effectiveRateBps: 10000,
+        activeMeasureId: "m1",
+        activeEventIdsByStaff: { s_s: "e_s1" },
+        progressInMeasure: 0.25,
+        activeEventId: "e_s1",
+        progressInEvent: 0.5,
+      },
+      rendered,
+      plan,
+    )!;
+    expect(pass1.x).toBe(155);
+
+    // Pass 2 at t=2.5 matches second e_s1 span; nextSpan is in m2, so endX clamps to m1 contentEndX (350) -> 230
+    const pass2 = PlayheadInterpolationStrategy.project(
+      {
+        timeSec: 2.5,
+        effectiveRateBps: 10000,
+        activeMeasureId: "m1",
+        activeEventIdsByStaff: { s_s: "e_s1" },
+        progressInMeasure: 0.25,
+        activeEventId: "e_s1",
+        progressInEvent: 0.5,
+      },
+      rendered,
+      plan,
+    )!;
+    expect(pass2.x).toBe(230);
+  });
 });

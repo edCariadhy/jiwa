@@ -8,6 +8,7 @@ import { DurationSelection } from "./durationSelection";
 import type { EditorEffect } from "./effects";
 import { ExpressionPolicy } from "./expressionPolicy";
 import { GraceTupletPolicy } from "./graceTupletPolicy";
+import { RepeatVoltaPolicy } from "./repeatVoltaPolicy";
 import { RehearsalState } from "./rehearsalState";
 import { Selection2D } from "./selection2d";
 import { ShadowRhythmPolicy } from "./shadowRhythm";
@@ -289,6 +290,12 @@ export class EditorSession {
         if (!cmd) return this.commit(next, [{ type: "AnnouncePolite", message: GraceTupletPolicy.rejectionMessage(action) }]);
         next = this.stopIfPaused(next, effects);
         return this.commit(next, [...effects, { type: "DispatchCommand", origin: "grace-tuplet", command: cmd }]);
+      }
+      case "ToggleRepeat": case "CycleVolta": case "SetVolta": case "CycleBarline": case "SetBarline": case "ClearVolta": {
+        const cmd = score ? RepeatVoltaPolicy.buildCommand(action, score, next.cursor, next.selection) : null;
+        if (!cmd) return this.commit(next, [{ type: "AnnouncePolite", message: RepeatVoltaPolicy.rejectionMessage(action) }]);
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: cmd }]);
       }
       case "SetAccidental": {
         const evId = next.selection?.primaryEventId ?? next.lastEnteredEventId ?? (score ? next.cursor.resolveEventAt(score)?.event.eventId : undefined);

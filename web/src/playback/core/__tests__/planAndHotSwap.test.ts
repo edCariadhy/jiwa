@@ -654,4 +654,105 @@ describe("HotSwapReconciler & LookaheadWindowPolicy", () => {
     };
     expect(() => ValidatedPlaybackPlan.fromDTO(unsortedGracePlan)).toThrowError(PlaybackDomainError);
   });
+
+  it("F-11B/F-11N1: validates repeated measureId/eventId across passes and rejects non-sequential measureIndex", () => {
+    // 2 written bars repeated: m_1 (pass 1, step 0) -> m_2 (step 1) -> m_1 (pass 2, step 2) -> m_2 (step 3)
+    const barSec = 2.0;
+    const repeatedPlan: PlaybackPlan = {
+      scoreRevision: 15,
+      tempoBpm: 120,
+      totalDurationBeat: { num: 4, den: 1 },
+      totalDurationSec: barSec * 4,
+      measureSpans: [0, 1, 2, 3].map((stepIdx) => {
+        const writtenIdx = stepIdx % 2;
+        return {
+          measureId: writtenIdx === 0 ? "m_1" : "m_2",
+          measureIndex: stepIdx,
+          measureNumber: writtenIdx + 1,
+          startBeat: { num: stepIdx, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: stepIdx * barSec,
+          durationSec: barSec,
+          beatDurationSec: 0.5,
+        };
+      }),
+      playheadSpans: [0, 1, 2, 3].map((stepIdx) => {
+        const writtenIdx = stepIdx % 2;
+        return {
+          eventId: writtenIdx === 0 ? "e_1" : "e_2",
+          partId: "p_1",
+          staffId: "s_1",
+          measureId: writtenIdx === 0 ? "m_1" : "m_2",
+          startBeat: { num: stepIdx, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: stepIdx * barSec,
+          durationSec: barSec,
+        };
+      }),
+      events: [0, 1, 2, 3].map((stepIdx) => {
+        const writtenIdx = stepIdx % 2;
+        return {
+          eventId: writtenIdx === 0 ? "e_1" : "e_2",
+          partId: "p_1",
+          staffId: "s_1",
+          voiceSlot: 0 as const,
+          measureId: writtenIdx === 0 ? "m_1" : "m_2",
+          instrument: "piano" as const,
+          startBeat: { num: stepIdx, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: stepIdx * barSec,
+          durationSec: barSec,
+          timingOffsetUs: 0,
+          midiPitch: writtenIdx === 0 ? 60 : 64,
+          velocity: 84,
+          endVelocity: 84,
+        };
+      }),
+    };
+
+    const validated = ValidatedPlaybackPlan.fromDTO(repeatedPlan);
+    expect(validated.measureSpans).toHaveLength(4);
+    expect(validated.resolveFrameAt(0.5, 10000).frame.activeMeasureId).toBe("m_1");
+    expect(validated.resolveFrameAt(4.5, 10000).frame.activeMeasureId).toBe("m_1");
+    expect(validated.resolveFrameAt(4.5, 10000).frame.activeEventId).toBe("e_1");
+
+    const loop = validated.resolveLoopWindow({ startMeasureIndex: 0, endMeasureIndex: 3 });
+    expect(loop.durationSec()).toBeCloseTo(barSec * 4, 6);
+
+    const ledger = SustainingVoiceLedger.empty().record([
+      {
+        voiceId: "v_pass1",
+        eventId: "e_1",
+        partId: "p_1",
+        staffId: "s_1",
+        voiceSlot: 0,
+        instrument: "piano",
+        midiPitch: 60,
+        startSongSec: 0,
+        endSongSec: 2.0,
+        audioStartSec: 10.0,
+        audioEndSec: 12.0,
+      },
+    ]);
+    const rec = DEFAULT_HOT_SWAP_RECONCILER.reconcile(ledger, validated, 0.5, 0.5, 10.5, false);
+    expect(rec.keepIds.has("v_pass1")).toBe(true);
+    expect(rec.fadeOutIds).toEqual([]);
+
+    // F-11N1 (kills M-17, M-22): non-sequential measureIndex must throw ErrInvalidPlaybackPlan
+    const badIndexPlan: PlaybackPlan = {
+      ...repeatedPlan,
+      measureSpans: [
+        repeatedPlan.measureSpans[0]!,
+        { ...repeatedPlan.measureSpans[1]!, measureIndex: 0 },
+        repeatedPlan.measureSpans[2]!,
+        repeatedPlan.measureSpans[3]!,
+      ],
+    };
+    expect(() => ValidatedPlaybackPlan.fromDTO(badIndexPlan)).toThrowError(PlaybackDomainError);
+    try {
+      ValidatedPlaybackPlan.fromDTO(badIndexPlan);
+    } catch (err) {
+      expect((err as PlaybackDomainError).code).toBe("ErrInvalidPlaybackPlan");
+    }
+  });
 });

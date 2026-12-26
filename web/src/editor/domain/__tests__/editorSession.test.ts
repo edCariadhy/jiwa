@@ -599,4 +599,38 @@ describe("EditorSession Aggregate Root Reducer", () => {
       command: { type: "ToggleGraceSlash", eventId: "e_g1" },
     });
   });
+
+  it("F-12A/F-12N2: delegates repeat/volta/barline actions to RepeatVoltaPolicy and politely no-ops empty ClearVolta", () => {
+    const session = EditorSessionFactory.createBooting();
+    const score = makeScore();
+    session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+
+    // ClearVolta on measure without volta emits polite announcement, zero DispatchCommand
+    const emptyClear = session.applyAction({ type: "ClearVolta", wholeGroup: true });
+    expect(emptyClear.effects.some((e) => e.type === "DispatchCommand")).toBe(false);
+    expect(emptyClear.effects).toEqual([
+      { type: "AnnouncePolite", message: "No volta ending on the active measure." },
+    ]);
+
+    const repStart = session.applyAction({ type: "ToggleRepeat", side: "start" });
+    expect(repStart.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "ToggleRepeat", measureId: "m1", side: "start" },
+    });
+
+    const cycleBar = session.applyAction({ type: "CycleBarline" });
+    expect(cycleBar.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "SetBarline", measureId: "m1", barlineRight: "double" },
+    });
+
+    const cycleVolta = session.applyAction({ type: "CycleVolta" });
+    expect(cycleVolta.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "SetVolta", measureIds: ["m1"], numbers: [1], openRight: false },
+    });
+  });
 });

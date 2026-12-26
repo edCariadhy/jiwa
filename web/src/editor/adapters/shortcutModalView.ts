@@ -14,6 +14,8 @@ const SHORTCUTS: readonly [string, string][] = [
   ["Shift+R / O / Shift+O", "Trill / Turn / Mordent"],
   ["/ / P / Shift+N", "Insert Acciaccatura / Appoggiatura / Toggle Grace Slash"],
   ["Y / Shift+Y", "Apply Triplet (3:2) / Remove Tuplet"],
+  ["{ / }", "Toggle Repeat Start (|:) / Repeat End (:|)"],
+  ["; / ' / Shift+L", "Cycle Volta (1./2.) / Cycle Barline (||, |]) / Clear Volta"],
   ["I / Shift+I", "Invert voicing up / down (Soprano locked)"],
   ["[ / ]", "Close / Open Drop-2 spread"],
   ["Shift+P", "Toggle Bass Pedal Lock"],
