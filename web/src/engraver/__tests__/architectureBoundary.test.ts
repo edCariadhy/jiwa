@@ -29,7 +29,7 @@ function stripCommentsAndStrings(src: string): string {
 describe("Engraver Architecture Boundary & Ratchet Audit", () => {
   it("keeps web/src/engraver/core/** free of adapters, verovio, sibling domains, and DOM APIs and <= 500 LOC per file", () => {
     const coreFiles = listTsFiles(CORE_DIR);
-    expect(coreFiles.length).toBeGreaterThanOrEqual(17);
+    expect(coreFiles.length).toBeGreaterThanOrEqual(18);
 
     const forbiddenCoreCodeTokens = [
       /\bwindow\b/,
@@ -125,5 +125,11 @@ describe("Engraver Architecture Boundary & Ratchet Audit", () => {
     expect(meiSrc).toContain('grace="acc"');
     expect(meiSrc).toContain('grace="unacc"');
     expect(meiSrc).toContain("<tuplet");
+    expect(meiSrc).toContain("rptstart");
+    expect(meiSrc).toContain("rptend");
+    expect(meiSrc).toContain("rptboth");
+    expect(meiSrc).toContain('"dbl"');
+    expect(meiSrc).toContain('"end"');
+    expect(meiSrc).toContain("<ending");
   });
 });
