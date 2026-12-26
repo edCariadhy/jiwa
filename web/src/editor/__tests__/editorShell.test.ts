@@ -194,4 +194,21 @@ describe("EditorShell Integration (EUI-8)", () => {
 
     shell.dispose();
   });
+
+  it("F-12A/B: forwards expression commands through EditorShell to CommandDispatcherPort", async () => {
+    const root = document.createElement("div");
+    const { shell, core } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    shell.dispatch({ type: "ToggleArticulation", articulation: "staccato" });
+    shell.dispatch({ type: "ToggleFermata" });
+    shell.dispatch({ type: "ToggleOrnament", ornament: "trill" });
+
+    expect(core.dispatched.some((c) => c.type === "ToggleArticulation")).toBe(true);
+    expect(core.dispatched.some((c) => c.type === "SetFermata")).toBe(true);
+    expect(core.dispatched.some((c) => c.type === "ToggleOrnament")).toBe(true);
+
+    shell.dispose();
+  });
 });

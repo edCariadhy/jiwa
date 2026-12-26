@@ -200,6 +200,16 @@ export class KeyIntentPolicy {
     if (upper === "V") return ev.shiftKey ? { type: "AddVoice" } : { type: "CycleVoiceSlot" };
     if (upper === "T" && !ev.shiftKey) return { type: "ToggleTie" };
     if (upper === "S" && !ev.shiftKey) return { type: "ToggleSlur" };
+    if (upper === "S" && ev.shiftKey) return { type: "ToggleArticulation", articulation: "staccato" };
+    if (upper === "U") {
+      return { type: "ToggleArticulation", articulation: ev.shiftKey ? "marcato" : "accent" };
+    }
+    if (upper === "T" && ev.shiftKey) return { type: "ToggleArticulation", articulation: "tenuto" };
+    if (upper === "H" && !ev.shiftKey) return { type: "ToggleFermata" };
+    if (upper === "R" && ev.shiftKey) return { type: "ToggleOrnament", ornament: "trill" };
+    if (upper === "O") {
+      return { type: "ToggleOrnament", ornament: ev.shiftKey ? "mordent" : "turn" };
+    }
     if (ev.key === "<") return { type: "AddHairpin", direction: "cresc" };
     if (ev.key === ">") return { type: "AddHairpin", direction: "dim" };
     if (upper === "I") {

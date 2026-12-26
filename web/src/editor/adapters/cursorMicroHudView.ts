@@ -1,6 +1,7 @@
 import type { EditorSnapshot } from "../domain/actions";
 import { ChordVoicePolicy } from "../domain/chordVoicePolicy";
 import { CursorPosition, getRootTimeSignature } from "../domain/cursor";
+import { ExpressionBadgeSpec, ExpressionPolicy } from "../domain/expressionPolicy";
 
 /**
  * ~28px Contextual Cursor Micro-HUD Pill (Arrange posture only).
@@ -40,6 +41,14 @@ export class CursorMicroHudView {
               : `Select (${snap.selection?.kind ?? "event"})`
             : "Note Entry";
     const pedal = snap.pedalLock ? " | PedalLock" : "";
-    this.root.textContent = `${part?.name ?? "Part"} · ${voiceLabel} · ${durLabel} · ${modeLabel}${pedal}`;
+    const hudEv = ExpressionPolicy.resolveHudEvent(
+      snap.score,
+      snap.cursor,
+      snap.selection,
+      snap.lastEnteredEventId,
+    );
+    const exprText = ExpressionBadgeSpec.fromEvent(hudEv).format();
+    const exprSuffix = exprText ? ` · ${exprText}` : "";
+    this.root.textContent = `${part?.name ?? "Part"} · ${voiceLabel} · ${durLabel} · ${modeLabel}${exprSuffix}${pedal}`;
   }
 }
