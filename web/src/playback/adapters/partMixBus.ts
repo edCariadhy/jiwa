@@ -1,4 +1,4 @@
-import { StagePositionVO, getFormantBankSpec } from "../core/mixAndStage";
+import { StagePositionVO, getFormantBankSpec, isVocalRole } from "../core/mixAndStage";
 import type {
   PartMixBusPort,
   PartMixTarget,
@@ -57,6 +57,7 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
   }
 
   ensurePartBus(partId: string, role: PlaybackPartRole): void {
+    const vocal = isVocalRole(role);
     const existingTel = this.telemetry.get(partId);
     if (!existingTel) {
       const stage = StagePositionVO.defaultForRole(role).toAcousticParams();
@@ -64,11 +65,18 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
         partId,
         role,
         partMixGain: 1.0,
-        vocalSendGain: role === "piano" ? 0.0 : 1.0,
-        pianoSendGain: role === "piano" ? 1.0 : 0.0,
+        vocalSendGain: vocal ? 1.0 : 0.0,
+        pianoSendGain: vocal ? 0.0 : 1.0,
         pan: stage.pan,
         depthGainLinear: stage.depthGainLinear,
         lpfHz: stage.lpfHz,
+      });
+    } else if (existingTel.role !== role) {
+      this.telemetry.set(partId, {
+        ...existingTel,
+        role,
+        vocalSendGain: vocal ? 1.0 : 0.0,
+        pianoSendGain: vocal ? 0.0 : 1.0,
       });
     }
 
@@ -77,7 +85,9 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
 
     const existingNodes = this.buses.get(partId);
     if (existingNodes && this.masterCtx === ctx) {
-      return;
+      if (existingNodes.role === role) return;
+      this.disconnectBusNodes(existingNodes);
+      this.buses.delete(partId);
     }
 
     const master = this.ensureMasterBus(ctx);
@@ -106,22 +116,24 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
       panner.pan.setValueAtTime(tel.pan, ctx.currentTime);
     }
 
-    // 3-band parallel vocal formant bank (F1/F2/F3 tuned per S/A/T/B role)
+    // 3-band parallel vocal formant bank (allocated solely for vocal roles)
     const formantNodes: AudioNode[] = [];
-    const spec = getFormantBankSpec(role);
-    for (const band of spec.bands) {
-      const bp = ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.setValueAtTime(band.frequencyHz, ctx.currentTime);
-      bp.Q.setValueAtTime(band.q, ctx.currentTime);
+    if (vocal) {
+      const spec = getFormantBankSpec(role);
+      for (const band of spec.bands) {
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(band.frequencyHz, ctx.currentTime);
+        bp.Q.setValueAtTime(band.q, ctx.currentTime);
 
-      const bandGain = ctx.createGain();
-      bandGain.gain.setValueAtTime(band.gainLinear, ctx.currentTime);
+        const bandGain = ctx.createGain();
+        bandGain.gain.setValueAtTime(band.gainLinear, ctx.currentTime);
 
-      vocalInput.connect(bp);
-      bp.connect(bandGain);
-      bandGain.connect(partMixGain);
-      formantNodes.push(bp, bandGain);
+        vocalInput.connect(bp);
+        bp.connect(bandGain);
+        bandGain.connect(partMixGain);
+        formantNodes.push(bp, bandGain);
+      }
     }
 
     pianoInput.connect(partMixGain);
@@ -209,19 +221,23 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
     return this.ensureMasterBus(ctx);
   }
 
+  private disconnectBusNodes(nodes: PartBusNodes): void {
+    try {
+      nodes.pianoInput.disconnect();
+      nodes.vocalInput.disconnect();
+      for (const fn of nodes.formantNodes) fn.disconnect();
+      nodes.partMixGain.disconnect();
+      nodes.depthLpf.disconnect();
+      nodes.depthGain.disconnect();
+      nodes.panner?.disconnect();
+    } catch {
+      // Ignore teardown disconnect errors.
+    }
+  }
+
   dispose(): void {
     for (const nodes of this.buses.values()) {
-      try {
-        nodes.pianoInput.disconnect();
-        nodes.vocalInput.disconnect();
-        for (const fn of nodes.formantNodes) fn.disconnect();
-        nodes.partMixGain.disconnect();
-        nodes.depthLpf.disconnect();
-        nodes.depthGain.disconnect();
-        nodes.panner?.disconnect();
-      } catch {
-        // Ignore teardown disconnect errors.
-      }
+      this.disconnectBusNodes(nodes);
     }
     this.buses.clear();
     try {

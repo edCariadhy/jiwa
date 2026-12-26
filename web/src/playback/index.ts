@@ -21,7 +21,7 @@ export {
   type RequiredAudioZones,
 } from "./core/audioCatalog";
 export { PlaybackDomainError, type PlaybackErrorCode } from "./core/errors";
-export { StagePositionVO, type PartProfile } from "./core/mixAndStage";
+export { StagePositionVO, isVocalRole, type PartProfile } from "./core/mixAndStage";
 export { LoopWindow, TempoTrainerState } from "./core/tempoAndLoop";
 export { ValidatedPlaybackPlan } from "./core/validatedPlan";
 export { WebAudioPlayer, type WebAudioPlayerDeps } from "./webAudioPlayer";

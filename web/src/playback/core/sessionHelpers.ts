@@ -1,4 +1,5 @@
 import type { MixState } from "../../contracts/playback";
+import type { PlaybackPartRole } from "../ports";
 import type { AudioZoneCatalog } from "./audioCatalog";
 import type { PlaybackEffect } from "./effects";
 import { PlaybackDomainError } from "./errors";
@@ -312,7 +313,7 @@ export function prepareLoopWrapData(params: {
 
 export function buildAuditionCommands(
   pitches: readonly number[],
-  partRole: "soprano" | "alto" | "tenor" | "bass" | "piano" | "melody",
+  partRole: PlaybackPartRole,
   catalog: AudioZoneCatalog
 ): PlaybackEffect[] {
   if (!Array.isArray(pitches)) {

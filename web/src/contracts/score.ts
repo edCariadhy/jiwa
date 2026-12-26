@@ -13,8 +13,31 @@ export interface Pitch {
 }
 
 export type ClefKind = "treble" | "treble-8vb" | "alto" | "tenor" | "bass";
-export type PartRole = "soprano" | "alto" | "tenor" | "bass" | "piano" | "melody";
-export type EnsemblePreset = "satb-choir" | "satb-piano" | "single-melody";
+export type PartRole =
+  | "soprano"
+  | "alto"
+  | "tenor"
+  | "bass"
+  | "piano"
+  | "melody"
+  | "violin"
+  | "viola"
+  | "cello"
+  | "clarinet"
+  | "horn"
+  | "organ";
+export type EnsemblePreset =
+  | "satb-choir"
+  | "satb-piano"
+  | "single-melody"
+  | "string-quartet"
+  | "clarinet-piano";
+
+export interface PartTranspositionDTO {
+  readonly diatonic?: number;
+  readonly chromatic?: number;
+  readonly octaveChange?: number;
+}
 export type SyllabicKind = "single" | "begin" | "middle" | "end";
 export type DynamicLevel = "pp" | "p" | "mp" | "mf" | "f" | "ff";
 export type HairpinDirection = "cresc" | "dim";
@@ -144,6 +167,7 @@ export interface PartDTO {
   readonly name: string;
   readonly shortName: string;
   readonly role: PartRole;
+  readonly transpose?: PartTranspositionDTO;
   readonly staves: readonly StaffDTO[];
 }
 

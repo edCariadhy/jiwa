@@ -1429,4 +1429,223 @@ describe("MeiSerializer", () => {
     // BarAccidentalState reset to D major (2s) so F#4 in m3 emits accid.ges="s"
     expect(xml).toContain('<note xml:id="e2" pname="f" oct="4" dur="2" dots="1" accid.ges="s"/>');
   });
+
+  it("emits two-mode <scoreDef>, per-staff written BarAccidentalState, trans.diat/trans.semi, and chamber <staffGrp> (EMP3 / FIX-AC8-02..03)", () => {
+    // 1) Mixed Bb Clarinet + braced Piano in Concert Eb (-3) -> mid-score change to Concert Bb (-2) (inside <ending> too!)
+    const mixedMap: MeasureMetaDTO[] = [
+      {
+        measureId: "m1",
+        index: 0,
+        timeSignature: { beats: 4, beatType: 4 },
+        keySignature: { fifths: -3, mode: "major" },
+      },
+      {
+        measureId: "m2",
+        index: 1,
+        keySignature: { fifths: -2, mode: "major" },
+        volta: { groupId: "v1", numbers: [1], openRight: false },
+      },
+      {
+        measureId: "m3",
+        index: 2,
+        timeSignature: { beats: 3, beatType: 4 },
+        keySignature: { fifths: 0, mode: "major" },
+        volta: { groupId: "v1", numbers: [1], openRight: false },
+      },
+    ];
+
+    const mixedScore: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 50,
+      metadata: { title: "Weber Mixed", composer: "Weber" },
+      measureMap: mixedMap,
+      parts: [
+        {
+          partId: "p_cl",
+          name: "Bb Clarinet",
+          shortName: "Cl",
+          role: "clarinet",
+          transpose: { diatonic: -1, chromatic: -2, octaveChange: 0 },
+          staves: [
+            {
+              staffId: "s_cl",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m1",
+                  voices: [
+                    {
+                      voiceId: "v_cl_1",
+                      events: [
+                        // Written F major (1f): E4 and A4 natural emit NO accid="n"; Bb4 emits accid.ges="f"
+                        { eventId: "cl_e4", kind: "note", duration: { num: 1, den: 4 }, pitch: { step: "E", alter: 0, octave: 4 } },
+                        { eventId: "cl_a4", kind: "note", duration: { num: 1, den: 4 }, pitch: { step: "A", alter: 0, octave: 4 } },
+                        { eventId: "cl_bb4", kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "B", alter: -1, octave: 4 } },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  measureId: "m2",
+                  voices: [
+                    {
+                      voiceId: "v_cl_2",
+                      events: [
+                        // Written C major (0): B4 natural emits NO accid="n"
+                        { eventId: "cl_m2_b4", kind: "note", duration: { num: 1, den: 1 }, pitch: { step: "B", alter: 0, octave: 4 } },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  measureId: "m3",
+                  voices: [
+                    {
+                      voiceId: "v_cl_3",
+                      events: [
+                        // Written D major (2s): F#4 emits accid.ges="s"
+                        { eventId: "cl_m3_fs4", kind: "note", duration: { num: 3, den: 4 }, pitch: { step: "F", alter: 1, octave: 4 } },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          partId: "p_pno",
+          name: "Piano",
+          shortName: "Pno",
+          role: "piano",
+          staves: [
+            {
+              staffId: "s_rh",
+              clef: "treble",
+              measures: mixedMap.map((m, i) => ({
+                measureId: m.measureId,
+                voices: [{ voiceId: `v_rh_${i}`, events: [{ eventId: `rh_${i}`, kind: "rest", duration: i === 2 ? { num: 3, den: 4 } : { num: 1, den: 1 } }] }],
+              })),
+            },
+            {
+              staffId: "s_lh",
+              clef: "bass",
+              measures: mixedMap.map((m, i) => ({
+                measureId: m.measureId,
+                voices: [{ voiceId: `v_lh_${i}`, events: [{ eventId: `lh_${i}`, kind: "rest", duration: i === 2 ? { num: 3, den: 4 } : { num: 1, den: 1 } }] }],
+              })),
+            },
+          ],
+        },
+      ],
+      spans: [],
+    };
+
+    const xml = serializer.serialize(mixedScore).xml;
+    // Root <scoreDef> omits @keysig
+    expect(xml).toContain('<scoreDef meter.count="4" meter.unit="4">');
+    expect(xml).not.toMatch(/<scoreDef[^>]*\skeysig="/);
+    // Solitary clarinet is bare <staffDef> with written 1f and trans.diat="-1" trans.semi="-2"
+    expect(xml).toContain('<staffDef n="1" lines="5" clef.shape="G" clef.line="2" keysig="1f" trans.diat="-1" trans.semi="-2"><label>Bb Clarinet</label><labelAbbr>Cl</labelAbbr></staffDef>');
+    // Braced piano carries explicit concert 3f on both staves
+    expect(xml).toContain('<staffGrp symbol="brace" bar.thru="true">');
+    expect(xml).toContain('<staffDef n="2" lines="5" clef.shape="G" clef.line="2" keysig="3f"/>');
+    expect(xml).toContain('<staffDef n="3" lines="5" clef.shape="F" clef.line="4" keysig="3f"/>');
+    // Clarinet written F major accidental resolution (zero bogus naturals on E4/A4, accid.ges="f" on Bb4)
+    expect(xml).toContain('<note xml:id="cl_e4" pname="e" oct="4" dur="4"/>');
+    expect(xml).toContain('<note xml:id="cl_a4" pname="a" oct="4" dur="4"/>');
+    expect(xml).toContain('<note xml:id="cl_bb4" pname="b" oct="4" dur="2" accid.ges="f"/>');
+    // Mid-score key change before <ending>: omits @keysig, emits flat <staffGrp> with 0 / 2f / 2f
+    expect(xml).toMatch(
+      /<scoreDef>\s*<staffGrp>\s*<staffDef n="1" keysig="0"\/>\s*<staffDef n="2" keysig="2f"\/>\s*<staffDef n="3" keysig="2f"\/>\s*<\/staffGrp>\s*<\/scoreDef>\s*<ending/
+    );
+    expect(xml).toContain('<note xml:id="cl_m2_b4" pname="b" oct="4" dur="1"/>');
+    // Mid-score key+meter change inside <ending>: omits @keysig, keeps meter attrs, emits 2s / 0 / 0
+    expect(xml).toMatch(
+      /<ending[\s\S]*?<scoreDef meter\.count="3" meter\.unit="4">\s*<staffGrp>\s*<staffDef n="1" keysig="2s"\/>\s*<staffDef n="2" keysig="0"\/>\s*<staffDef n="3" keysig="0"\/>\s*<\/staffGrp>\s*<\/scoreDef>/
+    );
+    expect(xml).toContain('<note xml:id="cl_m3_fs4" pname="f" oct="4" dur="2" dots="1" accid.ges="s"/>');
+
+    // 2) Octave-only transposition stays in legacy concert <scoreDef keysig="..."> mode; treble-8vb alone emits NO trans.*
+    const octaveScore: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 20,
+      metadata: { title: "Octave Only", composer: "Test" },
+      measureMap: [
+        { measureId: "m1", index: 0, timeSignature: { beats: 4, beatType: 4 }, keySignature: { fifths: -3, mode: "major" } },
+      ],
+      parts: [
+        {
+          partId: "p_t",
+          name: "Tenor",
+          shortName: "T",
+          role: "tenor",
+          staves: [{ staffId: "s_t", clef: "treble-8vb", measures: [{ measureId: "m1", voices: [{ voiceId: "v_t", events: [{ eventId: "e_t", kind: "rest", duration: { num: 1, den: 1 } }] }] }] }],
+        },
+        {
+          partId: "p_o",
+          name: "Horn Oct",
+          shortName: "Hn",
+          role: "horn",
+          transpose: { octaveChange: -1 },
+          staves: [{ staffId: "s_o", clef: "treble", measures: [{ measureId: "m1", voices: [{ voiceId: "v_o", events: [{ eventId: "e_o", kind: "rest", duration: { num: 1, den: 1 } }] }] }] }],
+        },
+      ],
+      spans: [],
+    };
+    const octXml = serializer.serialize(octaveScore).xml;
+    expect(octXml).toContain('<scoreDef keysig="3f" meter.count="4" meter.unit="4">');
+    expect(octXml).toContain('<staffDef n="1" lines="5" clef.shape="G" clef.line="2" clef.dis="8" clef.dis.place="below">');
+    expect(octXml).toContain('<staffDef n="2" lines="5" clef.shape="G" clef.line="2" trans.diat="-7" trans.semi="-12">');
+
+    // 3) Chamber <staffGrp> grouping: String Quartet bracket, Corelli violins bracket + bare 1-staff organ, 2-staff organ brace
+    const makeRestPart = (id: string, role: PartRole, staffCount = 1) => ({
+      partId: id,
+      name: id,
+      shortName: id,
+      role,
+      staves: Array.from({ length: staffCount }, (_, s) => ({
+        staffId: `${id}_s${s}`,
+        clef: (s === 1 || role === "cello" ? "bass" : role === "viola" ? "alto" : "treble") as ClefKind,
+        measures: [{ measureId: "m1", voices: [{ voiceId: `${id}_v${s}`, events: [{ eventId: `${id}_e${s}`, kind: "rest" as const, duration: { num: 1, den: 1 } }] }] }],
+      })),
+    });
+
+    const corelliXml = serializer.serialize({
+      schemaVersion: "2.0",
+      nextId: 10,
+      metadata: { title: "Corelli", composer: "Corelli" },
+      measureMap: [{ measureId: "m1", index: 0, timeSignature: { beats: 4, beatType: 4 }, keySignature: { fifths: 0, mode: "major" } }],
+      parts: [makeRestPart("v1", "violin"), makeRestPart("v2", "violin"), makeRestPart("org", "organ", 1)],
+      spans: [],
+    }).xml;
+    expect(corelliXml.match(/<staffGrp symbol="bracket" bar\.thru="true">/g)).toHaveLength(1);
+    expect(corelliXml).not.toContain('symbol="brace"');
+    expect(corelliXml).toContain('<staffDef n="3" lines="5" clef.shape="G" clef.line="2"><label>org</label>');
+
+    const organ2Xml = serializer.serialize({
+      schemaVersion: "2.0",
+      nextId: 10,
+      metadata: { title: "Organ 2", composer: "Bach" },
+      measureMap: [{ measureId: "m1", index: 0, timeSignature: { beats: 4, beatType: 4 }, keySignature: { fifths: 0, mode: "major" } }],
+      parts: [makeRestPart("org2", "organ", 2)],
+      spans: [],
+    }).xml;
+    expect(organ2Xml).toContain('<staffGrp symbol="brace" bar.thru="true">');
+
+    const quartetXml = serializer.serialize({
+      schemaVersion: "2.0",
+      nextId: 10,
+      metadata: { title: "Quartet", composer: "Mozart" },
+      measureMap: [{ measureId: "m1", index: 0, timeSignature: { beats: 4, beatType: 4 }, keySignature: { fifths: 0, mode: "major" } }],
+      parts: [
+        makeRestPart("vn1", "violin"),
+        makeRestPart("vn2", "violin"),
+        makeRestPart("va", "viola"),
+        makeRestPart("vc", "cello"),
+      ],
+      spans: [],
+    }).xml;
+    expect(quartetXml.match(/<staffGrp symbol="bracket" bar\.thru="true">/g)).toHaveLength(1);
+  });
 });

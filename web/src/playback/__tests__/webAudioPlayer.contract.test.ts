@@ -125,4 +125,48 @@ describe("WebAudioPlayer PlaybackPort Contract (v2.0)", () => {
       expect(h.getCloseCalls()).toBe(1);
     }
   });
+
+  it("5. FIX-AC10-01: triggers 0 sample fetches for String Quartet and Piano-only fetches for Clarinet+Piano", async () => {
+    const hQ = createPlaybackTestHarness();
+    hQ.player.loadPlan({
+      scoreRevision: 1,
+      tempoBpm: 120,
+      totalDurationBeat: { num: 1, den: 1 },
+      totalDurationSec: 2,
+      measureSpans: [{ measureId: "m1", measureIndex: 0, measureNumber: 1, startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2, beatDurationSec: 0.5 }],
+      playheadSpans: [
+        { eventId: "e1", partId: "p_vn1", staffId: "s_vn1", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2 },
+        { eventId: "e2", partId: "p_vc", staffId: "s_vc", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2 },
+      ],
+      events: [
+        { eventId: "e1", partId: "p_vn1", staffId: "s_vn1", voiceSlot: 0, measureId: "m1", instrument: "strings", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2, timingOffsetUs: 0, midiPitch: 76, velocity: 84, endVelocity: 84 },
+        { eventId: "e2", partId: "p_vc", staffId: "s_vc", voiceSlot: 0, measureId: "m1", instrument: "strings", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2, timingOffsetUs: 0, midiPitch: 48, velocity: 84, endVelocity: 84 },
+      ],
+    });
+    await hQ.player.play();
+    expect(hQ.pianoZoneCalls.flat()).toEqual([]);
+    expect(hQ.vocalZoneCalls.flat()).toEqual([]);
+    hQ.player.dispose();
+
+    const hCP = createPlaybackTestHarness();
+    hCP.player.loadPlan({
+      scoreRevision: 1,
+      tempoBpm: 120,
+      totalDurationBeat: { num: 1, den: 1 },
+      totalDurationSec: 2,
+      measureSpans: [{ measureId: "m1", measureIndex: 0, measureNumber: 1, startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2, beatDurationSec: 0.5 }],
+      playheadSpans: [
+        { eventId: "e_cl", partId: "p_cl", staffId: "s_cl", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2 },
+        { eventId: "e_pno", partId: "p_pno", staffId: "s_pno", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2 },
+      ],
+      events: [
+        { eventId: "e_cl", partId: "p_cl", staffId: "s_cl", voiceSlot: 0, measureId: "m1", instrument: "woodwind", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2, timingOffsetUs: 0, midiPitch: 70, velocity: 84, endVelocity: 84 },
+        { eventId: "e_pno", partId: "p_pno", staffId: "s_pno", voiceSlot: 0, measureId: "m1", instrument: "piano", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2, timingOffsetUs: 0, midiPitch: 60, velocity: 84, endVelocity: 84 },
+      ],
+    });
+    await hCP.player.play();
+    expect(hCP.pianoZoneCalls.flat()).toEqual([60]);
+    expect(hCP.vocalZoneCalls.flat()).toEqual([]);
+    hCP.player.dispose();
+  });
 });

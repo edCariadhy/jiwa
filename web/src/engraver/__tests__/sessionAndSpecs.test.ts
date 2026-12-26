@@ -683,6 +683,54 @@ describe("EngraverInputSpec & HitMapCoverageSpec", () => {
     };
     expect(spec.failureReasons(invalidRepeatTimes).join(" ")).toContain("repeatTimes");
   });
+
+  it("validates 12 PartRoles, piano === 2 staves, organ 1..2 staves, and part.transpose (EMP2 / FIX-AC8-01..02)", () => {
+    const spec = new EngraverInputSpec();
+    const base = validMultistaffScore();
+    const makeSinglePart = (
+      role: ScoreDTO["parts"][number]["role"],
+      staffCount: number,
+      transpose?: ScoreDTO["parts"][number]["transpose"]
+    ): ScoreDTO => ({
+      ...base,
+      parts: [
+        {
+          partId: "p_x",
+          name: "Test",
+          shortName: "T",
+          role,
+          ...(transpose !== undefined ? { transpose } : {}),
+          staves: Array.from({ length: staffCount }, (_, i) => ({
+            staffId: `s_x_${i}`,
+            clef: i === 0 ? "treble" : "bass",
+            measures: [
+              {
+                measureId: "m_1",
+                voices: [
+                  {
+                    voiceId: `v_x_${i}`,
+                    events: [{ eventId: `e_x_${i}`, kind: "rest", duration: { num: 1, den: 1 } }],
+                  },
+                ],
+              },
+            ],
+          })),
+        },
+      ],
+    });
+
+    for (const role of ["violin", "viola", "cello", "clarinet", "horn", "organ"] as const) {
+      expect(spec.isSatisfiedBy(makeSinglePart(role, 1))).toBe(true);
+    }
+    expect(spec.isSatisfiedBy(makeSinglePart("organ", 2))).toBe(true);
+    expect(spec.failureReasons(makeSinglePart("organ", 3)).join(" ")).toContain("Organ");
+    expect(spec.failureReasons(makeSinglePart("piano", 1)).join(" ")).toContain("Piano");
+    expect(spec.failureReasons(makeSinglePart("kazoo" as never, 1)).join(" ")).toContain("Invalid part role");
+    expect(spec.isSatisfiedBy(makeSinglePart("clarinet", 1, { diatonic: -1, chromatic: -2 }))).toBe(true);
+    expect(
+      spec.failureReasons(makeSinglePart("clarinet", 1, { diatonic: 0, chromatic: 0, octaveChange: 0 })).join(" ")
+    ).toContain("zero");
+  });
 });
 
 describe("EngravingSession State Machine", () => {

@@ -20,6 +20,7 @@ export type {
   OrnamentKind,
   PartDTO,
   PartRole,
+  PartTranspositionDTO,
   Pitch,
   PitchStep,
   RestEventDTO,
