@@ -2,6 +2,7 @@ import type {
   AudioBackendMode,
   LoopBracket,
   MixState,
+  PartTimbrePlan,
   StagePosition,
   TempoTrainerConfig,
   TransportState,
@@ -167,7 +168,7 @@ export class PlaybackSession {
       case "SetStagePosition": return this.handleSetStagePosition(cmd.partId, cmd.position);
       case "SetLoopBracket": return this.handleSetLoopBracket(cmd.loop);
       case "SetTempoTrainer": return this.handleSetTempoTrainer(cmd.config, cmd.clockNowSec);
-      case "AuditionChord": return this.handleAuditionChord(cmd.pitches, cmd.partRole);
+      case "AuditionChord": return this.handleAuditionChord(cmd.pitches, cmd.partRole, cmd.timbre);
       case "Dispose": return this.handleDispose();
     }
   }
@@ -427,8 +428,8 @@ export class PlaybackSession {
     return effects;
   }
 
-  private handleAuditionChord(pitches: readonly number[], partRole: PlaybackPartRole = "piano"): PlaybackEffect[] {
-    return buildAuditionCommands(pitches, partRole, this.catalog);
+  private handleAuditionChord(pitches: readonly number[], partRole: PlaybackPartRole = "piano", timbre?: PartTimbrePlan): PlaybackEffect[] {
+    return buildAuditionCommands(pitches, partRole, this.catalog, timbre);
   }
 
   private handleDispose(): PlaybackEffect[] {

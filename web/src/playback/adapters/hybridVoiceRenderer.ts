@@ -1,3 +1,4 @@
+import { TimbreProfileVO, shouldUseSampleLayerForTimbre } from "../core/timbrePresets";
 import type { SampleLoaderPort, ScheduledNoteCommand, VoiceRendererPort } from "../ports";
 import type { WebAudioPartMixBusAdapter } from "./partMixBus";
 import { SynthFallbackVoiceAdapter } from "./synthFallbackVoice";
@@ -7,6 +8,9 @@ interface ActiveSampleVoice {
   readonly voiceId: string;
   readonly audioStartSec: number;
   readonly sources: AudioBufferSourceNode[];
+  readonly lfos: OscillatorNode[];
+  readonly filters: BiquadFilterNode[];
+  readonly extraGains: GainNode[];
   readonly gains: GainNode[];
   stopped: boolean;
 }
@@ -44,6 +48,10 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
   }
 
   scheduleNote(cmd: ScheduledNoteCommand): void {
+    if (cmd.timbre) {
+      this.scheduleTimbreNote(cmd);
+      return;
+    }
     if (cmd.instrument !== "vocal" && cmd.instrument !== "piano") {
       this.synthDelegate.scheduleNote(cmd);
       return;
@@ -66,6 +74,9 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
       voiceId: cmd.voiceId,
       audioStartSec: cmd.audioStartSec,
       sources,
+      lfos: [],
+      filters: [],
+      extraGains: [],
       gains,
       stopped: false,
     };
@@ -154,6 +165,113 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
     }
   }
 
+  private scheduleTimbreNote(cmd: ScheduledNoteCommand): void {
+    const timbre = cmd.timbre!;
+    if (!shouldUseSampleLayerForTimbre(timbre)) {
+      this.synthDelegate.scheduleNote(cmd);
+      return;
+    }
+    const ctx = this.session.getAudioContext();
+    if (!ctx || ctx.state === "closed") return;
+
+    const isVocal = timbre.instrument === "vocal";
+    const asset = this.sampleLoader.getDecodedAsset(
+      isVocal ? "vocal" : "piano",
+      isVocal ? cmd.vocalRootMidi : cmd.pianoRootMidi
+    );
+    if (!asset) {
+      this.synthDelegate.scheduleNote(cmd);
+      return;
+    }
+
+    const inputs = this.mixBus.getPartInputs(cmd.partId);
+    const fallbackMaster = inputs ? null : this.mixBus.getMasterNode();
+    if (!inputs && !fallbackMaster) return;
+    const dest: AudioNode = inputs ? (isVocal ? inputs.vocalInput : inputs.pianoInput) : fallbackMaster!;
+
+    const profile = TimbreProfileVO.fromDTO(timbre);
+    const freq = 440 * Math.pow(2, (cmd.midiPitch - 69) / 12);
+    const lpfParams = profile.computeBrightnessFilter(freq);
+    const adsr = profile.computeAdsr(cmd.durationSec);
+    const vib = profile.computeVibrato();
+    const start = cmd.audioStartSec;
+    const noteEnd = start + cmd.durationSec;
+    const releaseEnd = noteEnd + adsr.releaseSec;
+    const startGain = Math.max(0.001, Math.min(1, (cmd.velocity / 127) * 0.9));
+    const endGain = Math.max(0.001, Math.min(1, (cmd.endVelocity / 127) * 0.9));
+
+    const source = ctx.createBufferSource();
+    source.buffer = asset.audioBuffer;
+    source.playbackRate.setValueAtTime(isVocal ? cmd.vocalPlaybackRate : cmd.pianoPlaybackRate, start);
+    if (isVocal) {
+      source.loop = true;
+      source.loopStart = asset.loopStartSec;
+      source.loopEnd = asset.loopEndSec;
+    }
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(lpfParams.cutoffHz, start);
+    filter.Q.setValueAtTime(lpfParams.q, start);
+
+    const lfos: OscillatorNode[] = [];
+    const extraGains: GainNode[] = [];
+    if (vib.enabled && "detune" in source && source.detune != null) {
+      const lfo = ctx.createOscillator();
+      lfo.type = "sine";
+      lfo.frequency.setValueAtTime(vib.rateHz, start);
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.setValueAtTime(vib.depthCents, start);
+      lfo.connect(lfoGain);
+      lfoGain.connect(source.detune);
+      lfos.push(lfo);
+      extraGains.push(lfoGain);
+    }
+
+    // Voice envelope GainNode allocated last (voices.test.ts createdGains.at(-1) invariant).
+    const voiceGain = ctx.createGain();
+    voiceGain.gain.setValueAtTime(adsr.gainFloor, start);
+    const attackEnd = start + adsr.attackSec;
+    if (noteEnd <= attackEnd) {
+      voiceGain.gain.linearRampToValueAtTime(startGain, noteEnd);
+    } else {
+      voiceGain.gain.linearRampToValueAtTime(startGain, attackEnd);
+      voiceGain.gain.linearRampToValueAtTime(endGain, noteEnd);
+    }
+    voiceGain.gain.linearRampToValueAtTime(adsr.gainFloor, releaseEnd);
+
+    source.connect(filter);
+    filter.connect(voiceGain);
+    voiceGain.connect(dest);
+
+    const entry: ActiveSampleVoice = {
+      voiceId: cmd.voiceId,
+      audioStartSec: start,
+      sources: [source],
+      lfos,
+      filters: [filter],
+      extraGains,
+      gains: [voiceGain],
+      stopped: false,
+    };
+    this.activeVoices.set(cmd.voiceId, entry);
+
+    source.onended = () => {
+      if (this.activeVoices.get(cmd.voiceId) === entry) {
+        this.activeVoices.delete(cmd.voiceId);
+      }
+      entry.stopped = true;
+      for (const n of [...entry.sources, ...entry.lfos, ...entry.filters, ...entry.extraGains, ...entry.gains]) {
+        try { n.disconnect(); } catch { /* Ignore disconnect errors. */ }
+      }
+    };
+
+    source.start(start);
+    for (const lfo of lfos) lfo.start(start);
+    source.stop(releaseEnd + 0.005);
+    for (const lfo of lfos) lfo.stop(releaseEnd + 0.005);
+  }
+
   cancelVoicesFrom(audioStartSec: number): void {
     this.synthDelegate.cancelVoicesFrom(audioStartSec);
     const ctx = this.session.getAudioContext();
@@ -214,6 +332,13 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
         // Ignore already-stopped AudioBufferSourceNodes.
       }
     }
+    for (const lfo of entry.lfos) {
+      try {
+        lfo.stop(stopAt);
+      } catch {
+        // Ignore already-stopped LFOs.
+      }
+    }
   }
 
   private stopEntry(entry: ActiveSampleVoice, atSec: number, fadeSec: number): void {
@@ -236,6 +361,13 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
         source.stop(atSec + fade + 0.005);
       } catch {
         // Ignore already-stopped AudioBufferSourceNodes.
+      }
+    }
+    for (const lfo of entry.lfos) {
+      try {
+        lfo.stop(atSec + fade + 0.005);
+      } catch {
+        // Ignore already-stopped LFOs.
       }
     }
   }

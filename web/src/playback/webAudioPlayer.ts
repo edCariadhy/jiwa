@@ -2,6 +2,7 @@ import type {
   AudioBackendMode,
   LoopBracket,
   MixState,
+  PartTimbrePlan,
   PlaybackPlan,
   PlaybackPort,
   PlayheadFrame,
@@ -25,6 +26,7 @@ import type {
   PianoZoneId,
   SampleDecodeResult,
   SampleLoaderPort,
+  TimbreFormantBusPort,
   VocalZoneId,
   VoiceRendererPort,
 } from "./ports";
@@ -35,7 +37,7 @@ export interface WebAudioPlayerDeps {
   readonly audioContextClock: ClockPort;
   readonly performanceClock: ClockPort;
   readonly sampleLoader: SampleLoaderPort;
-  readonly mixBus: PartMixBusPort;
+  readonly mixBus: PartMixBusPort & Partial<TimbreFormantBusPort>;
   readonly hybridVoice: VoiceRendererPort;
   readonly synthVoice: VoiceRendererPort;
   readonly auditionVoice: AuditionVoicePort;
@@ -52,7 +54,7 @@ export class WebAudioPlayer implements PlaybackPort {
   private readonly audioContextClock: ClockPort;
   private readonly performanceClock: ClockPort;
   private readonly sampleLoader: SampleLoaderPort;
-  private readonly mixBus: PartMixBusPort;
+  private readonly mixBus: PartMixBusPort & Partial<TimbreFormantBusPort>;
   private readonly hybridVoice: VoiceRendererPort;
   private readonly synthVoice: VoiceRendererPort;
   private readonly auditionVoice: AuditionVoicePort;
@@ -180,8 +182,8 @@ export class WebAudioPlayer implements PlaybackPort {
     this.interpretEffects(res.effects);
   }
 
-  auditionChord(pitches: readonly number[], partRole?: PartRole): void {
-    const res = this.session.dispatch({ type: "AuditionChord", pitches, partRole });
+  auditionChord(pitches: readonly number[], partRole?: PartRole, timbre?: PartTimbrePlan): void {
+    const res = this.session.dispatch({ type: "AuditionChord", pitches, partRole, timbre });
     this.interpretEffects(res.effects);
   }
 
@@ -347,6 +349,11 @@ export class WebAudioPlayer implements PlaybackPort {
         break;
       case "ApplyStagePosition":
         this.mixBus.applyStageParams(effect.partId, effect.params, effect.rampSec);
+        break;
+      case "ApplyTimbreFormants":
+        for (const u of effect.updates) {
+          this.mixBus.applyTimbreFormants?.(u.partId, u.timbre, effect.rampSec);
+        }
         break;
       case "StartLookahead":
         this.scheduler.startLookahead(effect.intervalMs, () => {

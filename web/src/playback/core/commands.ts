@@ -1,6 +1,7 @@
 import type {
   LoopBracket,
   MixState,
+  PartTimbrePlan,
   PlaybackPlan,
   StagePosition,
   TempoTrainerConfig,
@@ -37,5 +38,6 @@ export type PlaybackCommand =
       readonly type: "AuditionChord";
       readonly pitches: readonly number[];
       readonly partRole?: PlaybackPartRole;
+      readonly timbre?: PartTimbrePlan;
     }
   | { readonly type: "Dispose" };

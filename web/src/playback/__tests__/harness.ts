@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type {
   MeasureSpan,
+  PartTimbrePlan,
   PlaybackPlan,
   PlayheadSpan,
   TimedEvent,
@@ -19,6 +20,7 @@ import type {
   SampleLoaderPort,
   ScheduledNoteCommand,
   StageAcousticParams,
+  TimbreFormantBusPort,
   VoiceRendererPort,
 } from "../ports";
 import { WebAudioPlayer } from "../webAudioPlayer";
@@ -51,6 +53,11 @@ export function createPlaybackTestHarness(opts?: {
   const latestMix = new Map<string, PartMixTarget>();
   const latestStage = new Map<string, StageAcousticParams>();
   const ensuredBuses = new Map<string, PlaybackPartRole>();
+  const appliedTimbreFormants: Array<{
+    partId: string;
+    timbre: PartTimbrePlan | undefined;
+    rampSec: number;
+  }> = [];
 
   const audioSession: AudioSessionPort = {
     unlockSync: () => {
@@ -99,7 +106,7 @@ export function createPlaybackTestHarness(opts?: {
     dispose: vi.fn(),
   };
 
-  const mixBus: PartMixBusPort = {
+  const mixBus: PartMixBusPort & TimbreFormantBusPort = {
     ensurePartBus: (partId, role) => {
       ensuredBuses.set(partId, role);
     },
@@ -108,6 +115,9 @@ export function createPlaybackTestHarness(opts?: {
     },
     applyStageParams: (partId, params) => {
       latestStage.set(partId, params);
+    },
+    applyTimbreFormants: (partId, timbre, rampSec) => {
+      appliedTimbreFormants.push({ partId, timbre, rampSec });
     },
     dispose: vi.fn(),
   };
@@ -206,6 +216,7 @@ export function createPlaybackTestHarness(opts?: {
     latestMix,
     latestStage,
     ensuredBuses,
+    appliedTimbreFormants,
     resolveDeferredDecode: (piano: SampleDecodeResult, vocal: SampleDecodeResult) => {
       resolvePianoDecode?.(piano);
       resolveVocalDecode?.(vocal);

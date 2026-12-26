@@ -1,9 +1,12 @@
+import type { PartTimbrePlan } from "../../contracts/playback";
 import { StagePositionVO, getFormantBankSpec, isVocalRole } from "../core/mixAndStage";
+import { interpolateVowelFormants } from "../core/timbrePresets";
 import type {
   PartMixBusPort,
   PartMixTarget,
   PlaybackPartRole,
   StageAcousticParams,
+  TimbreFormantBusPort,
 } from "../ports";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
 
@@ -16,6 +19,8 @@ export interface PartBusTelemetry {
   readonly pan: number;
   readonly depthGainLinear: number;
   readonly lpfHz: number;
+  readonly activeFormantCount?: number;
+  readonly vowelMorphPct?: number;
 }
 
 export interface PartBusInputs {
@@ -23,11 +28,16 @@ export interface PartBusInputs {
   readonly vocalInput: GainNode;
 }
 
+interface FormantBandNodes {
+  readonly filter: BiquadFilterNode;
+  readonly gain: GainNode;
+}
+
 interface PartBusNodes {
   readonly role: PlaybackPartRole;
   readonly pianoInput: GainNode;
   readonly vocalInput: GainNode;
-  readonly formantNodes: readonly AudioNode[];
+  formantBands: FormantBandNodes[];
   readonly partMixGain: GainNode;
   readonly depthLpf: BiquadFilterNode;
   readonly depthGain: GainNode;
@@ -45,7 +55,7 @@ function rampParam(param: AudioParam, target: number, now: number, rampSec: numb
  * Web Audio per-part mixing, 3-band parallel vocal formant bank, 2D Choir Stage spatializer,
  * and master DynamicsCompressorNode bus. Degrades cleanly in headless environments.
  */
-export class WebAudioPartMixBusAdapter implements PartMixBusPort {
+export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantBusPort {
   private readonly session: WebAudioSessionAdapter;
   private readonly buses = new Map<string, PartBusNodes>();
   private readonly telemetry = new Map<string, PartBusTelemetry>();
@@ -117,7 +127,7 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
     }
 
     // 3-band parallel vocal formant bank (allocated solely for vocal roles)
-    const formantNodes: AudioNode[] = [];
+    const formantBands: FormantBandNodes[] = [];
     if (vocal) {
       const spec = getFormantBankSpec(role);
       for (const band of spec.bands) {
@@ -132,7 +142,7 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
         vocalInput.connect(bp);
         bp.connect(bandGain);
         bandGain.connect(partMixGain);
-        formantNodes.push(bp, bandGain);
+        formantBands.push({ filter: bp, gain: bandGain });
       }
     }
 
@@ -150,12 +160,14 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
       role,
       pianoInput,
       vocalInput,
-      formantNodes,
+      formantBands,
       partMixGain,
       depthLpf,
       depthGain,
       panner,
     });
+    const curTel = this.telemetry.get(partId)!;
+    this.telemetry.set(partId, { ...curTel, activeFormantCount: formantBands.length });
   }
 
   applyMixTargets(targets: readonly PartMixTarget[], rampSec: number): void {
@@ -205,6 +217,78 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
     }
   }
 
+  applyTimbreFormants(
+    partId: string,
+    timbre: PartTimbrePlan | undefined,
+    rampSec: number
+  ): void {
+    const prevTel = this.telemetry.get(partId);
+    const isVocal = timbre?.instrument === "vocal";
+    if (prevTel) {
+      this.telemetry.set(partId, {
+        ...prevTel,
+        vocalSendGain: timbre ? (isVocal ? 1.0 : 0.0) : prevTel.vocalSendGain,
+        pianoSendGain: timbre ? (isVocal ? 0.0 : 1.0) : prevTel.pianoSendGain,
+        activeFormantCount: isVocal ? 3 : timbre ? 0 : prevTel.activeFormantCount,
+        vowelMorphPct: isVocal ? timbre.vowelMorphPct : undefined,
+      });
+    }
+
+    const ctx = this.session.getAudioContext();
+    const nodes = this.buses.get(partId);
+    if (!nodes || !ctx || ctx.state === "closed" || !timbre) return;
+
+    const now = ctx.currentTime;
+    if (isVocal) {
+      const targetBands = interpolateVowelFormants(timbre.vowelMorphPct);
+      if (nodes.formantBands.length === 3) {
+        // Zero-realloc morphing: ramp existing 3 bandpass filters in place.
+        for (let i = 0; i < 3; i++) {
+          const bandNodes = nodes.formantBands[i]!;
+          const target = targetBands[i]!;
+          rampParam(bandNodes.filter.frequency, target.frequencyHz, now, rampSec);
+          rampParam(bandNodes.filter.Q, target.q, now, rampSec);
+          rampParam(bandNodes.gain.gain, target.gainLinear, now, rampSec);
+        }
+      } else {
+        this.clearFormantBands(nodes);
+        const created: FormantBandNodes[] = [];
+        for (const target of targetBands) {
+          const bp = ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.setValueAtTime(target.frequencyHz, now);
+          bp.Q.setValueAtTime(target.q, now);
+          const bandGain = ctx.createGain();
+          bandGain.gain.setValueAtTime(target.gainLinear, now);
+          nodes.vocalInput.connect(bp);
+          bp.connect(bandGain);
+          bandGain.connect(nodes.partMixGain);
+          created.push({ filter: bp, gain: bandGain });
+        }
+        nodes.formantBands = created;
+      }
+      rampParam(nodes.vocalInput.gain, 1.0, now, rampSec);
+      rampParam(nodes.pianoInput.gain, 0.0, now, rampSec);
+      return;
+    }
+
+    this.clearFormantBands(nodes);
+    rampParam(nodes.vocalInput.gain, 0.0, now, rampSec);
+    rampParam(nodes.pianoInput.gain, 1.0, now, rampSec);
+  }
+
+  private clearFormantBands(nodes: PartBusNodes): void {
+    for (const band of nodes.formantBands) {
+      try {
+        band.filter.disconnect();
+        band.gain.disconnect();
+      } catch {
+        // Ignore teardown disconnect errors.
+      }
+    }
+    nodes.formantBands = [];
+  }
+
   getPartInputs(partId: string): PartBusInputs | null {
     const nodes = this.buses.get(partId);
     if (!nodes) return null;
@@ -225,7 +309,10 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort {
     try {
       nodes.pianoInput.disconnect();
       nodes.vocalInput.disconnect();
-      for (const fn of nodes.formantNodes) fn.disconnect();
+      for (const band of nodes.formantBands) {
+        band.filter.disconnect();
+        band.gain.disconnect();
+      }
       nodes.partMixGain.disconnect();
       nodes.depthLpf.disconnect();
       nodes.depthGain.disconnect();

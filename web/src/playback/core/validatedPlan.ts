@@ -1,6 +1,7 @@
 import type {
   LoopBracket,
   MeasureSpan,
+  PartTimbrePlan,
   PlaybackPlan,
   PlayheadFrame,
   PlayheadSpan,
@@ -19,6 +20,7 @@ import {
 } from "./mixAndStage";
 import { validatePlaybackPlanDTO } from "./planValidation";
 import { LoopWindow } from "./tempoAndLoop";
+import type { TimbreProfileVO } from "./timbrePresets";
 
 export interface ResolvedFrameResult {
   readonly frame: PlayheadFrame;
@@ -40,6 +42,8 @@ export class ValidatedPlaybackPlan {
   private readonly staffIds: readonly string[];
   private readonly spansByStaff: ReadonlyMap<string, readonly PlayheadSpan[]>;
   private readonly primaryStaffByPart: ReadonlyMap<string, string>;
+  private readonly timbresByPart: ReadonlyMap<string, TimbreProfileVO>;
+  private readonly cachedPartTimbres: readonly PartTimbrePlan[];
 
   private constructor(
     scoreRevision: number,
@@ -49,7 +53,8 @@ export class ValidatedPlaybackPlan {
     playheadSpans: readonly PlayheadSpan[],
     measureSpans: readonly MeasureSpan[],
     spansByStaff: ReadonlyMap<string, readonly PlayheadSpan[]>,
-    primaryStaffByPart: ReadonlyMap<string, string>
+    primaryStaffByPart: ReadonlyMap<string, string>,
+    timbresByPart: ReadonlyMap<string, TimbreProfileVO>
   ) {
     this.scoreRevision = scoreRevision;
     this.tempoBpm = tempoBpm;
@@ -60,10 +65,12 @@ export class ValidatedPlaybackPlan {
     this.staffIds = Array.from(spansByStaff.keys());
     this.spansByStaff = spansByStaff;
     this.primaryStaffByPart = primaryStaffByPart;
+    this.timbresByPart = timbresByPart;
+    this.cachedPartTimbres = Array.from(timbresByPart.values(), (vo) => vo.toDTO());
   }
 
   static fromDTO(plan: PlaybackPlan): ValidatedPlaybackPlan {
-    const { spansByStaff, primaryStaffByPart } = validatePlaybackPlanDTO(plan);
+    const { spansByStaff, primaryStaffByPart, timbresByPart } = validatePlaybackPlanDTO(plan);
     return new ValidatedPlaybackPlan(
       plan.scoreRevision,
       plan.tempoBpm,
@@ -72,8 +79,21 @@ export class ValidatedPlaybackPlan {
       plan.playheadSpans.slice(),
       plan.measureSpans.slice(),
       spansByStaff,
-      primaryStaffByPart
+      primaryStaffByPart,
+      timbresByPart
     );
+  }
+
+  timbreForPart(partId: string): PartTimbrePlan | undefined {
+    return this.timbresByPart.get(partId)?.toDTO();
+  }
+
+  timbreProfileForPart(partId: string): TimbreProfileVO | undefined {
+    return this.timbresByPart.get(partId);
+  }
+
+  partTimbreEntries(): readonly PartTimbrePlan[] {
+    return this.cachedPartTimbres;
   }
 
   isEmpty(): boolean {
@@ -94,7 +114,7 @@ export class ValidatedPlaybackPlan {
   }
 
   partProfiles(resolver: PartProfileResolver = DEFAULT_PART_PROFILE_RESOLVER): readonly PartProfile[] {
-    return resolver.resolveFromPlan(this.playheadSpans, this.events);
+    return resolver.resolveFromPlan(this.playheadSpans, this.events, this.cachedPartTimbres);
   }
 
   resolveLoopWindow(bracket: LoopBracket): LoopWindow {

@@ -23,6 +23,27 @@ export {
 export { PlaybackDomainError, type PlaybackErrorCode } from "./core/errors";
 export { StagePositionVO, isVocalRole, type PartProfile } from "./core/mixAndStage";
 export { LoopWindow, TempoTrainerState } from "./core/tempoAndLoop";
+export {
+  BUILTIN_TIMBRE_PRESETS,
+  TimbreProfileVO,
+  computeAdsrTimings,
+  computeBrightnessFilter,
+  computeTimbreSignature,
+  computeVibratoParams,
+  computeWarmthDetune,
+  interpolateVowelFormants,
+  resolveSynthTimbreRecipe,
+  shouldUseSampleLayerForTimbre,
+  validatePartTimbres,
+  type AdsrTimingParams,
+  type BrightnessFilterParams,
+  type BuiltinTimbrePresetSpec,
+  type OscWaveform,
+  type SynthTimbreRecipe,
+  type VibratoParams,
+  type VowelFormantBand,
+  type WarmthDetuneParams,
+} from "./core/timbrePresets";
 export { ValidatedPlaybackPlan } from "./core/validatedPlan";
 export { WebAudioPlayer, type WebAudioPlayerDeps } from "./webAudioPlayer";
 

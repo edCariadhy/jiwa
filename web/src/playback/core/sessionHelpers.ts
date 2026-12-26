@@ -1,4 +1,4 @@
-import type { MixState } from "../../contracts/playback";
+import type { MixState, PartTimbrePlan } from "../../contracts/playback";
 import type { PlaybackPartRole } from "../ports";
 import type { AudioZoneCatalog } from "./audioCatalog";
 import type { PlaybackEffect } from "./effects";
@@ -32,11 +32,16 @@ export function buildBusAndMixEffects(
     const vo = stagePositions.get(p.partId) ?? StageVO.defaultForRole(p.role);
     return { partId: p.partId, params: vo.toAcousticParams() };
   });
-  return [
+  const effects: PlaybackEffect[] = [
     { type: "EnsurePartBuses", profiles },
     { type: "ApplyMix", targets, rampSec: releaseFadeSec },
     { type: "ApplyStageAll", positions, rampSec: releaseFadeSec },
   ];
+  const timbreUpdates = plan.partTimbreEntries().map((t) => ({ partId: t.partId, timbre: t }));
+  if (timbreUpdates.length > 0) {
+    effects.push({ type: "ApplyTimbreFormants", updates: timbreUpdates, rampSec: releaseFadeSec });
+  }
+  return effects;
 }
 
 export function resolveMeasurePosition(
@@ -189,6 +194,10 @@ export function commitSwapAudioPhase(params: {
       fadeSec: params.releaseFadeSec,
     });
   }
+  const timbreUpdates = swap.nextPlan.partTimbreEntries().map((t) => ({ partId: t.partId, timbre: t }));
+  if (timbreUpdates.length > 0) {
+    effects.push({ type: "ApplyTimbreFormants", updates: timbreUpdates, rampSec: params.releaseFadeSec });
+  }
   let ledger = params.voiceLedger.filterByIds(rec.keepIds);
 
   if (swap.endAtSwap || swap.nextPlan.isEmpty()) {
@@ -314,7 +323,8 @@ export function prepareLoopWrapData(params: {
 export function buildAuditionCommands(
   pitches: readonly number[],
   partRole: PlaybackPartRole,
-  catalog: AudioZoneCatalog
+  catalog: AudioZoneCatalog,
+  timbre?: PartTimbrePlan
 ): PlaybackEffect[] {
   if (!Array.isArray(pitches)) {
     throw new PlaybackDomainError("ErrInvalidAuditionPitch", "pitches must be an array.");
@@ -347,6 +357,7 @@ export function buildAuditionCommands(
           role: partRole,
           velocity: 88,
           durationSec: 0.65,
+          timbre,
         };
       }),
     },

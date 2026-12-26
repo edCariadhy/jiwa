@@ -1,4 +1,4 @@
-import type { AudioBackendMode, PlayheadFrame } from "../../contracts/playback";
+import type { AudioBackendMode, PartTimbrePlan, PlayheadFrame } from "../../contracts/playback";
 import type {
   AuditionNoteCommand,
   PartMixTarget,
@@ -34,6 +34,14 @@ export type PlaybackEffect =
       readonly type: "ApplyStagePosition";
       readonly partId: string;
       readonly params: StageAcousticParams;
+      readonly rampSec: number;
+    }
+  | {
+      readonly type: "ApplyTimbreFormants";
+      readonly updates: ReadonlyArray<{
+        readonly partId: string;
+        readonly timbre: PartTimbrePlan | undefined;
+      }>;
       readonly rampSec: number;
     }
   | { readonly type: "StartLookahead"; readonly intervalMs: number }

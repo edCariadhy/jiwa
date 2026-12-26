@@ -1,4 +1,4 @@
-import type { InstrumentKind } from "../contracts/playback";
+import type { InstrumentKind, PartTimbrePlan } from "../contracts/playback";
 import type { PartRole, VoiceSlot } from "../contracts/score";
 
 export type AudioUnlockStatus = "running" | "resuming" | "unavailable";
@@ -84,6 +84,7 @@ export interface ScheduledNoteCommand {
   readonly endVelocity: number;
   readonly audioStartSec: number;
   readonly durationSec: number;
+  readonly timbre?: PartTimbrePlan;
 }
 
 export interface VoiceRendererPort {
@@ -115,6 +116,14 @@ export interface PartMixBusPort {
   dispose(): void;
 }
 
+export interface TimbreFormantBusPort {
+  applyTimbreFormants(
+    partId: string,
+    timbre: PartTimbrePlan | undefined,
+    rampSec: number
+  ): void;
+}
+
 export interface AuditionNoteCommand {
   readonly midiPitch: number;
   readonly pianoRootMidi: PianoZoneId;
@@ -124,6 +133,7 @@ export interface AuditionNoteCommand {
   readonly role: PlaybackPartRole;
   readonly velocity: number;
   readonly durationSec: number;
+  readonly timbre?: PartTimbrePlan;
 }
 
 export interface AuditionVoicePort {
