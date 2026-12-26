@@ -45,7 +45,7 @@ func serializeJW1(s *Score) string {
 			staffSeqMap[st.StaffID] = staffSeq
 			staffSeq++
 		}
-		fmt.Fprintf(&b, "P\t%s\t%s\t%s\t%s\n", p.Role, percentEscape(p.Name), percentEscape(p.ShortName), strings.Join(clefs, ","))
+		fmt.Fprintf(&b, "P\t%s\t%s\t%s\t%s%s\n", p.Role, percentEscape(p.Name), percentEscape(p.ShortName), strings.Join(clefs, ","), formatJW1PartTranspose(p.Transpose))
 		for sIdx, st := range p.Staves {
 			for mIdx, m := range st.Measures {
 				for vIdx, v := range m.Voices {
@@ -145,8 +145,16 @@ func parseJW1(raw string) (*Score, error) {
 				return nil, err
 			}
 		case "P":
-			if len(cols) != 5 {
+			if len(cols) != 5 && len(cols) != 6 {
 				return nil, NewDomainError(ErrInvalidScore, "invalid JW1 part line")
+			}
+			var tr *PartTransposition
+			if len(cols) == 6 {
+				var err error
+				tr, err = parseJW1PartTranspose(cols[5])
+				if err != nil {
+					return nil, err
+				}
 			}
 			name := percentUnescape(cols[2])
 			shortName := percentUnescape(cols[3])
@@ -156,6 +164,7 @@ func parseJW1(raw string) (*Score, error) {
 				Role:      PartRole(cols[1]),
 				Name:      name,
 				ShortName: shortName,
+				Transpose: tr,
 				Staves:    make([]Staff, len(clefs)),
 			}
 			for sIdx, cl := range clefs {

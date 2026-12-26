@@ -41,6 +41,7 @@ type partTemplate struct {
 	shortName string
 	role      PartRole
 	clefs     []string
+	transpose *PartTransposition
 }
 
 // ScoreFactory constructs invariant-valid v2.0 scores and ensemble presets.
@@ -112,6 +113,7 @@ func NewPreset(preset EnsemblePreset, cfg Config) (*Score, error) {
 			Name:      tmpl.name,
 			ShortName: tmpl.shortName,
 			Role:      tmpl.role,
+			Transpose: tmpl.transpose.Clone(),
 			Staves:    make([]Staff, 0, len(tmpl.clefs)),
 		}
 		for _, clef := range tmpl.clefs {
@@ -160,6 +162,18 @@ func presetTemplates(preset EnsemblePreset) ([]partTemplate, error) {
 			{name: "Alto", shortName: "A", role: RoleAlto, clefs: []string{string(ClefTreble)}},
 			{name: "Tenor", shortName: "T", role: RoleTenor, clefs: []string{string(ClefTreble8vb)}},
 			{name: "Bass", shortName: "B", role: RoleBass, clefs: []string{string(ClefBass)}},
+			{name: "Piano", shortName: "Pno", role: RolePiano, clefs: []string{string(ClefTreble), string(ClefBass)}},
+		}, nil
+	case PresetStringQuartet:
+		return []partTemplate{
+			{name: "Violin I", shortName: "Vln I", role: RoleViolin, clefs: []string{string(ClefTreble)}},
+			{name: "Violin II", shortName: "Vln II", role: RoleViolin, clefs: []string{string(ClefTreble)}},
+			{name: "Viola", shortName: "Vla", role: RoleViola, clefs: []string{string(ClefAlto)}},
+			{name: "Cello", shortName: "Vc", role: RoleCello, clefs: []string{string(ClefBass)}},
+		}, nil
+	case PresetClarinetPiano:
+		return []partTemplate{
+			{name: "Bb Clarinet", shortName: "Cl", role: RoleClarinet, clefs: []string{string(ClefTreble)}, transpose: &PartTransposition{Diatonic: -1, Chromatic: -2, OctaveChange: 0}},
 			{name: "Piano", shortName: "Pno", role: RolePiano, clefs: []string{string(ClefTreble), string(ClefBass)}},
 		}, nil
 	default:

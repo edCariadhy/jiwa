@@ -124,10 +124,11 @@ func (c InitEnsemblePresetCommand) Validate() error {
 
 // AddPartCommand adds a synchronized rest-filled Part to the Score.
 type AddPartCommand struct {
-	Role      PartRole `json:"role"`
-	Name      string   `json:"name"`
-	ShortName string   `json:"shortName"`
-	Clefs     []string `json:"clefs"`
+	Role      PartRole           `json:"role"`
+	Name      string             `json:"name"`
+	ShortName string             `json:"shortName"`
+	Clefs     []string           `json:"clefs"`
+	Transpose *PartTransposition `json:"transpose,omitempty"`
 }
 
 func (c AddPartCommand) CommandType() CommandKind { return CmdAddPart }
@@ -146,7 +147,7 @@ func (c AddPartCommand) Validate() error {
 			return NewDomainError(ErrInvalidClef, fmt.Sprintf("unsupported clef %q", cl))
 		}
 	}
-	return nil
+	return c.Transpose.Normalize().Validate()
 }
 
 // RemovePartCommand removes an existing Part (rejects removing sole remaining part).
@@ -476,6 +477,10 @@ func (s *Score) applyWithoutReconcile(cmd Command) (*Score, Patch, []string, str
 		return s.applySetVolta(c)
 	case ClearVoltaCommand:
 		return s.applyClearVolta(c)
+	case SetPartInstrumentCommand:
+		return s.applySetPartInstrument(c)
+	case SetPartTranspositionCommand:
+		return s.applySetPartTransposition(c)
 	default:
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unsupported command %s", cmd.CommandType()))
 	}

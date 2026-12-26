@@ -11,18 +11,25 @@ import (
 type PartRole string
 
 const (
-	RoleSoprano PartRole = "soprano"
-	RoleAlto    PartRole = "alto"
-	RoleTenor   PartRole = "tenor"
-	RoleBass    PartRole = "bass"
-	RolePiano   PartRole = "piano"
-	RoleMelody  PartRole = "melody"
+	RoleSoprano  PartRole = "soprano"
+	RoleAlto     PartRole = "alto"
+	RoleTenor    PartRole = "tenor"
+	RoleBass     PartRole = "bass"
+	RolePiano    PartRole = "piano"
+	RoleMelody   PartRole = "melody"
+	RoleViolin   PartRole = "violin"
+	RoleViola    PartRole = "viola"
+	RoleCello    PartRole = "cello"
+	RoleClarinet PartRole = "clarinet"
+	RoleHorn     PartRole = "horn"
+	RoleOrgan    PartRole = "organ"
 )
 
 // IsValid reports whether r is a supported PartRole.
 func (r PartRole) IsValid() bool {
 	switch r {
-	case RoleSoprano, RoleAlto, RoleTenor, RoleBass, RolePiano, RoleMelody:
+	case RoleSoprano, RoleAlto, RoleTenor, RoleBass, RolePiano, RoleMelody,
+		RoleViolin, RoleViola, RoleCello, RoleClarinet, RoleHorn, RoleOrgan:
 		return true
 	default:
 		return false
@@ -64,9 +71,11 @@ func (c ClefKind) IsValid() bool {
 type EnsemblePreset string
 
 const (
-	PresetSATBChoir    EnsemblePreset = "satb-choir"
-	PresetSATBPiano    EnsemblePreset = "satb-piano"
-	PresetSingleMelody EnsemblePreset = "single-melody"
+	PresetSATBChoir     EnsemblePreset = "satb-choir"
+	PresetSATBPiano     EnsemblePreset = "satb-piano"
+	PresetSingleMelody  EnsemblePreset = "single-melody"
+	PresetStringQuartet EnsemblePreset = "string-quartet"
+	PresetClarinetPiano EnsemblePreset = "clarinet-piano"
 )
 
 // Metadata holds document-level descriptive properties.
@@ -210,6 +219,15 @@ func (s *Score) ActiveKeySignature(measureIdx int) note.KeySignature {
 	return note.KeySignature{Fifths: 0, Mode: "major"}
 }
 
+// ActivePartKeySignature resolves the effective written KeySignature for partIdx at measureIdx.
+func (s *Score) ActivePartKeySignature(partIdx, measureIdx int) note.KeySignature {
+	concert := s.ActiveKeySignature(measureIdx)
+	if partIdx < 0 || partIdx >= len(s.Parts) {
+		return concert
+	}
+	return s.Parts[partIdx].Transpose.WrittenKeySignature(concert)
+}
+
 // ActiveTempo resolves the effective Tempo at measureIdx.
 func (s *Score) ActiveTempo(measureIdx int) Tempo {
 	if len(s.MeasureMap) == 0 {
@@ -272,7 +290,7 @@ func (s *Score) ResolveNearestOctaveForVoice(partIdx, staffIdx, measureIdx, voic
 			}
 		}
 	}
-	return note.NearestOctave(prev, step, s.ActiveKeySignature(measureIdx), st.DefaultOctave())
+	return note.NearestOctave(prev, step, s.ActivePartKeySignature(partIdx, measureIdx), st.DefaultOctave())
 }
 
 // Clone returns a deep copy of Score for copy-on-write transitions.

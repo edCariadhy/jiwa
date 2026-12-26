@@ -154,6 +154,7 @@ func partsStructureEqual(a, b []Part) bool {
 	for i := range a {
 		if a[i].PartID != b[i].PartID || a[i].Role != b[i].Role ||
 			a[i].Name != b[i].Name || a[i].ShortName != b[i].ShortName ||
+			!a[i].Transpose.Equal(b[i].Transpose) ||
 			len(a[i].Staves) != len(b[i].Staves) {
 			return false
 		}

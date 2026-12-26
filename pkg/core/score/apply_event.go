@@ -255,7 +255,7 @@ func (s *Score) applyTransposeEvent(c TransposeEventCommand) (*Score, Patch, []s
 		return nil, Patch{}, nil, false, err
 	}
 	origEv := origV.Events[evIdx]
-	key := s.ActiveKeySignature(mIdx)
+	key := s.ActivePartKeySignature(pIdx, mIdx)
 	if origEv.IsNote() {
 		oldPitch := *origEv.Pitch
 		p := oldPitch.TransposeOctaves(c.Octaves).TransposeDiatonic(c.DiatonicSteps, key)

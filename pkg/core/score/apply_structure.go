@@ -68,6 +68,7 @@ func (s *Score) applyAddPart(c AddPartCommand) (*Score, Patch, []string, string,
 		Name:      c.Name,
 		ShortName: c.ShortName,
 		Role:      c.Role,
+		Transpose: c.Transpose.Normalize(),
 		Staves:    make([]Staff, 0, len(c.Clefs)),
 	}
 	for _, cl := range c.Clefs {
