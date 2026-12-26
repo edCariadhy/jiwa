@@ -71,6 +71,7 @@ type TimedEvent struct {
 	EndVelocity    int              `json:"endVelocity"`
 	partIdx        int
 	staffIdx       int
+	tailStepIdx    int
 }
 
 // IsTiedChain reports whether this event merges 2 or more tied AST notes.
@@ -146,40 +147,29 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 		return Plan{}, err
 	}
 
-	barCount := len(s.MeasureMap)
-	barStartBeats := make([]measure.Fraction, barCount)
-	measureSpans := make([]MeasureSpan, barCount)
-	hasPickup := s.MeasureMap[0].IsPickup()
-
-	curBeat := measure.Fraction{Num: 0, Den: 1}
-	for i := 0; i < barCount; i++ {
-		barStartBeats[i] = curBeat
-		dur := s.EffectiveCapacity(i)
-		nextBeat, err := curBeat.Add(dur)
-		if err != nil {
-			return Plan{}, score.ToDomainError(err)
-		}
-		curBeat = nextBeat
+	steps, curBeat, err := newRepeatUnroller().unroll(s)
+	if err != nil {
+		return Plan{}, err
 	}
-
-	ft := newFermataTimeline(s, barStartBeats, curBeat)
-	for i := 0; i < barCount; i++ {
-		dur := s.EffectiveCapacity(i)
-		tempo := s.ActiveTempo(i)
-		ts := s.ActiveTimeSignature(i)
-		startSec := ft.beatToSec(barStartBeats[i])
-		endBeat, _ := barStartBeats[i].Add(dur)
-		endSec := ft.beatToSec(endBeat)
-		mNum := i + 1
+	hasPickup := s.MeasureMap[0].IsPickup()
+	measureSpans := make([]MeasureSpan, len(steps))
+	ft := newFermataTimeline(s, steps, curBeat)
+	for _, stp := range steps {
+		mIdx := stp.writtenMeasureIdx
+		tempo := s.ActiveTempo(mIdx)
+		ts := s.ActiveTimeSignature(mIdx)
+		startSec := ft.beatToSec(stp.startBeat)
+		endSec := ft.beatToSec(stp.endBeat())
+		mNum := mIdx + 1
 		if hasPickup {
-			mNum = i
+			mNum = mIdx
 		}
-		measureSpans[i] = MeasureSpan{
-			MeasureID:       string(s.MeasureMap[i].MeasureID),
-			MeasureIndex:    i,
+		measureSpans[stp.stepIdx] = MeasureSpan{
+			MeasureID:       string(s.MeasureMap[mIdx].MeasureID),
+			MeasureIndex:    stp.stepIdx,
 			MeasureNumber:   mNum,
-			StartBeat:       barStartBeats[i],
-			DurationBeat:    dur,
+			StartBeat:       stp.startBeat,
+			DurationBeat:    stp.durationBeat,
 			StartSec:        startSec,
 			DurationSec:     endSec - startSec,
 			BeatDurationSec: BeatToSeconds(tempo, ts.BeatUnit()),
@@ -187,46 +177,32 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 	}
 	beatToSec := ft.beatToSec
 
-	// Build event timing lookup and per-MIDI tie graph.
-	evTiming := make(map[string]eventTiming)
-	for _, p := range s.Parts {
-		for _, st := range p.Staves {
-			for mIdx, m := range st.Measures {
-				for _, v := range m.Voices {
-					pos := barStartBeats[mIdx]
-					for _, ev := range v.Events {
-						end, _ := pos.Add(ev.Duration)
-						evTiming[ev.EventID] = eventTiming{onsetBeat: pos, endBeat: end, staffID: st.StaffID, event: ev}
-						pos = end
-					}
-				}
-			}
-		}
-	}
-
-	tg := newTieGraph(s, evTiming)
-	dynsByStaff, hairpinsByStaff := buildExpressionTables(s, evTiming)
+	evTiming, stepsByEventID, measureByEventID := buildStepIndex(s, steps)
+	tg := newTieGraph(s, steps, evTiming, stepsByEventID, measureByEventID)
+	dynsByStaff, hairpinsByStaff := buildExpressionTables(s, steps, evTiming, stepsByEventID, measureByEventID)
 
 	var playheadSpans []PlayheadSpan
 	var timedEvents []TimedEvent
 
-	for pIdx, p := range s.Parts {
-		inst := InstrumentVocal
-		if p.Role == score.RolePiano {
-			inst = InstrumentPiano
-		}
-		for sIdx, st := range p.Staves {
-			staffDyns := dynsByStaff[string(st.StaffID)]
-			staffHps := hairpinsByStaff[string(st.StaffID)]
-			for mIdx, m := range st.Measures {
+	for _, stp := range steps {
+		mIdx := stp.writtenMeasureIdx
+		for pIdx, p := range s.Parts {
+			inst := InstrumentVocal
+			if p.Role == score.RolePiano {
+				inst = InstrumentPiano
+			}
+			for sIdx, st := range p.Staves {
+				staffDyns := dynsByStaff[string(st.StaffID)]
+				staffHps := hairpinsByStaff[string(st.StaffID)]
+				m := st.Measures[mIdx]
 				for vIdx, v := range m.Voices {
-					pos := barStartBeats[mIdx]
-					gp := newGraceRunScheduler().planVoice(v.Events, barStartBeats[mIdx], curBeat, tg)
+					pos := stp.startBeat
+					gp := newGraceRunScheduler().planVoice(stp.stepIdx, v.Events, stp.startBeat, curBeat, tg)
 					ornRealizer := newOrnamentRealizer(s.ActiveKeySignature(mIdx))
 					for eIdx, ev := range v.Events {
 						if ev.Grace != nil {
 							if tt, hasTrim := gp.tiedTrimFor(eIdx); hasTrim {
-								trimEmittedTail(&timedEvents, tt.prevEventID, tt.cutoffBeat, beatToSec)
+								trimEmittedTail(&timedEvents, stp.stepIdx, tt.prevEventID, tt.cutoffBeat, beatToSec)
 							}
 							for _, sl := range gp.slicesFor(eIdx) {
 								gEv := v.Events[sl.eventIdx]
@@ -259,6 +235,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 										EndVelocity:    vel,
 										partIdx:        pIdx,
 										staffIdx:       sIdx,
+										tailStepIdx:    stp.stepIdx,
 									})
 								}
 							}
@@ -270,7 +247,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 						endSec := beatToSec(endBeat)
 						playheadSpans = append(playheadSpans, PlayheadSpan{
 							EventID:      ev.EventID,
-							TiedFromID:   tg.playheadTiedFrom(ev),
+							TiedFromID:   tg.playheadTiedFrom(stp.stepIdx, ev),
 							PartID:       string(p.PartID),
 							StaffID:      string(st.StaffID),
 							MeasureID:    string(m.MeasureID),
@@ -298,17 +275,17 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 
 						for _, pitch := range ev.AllPitches() {
 							midi := pitch.MIDI()
-							if tg.isContinuation(ev.EventID, midi) {
+							if tg.isContinuation(stp.stepIdx, ev.EventID, midi) {
 								continue
 							}
-							chainIDs, totalDur := tg.resolveChain(ev.EventID, midi, ev.Duration, evTiming)
+							chainIDs, tailStepIdx, totalDur := tg.resolveChain(stp.stepIdx, ev.EventID, midi, ev.Duration, evTiming)
 							remTotalDur, _ := totalDur.Sub(startShift)
 							if !remTotalDur.IsPositive() {
 								remTotalDur = totalDur
 							}
 							tailEv := ev
 							if len(chainIDs) > 0 {
-								if tailTiming, ok := evTiming[chainIDs[len(chainIDs)-1]]; ok {
+								if tailTiming, ok := evTiming[stepEventKey{stepIdx: tailStepIdx, eventID: chainIDs[len(chainIDs)-1]}]; ok {
 									tailEv = tailTiming.event
 								}
 							}
@@ -366,6 +343,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 										EndVelocity:    endVel,
 										partIdx:        pIdx,
 										staffIdx:       sIdx,
+										tailStepIdx:    tailStepIdx,
 									})
 								}
 								continue
@@ -391,6 +369,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								EndVelocity:    endVel,
 								partIdx:        pIdx,
 								staffIdx:       sIdx,
+								tailStepIdx:    tailStepIdx,
 							})
 						}
 						pos = endBeat

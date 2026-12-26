@@ -102,6 +102,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 	buf.WriteString("  </part-list>\n")
 
 	hasPickup := s.MeasureMap[0].IsPickup()
+	barExp := newBarlineExporter(s.MeasureMap)
 	for pIdx, p := range s.Parts {
 		pid := fmt.Sprintf("P%d", pIdx+1)
 		fmt.Fprintf(&buf, "  <part id=\"%s\">\n", pid)
@@ -115,6 +116,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 			} else {
 				fmt.Fprintf(&buf, "    <measure number=\"%d\">\n", mNum)
 			}
+			barExp.writeLeftBarline(&buf, mIdx)
 			if mIdx == 0 || meta.TimeSignature != nil || meta.KeySignature != nil {
 				writeAttributes(&buf, s, p, mIdx, divisions)
 			}
@@ -155,6 +157,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 					}
 				}
 			}
+			barExp.writeRightBarline(&buf, mIdx)
 			buf.WriteString("    </measure>\n")
 		}
 		buf.WriteString("  </part>\n")

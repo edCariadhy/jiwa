@@ -305,7 +305,7 @@ func TestUnclosedWedgeAndSpanCapture(t *testing.T) {
 		}
 	})
 
-	t.Run("FX-3.B3 grace and repeat still emit WarnUnsupportedElement", func(t *testing.T) {
+	t.Run("FX-3.B3 grace and repeat emit zero WarnUnsupportedElement", func(t *testing.T) {
 		xmlInput := `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="3.1">
   <part-list><score-part id="P1"><part-name>Flute</part-name></score-part></part-list>
@@ -335,8 +335,11 @@ func TestUnclosedWedgeAndSpanCapture(t *testing.T) {
 				seenRepeat = true
 			}
 		}
-		if seenGrace || !seenRepeat {
-			t.Fatalf("expected repeat WarnUnsupportedElement and 0 grace warnings, got %+v", res.Warnings)
+		if seenGrace || seenRepeat {
+			t.Fatalf("expected 0 grace and 0 repeat warnings, got %+v", res.Warnings)
+		}
+		if res.Score.MeasureMap[0].BarlineLeft != score.BarlineRepeatStart {
+			t.Fatalf("expected BarlineRepeatStart on m1, got %q", res.Score.MeasureMap[0].BarlineLeft)
 		}
 	})
 }

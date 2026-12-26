@@ -87,6 +87,7 @@ func importMusicXML(raw []byte) (ImportResult, error) {
 		s.Parts = append(s.Parts, part)
 	}
 
+	newBarlineImporter().importAll(s, doc.Parts)
 	warnings = append(warnings, reconcileImportedSpans(s)...)
 	if err := s.Validate(); err != nil {
 		return ImportResult{}, err
@@ -295,14 +296,6 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 				var xn xmlNote
 				_ = xml.Unmarshal(wrapXML("note", item.Inner), &xn)
 				handleImportedNote(st, xn)
-
-			case "barline":
-				if bytes.Contains(item.Inner, []byte("repeat")) {
-					warnings = append(warnings, Warning{
-						Code: WarnUnsupportedElement, MeasureNumber: mNum, PartName: pName, Element: "repeat",
-						Message: "ignored unsupported barline repeat",
-					})
-				}
 			}
 		}
 

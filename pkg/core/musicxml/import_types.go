@@ -193,6 +193,24 @@ type xmlLyric struct {
 	Text     string `xml:"text"`
 }
 
+type xmlBarline struct {
+	Location string      `xml:"location,attr"`
+	BarStyle string      `xml:"bar-style"`
+	Repeat   *xmlRepeat  `xml:"repeat"`
+	Endings  []xmlEnding `xml:"ending"`
+}
+
+type xmlRepeat struct {
+	Direction string `xml:"direction,attr"`
+	Times     string `xml:"times,attr"`
+}
+
+type xmlEnding struct {
+	Number string `xml:"number,attr"`
+	Type   string `xml:"type,attr"`
+	Text   string `xml:",chardata"`
+}
+
 func defaultShortName(role score.PartRole, name string) string {
 	switch role {
 	case score.RoleSoprano:

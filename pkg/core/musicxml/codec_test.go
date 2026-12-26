@@ -90,6 +90,7 @@ func TestMusicXMLRoundTripAndWarningMatrix(t *testing.T) {
         <duration>8</duration>
         <tie type="stop"/>
         <voice>1</voice>
+        <notations><arpeggiate/></notations>
         <lyric number="1"><syllabic>single</syllabic><text>dropme</text></lyric>
       </note>
     </measure>
@@ -110,6 +111,12 @@ func TestMusicXMLRoundTripAndWarningMatrix(t *testing.T) {
 		}
 		for _, w := range res.Warnings {
 			wantCodes[w.Code] = true
+			if w.Code == musicxml.WarnUnsupportedElement && w.Element == "repeat" {
+				t.Fatalf("unexpected repeat warning: %+v", w)
+			}
+		}
+		if res.Score.MeasureMap[0].BarlineLeft != score.BarlineRepeatStart {
+			t.Fatalf("expected BarlineRepeatStart on m1, got %q", res.Score.MeasureMap[0].BarlineLeft)
 		}
 		for code, seen := range wantCodes {
 			if !seen {
