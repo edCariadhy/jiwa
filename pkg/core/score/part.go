@@ -63,7 +63,10 @@ func (mm MeasureMeta) Clone() MeasureMeta {
 	return cp
 }
 
-// Measure holds the musical voices (1 or 2) for one bar in a Staff.
+// MaxVoicesPerStaff caps simultaneous polyphonic voices per measure on a single staff.
+const MaxVoicesPerStaff = 4
+
+// Measure holds the musical voices (1..MaxVoicesPerStaff) for one bar in a Staff.
 type Measure struct {
 	MeasureID NodeID       `json:"measureId"`
 	Voices    []note.Voice `json:"voices"`
@@ -96,13 +99,13 @@ func (m Measure) Clone() Measure {
 	return Measure{MeasureID: m.MeasureID, Voices: voices}
 }
 
-// Validate verifies measure ID, 1..2 voices, valid events, and exact bar capacity.
+// Validate verifies measure ID, 1..MaxVoicesPerStaff voices, valid events, and exact bar capacity.
 func (m Measure) Validate(capacity measure.Fraction) error {
 	if err := m.MeasureID.Validate(); err != nil {
 		return err
 	}
-	if len(m.Voices) == 0 || len(m.Voices) > 2 {
-		return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s must have 1..2 voices, got %d", m.MeasureID, len(m.Voices)))
+	if len(m.Voices) == 0 || len(m.Voices) > MaxVoicesPerStaff {
+		return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s must have 1..%d voices, got %d", m.MeasureID, MaxVoicesPerStaff, len(m.Voices)))
 	}
 	for _, v := range m.Voices {
 		if err := NodeID(v.VoiceID).Validate(); err != nil {

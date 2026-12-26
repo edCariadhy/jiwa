@@ -48,7 +48,7 @@ func (v Voice) OffsetOf(id string) (measure.Fraction, int, bool) {
 	return measure.Fraction{}, -1, false
 }
 
-// HasNotesPast reports whether any pitched note extends strictly past limit.
+// HasNotesPast reports whether any pitched note or chord extends strictly past limit.
 func (v Voice) HasNotesPast(limit measure.Fraction) (bool, measure.Fraction, Event) {
 	cur := measure.Fraction{Num: 0, Den: 1}
 	for _, ev := range v.Events {
@@ -56,7 +56,7 @@ func (v Voice) HasNotesPast(limit measure.Fraction) (bool, measure.Fraction, Eve
 		if err != nil {
 			return true, cur, ev
 		}
-		if ev.IsNote() && end.Cmp(limit) > 0 {
+		if ev.IsPitched() && end.Cmp(limit) > 0 {
 			return true, cur, ev
 		}
 		cur = end
@@ -64,7 +64,7 @@ func (v Voice) HasNotesPast(limit measure.Fraction) (bool, measure.Fraction, Eve
 	return false, measure.Fraction{Num: 0, Den: 1}, Event{}
 }
 
-// LastNoteBefore returns the pitch of the latest Note starting strictly before offset.
+// LastNoteBefore returns the top sounding pitch of the latest pitched event starting strictly before offset.
 func (v Voice) LastNoteBefore(offset measure.Fraction) (Pitch, bool) {
 	cur := measure.Fraction{Num: 0, Den: 1}
 	var last Pitch
@@ -73,8 +73,8 @@ func (v Voice) LastNoteBefore(offset measure.Fraction) (Pitch, bool) {
 		if cur.Cmp(offset) >= 0 {
 			break
 		}
-		if ev.IsNote() && ev.Pitch != nil {
-			last = *ev.Pitch
+		if p, ok := ev.TopPitch(); ok {
+			last = p
 			found = true
 		}
 		next, err := cur.Add(ev.Duration)

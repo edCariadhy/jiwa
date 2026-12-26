@@ -254,4 +254,105 @@ describe("SvgDomGeometryExtractor (Page-CTM & Per-Staff Cached)", () => {
       (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
     }
   });
+
+  it("extracts 4 layers, indexes g.chord 1:1 excluding nested g.note, and computes notehead-centered chord anchors (F-10A, F-10N1, M-19)", () => {
+    const svgMarkup = `
+      <svg viewBox="0 0 920 320" xmlns="http://www.w3.org/2000/svg">
+        <svg class="definition-scale" viewBox="0 0 23000 8000">
+          <g class="page-margin">
+            <g class="system">
+              <g id="m_1" class="measure" data-n="1">
+                <g class="mNum"><text x="50" y="300">1</text></g>
+                <g class="staff" data-n="1">
+                  <path d="M0 500 L5000 500" />
+                  <path d="M0 1300 L5000 1300" />
+                  <g class="layer" data-n="1">
+                    <g id="e_ch" class="chord">
+                      <g class="stem"></g>
+                      <g id="e_ch__p0" class="note"><g class="notehead nh0"></g></g>
+                      <g id="e_ch__p1" class="note"><g class="notehead nh1"></g></g>
+                    </g>
+                  </g>
+                  <g class="layer" data-n="2">
+                    <g id="e_v2" class="rest"></g>
+                  </g>
+                  <g class="layer" data-n="3">
+                    <g id="e_v3" class="rest"></g>
+                  </g>
+                  <g class="layer" data-n="4">
+                    <g id="e_v4" class="note"><g class="notehead nh4"></g></g>
+                  </g>
+                </g>
+                <g class="barLine"><path d="M4980 500 L4980 1300" /></g>
+              </g>
+            </g>
+          </g>
+        </svg>
+      </svg>
+    `;
+
+    const prevDOMPoint = (globalThis as { DOMPoint?: unknown }).DOMPoint;
+    (globalThis as { DOMPoint?: unknown }).DOMPoint = class {
+      constructor(public x: number, public y: number) {}
+      matrixTransform(m: FakeMatrix) {
+        return { x: m.a * this.x + m.c * this.y + m.e, y: m.b * this.x + m.d * this.y + m.f };
+      }
+    };
+
+    try {
+      const extractor = new SvgDomGeometryExtractor();
+      const rootCtm = makeMatrix(1, 1, 0, 0);
+      const innerCtm = makeMatrix(1, 1, 0, 0);
+      let ctmCalls = 0;
+
+      const origSvgProto = SVGElement.prototype as unknown as Record<string, unknown>;
+      const prevGetBBox = origSvgProto.getBBox;
+      const prevGetScreenCTM = origSvgProto.getScreenCTM;
+
+      origSvgProto.getScreenCTM = function (this: SVGElement) {
+        ctmCalls += 1;
+        return this.tagName.toLowerCase() === "svg" && !this.classList.contains("definition-scale")
+          ? rootCtm
+          : innerCtm;
+      };
+      origSvgProto.getBBox = function (this: SVGElement): FakeBox {
+        if (this.id === "e_ch") return { x: 80, y: 10, width: 200, height: 300 }; // Tall stem + wide accid
+        if (this.classList.contains("nh0")) return { x: 100, y: 100, width: 20, height: 10 }; // centerY = 105
+        if (this.classList.contains("nh1")) return { x: 120, y: 140, width: 20, height: 10 }; // centerY = 145
+        if (this.classList.contains("nh4")) return { x: 105, y: 120, width: 20, height: 10 };
+        if (this.classList.contains("staff")) return { x: 0, y: 50, width: 500, height: 120 };
+        if (this.tagName.toLowerCase() === "path") {
+          const d = this.getAttribute("d") ?? "";
+          const y = d.includes("1300") ? 170 : 50;
+          return { x: 0, y, width: 500, height: 0 };
+        }
+        return { x: 100, y: 50, width: 40, height: 20 };
+      };
+
+      try {
+        const raw = extractor.extractPageGeometry(0, svgMarkup, 0);
+        expect(ctmCalls).toBeLessThanOrEqual(2);
+        expect(raw.events.map((e) => e.eventId)).toEqual(["e_ch", "e_v2", "e_v3", "e_v4"]);
+        expect(raw.events.some((e) => e.eventId.includes("__p"))).toBe(false);
+        expect(raw.events.map((e) => e.layerN)).toEqual([1, 2, 3, 4]);
+
+        const ch = raw.events[0]!;
+        // anchorX = (minLeft=100 + maxRight=140) / 2 = 120
+        expect(ch.anchorX).toBeCloseTo(120, 5);
+        // noteheadCenterY = (minCenterY=105 + maxCenterY=145) / 2 = 125 (ignores tall stem bbox!)
+        expect(ch.noteheadCenterY).toBeCloseTo(125, 5);
+
+        // DOM g.note markup remains completely intact in svgMarkup
+        expect(raw.svgMarkup).toContain('id="e_ch__p0"');
+        expect(raw.svgMarkup).toContain('id="e_ch__p1"');
+
+        extractor.dispose();
+      } finally {
+        origSvgProto.getBBox = prevGetBBox;
+        origSvgProto.getScreenCTM = prevGetScreenCTM;
+      }
+    } finally {
+      (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
+    }
+  });
 });

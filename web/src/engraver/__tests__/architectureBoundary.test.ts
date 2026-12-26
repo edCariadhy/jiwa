@@ -29,7 +29,7 @@ function stripCommentsAndStrings(src: string): string {
 describe("Engraver Architecture Boundary & Ratchet Audit", () => {
   it("keeps web/src/engraver/core/** free of adapters, verovio, sibling domains, and DOM APIs and <= 500 LOC per file", () => {
     const coreFiles = listTsFiles(CORE_DIR);
-    expect(coreFiles.length).toBeGreaterThanOrEqual(14);
+    expect(coreFiles.length).toBeGreaterThanOrEqual(15);
 
     const forbiddenCoreCodeTokens = [
       /\bwindow\b/,
@@ -52,6 +52,9 @@ describe("Engraver Architecture Boundary & Ratchet Audit", () => {
       const src = readFileSync(file, "utf8");
       const lineCount = src.split("\n").length;
       expect(lineCount, `${file} exceeds 500 LOC`).toBeLessThanOrEqual(500);
+      if (file.endsWith("/validate.ts") || file.endsWith("/hitMapCoverageSpec.ts")) {
+        expect(lineCount, `${file} exceeds 420 LOC`).toBeLessThan(420);
+      }
 
       const codeOnly = stripCommentsAndStrings(src);
       for (const pattern of forbiddenCoreCodeTokens) {
@@ -106,5 +109,11 @@ describe("Engraver Architecture Boundary & Ratchet Audit", () => {
       const src = readFileSync(file, "utf8");
       expect(src, `${file} contains Epic 3/4 stub marker`).not.toMatch(/\b(?:TODO|FIXME|NotImplemented)\b/);
     }
+
+    const validateSrc = readFileSync(resolve(CORE_DIR, "validate.ts"), "utf8");
+    expect(validateSrc).not.toMatch(/\.voices\.length\s*>\s*2\b/);
+
+    const meiSrc = readFileSync(resolve(CORE_DIR, "meiSerializer.ts"), "utf8");
+    expect(meiSrc).toContain("<chord");
   });
 });

@@ -1,42 +1,31 @@
-import type { Rect, RenderedScore } from "../../contracts/engraver";
 import { Rational } from "../../contracts/rational";
-import type { LyricDTO, Pitch, PitchStep, ScoreDTO } from "../../contracts/score";
+import type {
+  ChordEventDTO,
+  EventDTO,
+  LyricDTO,
+  NoteEventDTO,
+  ScoreDTO,
+  VoiceSlot,
+} from "../../contracts/score";
 import { ClefSpec } from "./clef";
 import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { Specification } from "./ports";
-import { SpanIndex, type EventLocation } from "./spanIndex";
+import {
+  SpanIndex,
+  computeMidiPitch,
+  isValidPitchInRange,
+  type EventLocation,
+} from "./spanIndex";
 
-const VALID_STEPS: ReadonlySet<PitchStep> = new Set(["C", "D", "E", "F", "G", "A", "B"]);
-const STEP_SEMITONE: Readonly<Record<PitchStep, number>> = {
-  C: 0,
-  D: 2,
-  E: 4,
-  F: 5,
-  G: 7,
-  A: 9,
-  B: 11,
-};
+export {
+  HitMapCoverageSpec,
+  validateHitMapCoverage,
+  type HitMapCoverageCandidate,
+} from "./hitMapCoverageSpec";
+
+const MAX_VOICES_PER_STAFF = 4;
 const VALID_SYLLABICS: ReadonlySet<string> = new Set(["single", "begin", "middle", "end"]);
-const MIN_MIDI_PITCH = 21; // A0
-const MAX_MIDI_PITCH = 108; // C8
-
-function computeMidiPitch(pitch: Pitch): number {
-  return (pitch.octave + 1) * 12 + STEP_SEMITONE[pitch.step] + pitch.alter;
-}
-
-function isPositiveFiniteRect(rect: Rect | null | undefined): rect is Rect {
-  return (
-    rect !== null &&
-    rect !== undefined &&
-    Number.isFinite(rect.x) &&
-    Number.isFinite(rect.y) &&
-    Number.isFinite(rect.width) &&
-    rect.width > 0 &&
-    Number.isFinite(rect.height) &&
-    rect.height > 0
-  );
-}
 
 function validateLyrics(eventId: string, lyrics: readonly LyricDTO[], reasons: string[]): void {
   const seenVerses = new Set<number>();
@@ -57,7 +46,84 @@ function validateLyrics(eventId: string, lyrics: readonly LyricDTO[], reasons: s
   }
 }
 
-/** Specification validating v2.0 multistaff/multi-voice ScoreDTO invariants before serialization. */
+function validateNoteEvent(ev: NoteEventDTO, reasons: string[]): void {
+  if ((ev as { pitches?: unknown }).pitches !== undefined) {
+    reasons.push(`Note event ${ev.eventId} must not contain pitches`);
+  }
+  const pitch = ev.pitch;
+  if (!isValidPitchInRange(pitch)) {
+    const raw = pitch as { step?: string; octave?: number; alter?: number } | null | undefined;
+    const validStep =
+      raw && (raw.step === "C" || raw.step === "D" || raw.step === "E" || raw.step === "F" || raw.step === "G" || raw.step === "A" || raw.step === "B");
+    if (
+      validStep &&
+      Number.isInteger(raw.octave) &&
+      Number.isInteger(raw.alter) &&
+      (raw.alter as number) >= -2 &&
+      (raw.alter as number) <= 2
+    ) {
+      const midi = computeMidiPitch(raw as NoteEventDTO["pitch"]);
+      reasons.push(`Pitch out of A0..C8 (MIDI 21..108) range on note ${ev.eventId}: midi=${midi}`);
+    } else {
+      reasons.push(`Invalid pitch on note ${ev.eventId}`);
+    }
+  }
+  if (ev.lyrics) {
+    validateLyrics(ev.eventId, ev.lyrics, reasons);
+  }
+}
+
+function validateChordEvent(ev: ChordEventDTO, reasons: string[]): void {
+  if ((ev as { pitch?: unknown }).pitch !== undefined) {
+    reasons.push(`Chord event ${ev.eventId} must not contain singular pitch`);
+  }
+  if (!Array.isArray(ev.pitches) || ev.pitches.length < 2) {
+    reasons.push(`Chord event ${ev.eventId} must contain at least 2 pitches`);
+    return;
+  }
+
+  let prevMidi = -Infinity;
+  for (let i = 0; i < ev.pitches.length; i++) {
+    const p = ev.pitches[i];
+    if (!isValidPitchInRange(p)) {
+      reasons.push(`Invalid or out-of-range pitch at index ${i} on chord ${ev.eventId}`);
+      return;
+    }
+    const midi = computeMidiPitch(p);
+    if (midi <= prevMidi) {
+      reasons.push(
+        `Chord event ${ev.eventId} pitches must be strictly ascending MIDI (${prevMidi} >= ${midi} at index ${i})`
+      );
+      return;
+    }
+    prevMidi = midi;
+  }
+
+  if (ev.lyrics) {
+    validateLyrics(ev.eventId, ev.lyrics, reasons);
+  }
+}
+
+function validateEventPayload(ev: EventDTO, reasons: string[]): void {
+  if (ev.kind === "note") {
+    validateNoteEvent(ev, reasons);
+    return;
+  }
+  if (ev.kind === "chord") {
+    validateChordEvent(ev, reasons);
+    return;
+  }
+  if (ev.kind === "rest") {
+    const raw = ev as { pitch?: unknown; pitches?: unknown; lyrics?: unknown };
+    if (raw.pitch !== undefined || raw.pitches !== undefined || raw.lyrics !== undefined) {
+      reasons.push(`Rest event ${ev.eventId} must not carry pitch, pitches, or lyrics`);
+    }
+    return;
+  }
+  reasons.push(`Unsupported event kind on ${String((ev as { eventId?: unknown }).eventId)}`);
+}
+
+/** Specification validating v2.0 multistaff, 4-voice, and chord ScoreDTO invariants before serialization. */
 export class EngraverInputSpec implements Specification<ScoreDTO> {
   isSatisfiedBy(score: ScoreDTO): boolean {
     return this.failureReasons(score).length === 0;
@@ -89,9 +155,26 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
       return reasons;
     }
 
+    const metricContexts = this.validateMeasureMap(score, reasons);
+    const { eventLocationById, staffNByStaffId } = this.validateParts(score, metricContexts, reasons);
+
+    if (!Array.isArray(score.spans)) {
+      reasons.push("spans must be an array");
+    } else {
+      try {
+        SpanIndex.fromScore(score, eventLocationById, staffNByStaffId);
+      } catch (err) {
+        reasons.push(err instanceof Error ? err.message : "Invalid score spans");
+      }
+    }
+
+    return reasons;
+  }
+
+  private validateMeasureMap(score: ScoreDTO, reasons: string[]): MetricContext[] {
     const seenMetaIds = new Set<string>();
-    const hasPickup = firstMeta.capacityOverride !== undefined;
-    let activeTs = firstMeta.timeSignature;
+    const hasPickup = score.measureMap[0]?.capacityOverride !== undefined;
+    let activeTs = score.measureMap[0]!.timeSignature!;
     const metricContexts: MetricContext[] = [];
 
     for (let i = 0; i < score.measureMap.length; i++) {
@@ -125,6 +208,17 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
       }
     }
 
+    return metricContexts;
+  }
+
+  private validateParts(
+    score: ScoreDTO,
+    metricContexts: readonly MetricContext[],
+    reasons: string[]
+  ): {
+    readonly eventLocationById: Map<string, EventLocation>;
+    readonly staffNByStaffId: Map<string, number>;
+  } {
     const seenPartIds = new Set<string>();
     const seenStaffIds = new Set<string>();
     const seenVoiceIds = new Set<string>();
@@ -180,8 +274,14 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
               `measureId mismatch on staff ${staff.staffId} index ${i}: ${meta.measureId} !== ${measure.measureId}`
             );
           }
-          if (!Array.isArray(measure.voices) || measure.voices.length < 1 || measure.voices.length > 2) {
-            reasons.push(`Measure ${meta.measureId} on staff ${staff.staffId} must have 1 or 2 voices`);
+          if (
+            !Array.isArray(measure.voices) ||
+            measure.voices.length < 1 ||
+            measure.voices.length > MAX_VOICES_PER_STAFF
+          ) {
+            reasons.push(
+              `Measure ${meta.measureId} on staff ${staff.staffId} must have 1 to ${MAX_VOICES_PER_STAFF} voices`
+            );
             continue;
           }
 
@@ -207,7 +307,8 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
                   measureId: meta.measureId,
                   staffId: staff.staffId,
                   voiceId: voice.voiceId,
-                  voiceSlot: vIdx as 0 | 1,
+                  voiceSlot: vIdx as VoiceSlot,
+                  event: ev,
                 });
               }
 
@@ -221,31 +322,7 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
                 reasons.push(err instanceof Error ? err.message : `Invalid duration on ${ev.eventId}`);
               }
 
-              if (ev.kind === "note") {
-                const p = ev.pitch;
-                if (
-                  !p ||
-                  !VALID_STEPS.has(p.step) ||
-                  !Number.isInteger(p.octave) ||
-                  p.alter < -2 ||
-                  p.alter > 2 ||
-                  !Number.isInteger(p.alter)
-                ) {
-                  reasons.push(`Invalid pitch on note ${ev.eventId}`);
-                } else {
-                  const midi = computeMidiPitch(p);
-                  if (midi < MIN_MIDI_PITCH || midi > MAX_MIDI_PITCH) {
-                    reasons.push(
-                      `Pitch out of A0..C8 (MIDI 21..108) range on note ${ev.eventId}: midi=${midi}`
-                    );
-                  }
-                }
-                if (ev.lyrics) {
-                  validateLyrics(ev.eventId, ev.lyrics, reasons);
-                }
-              } else if (ev.kind !== "rest") {
-                reasons.push(`Unsupported event kind on ${String((ev as { eventId?: unknown }).eventId)}`);
-              }
+              validateEventPayload(ev, reasons);
             }
 
             if (ctx && !sumDuration.equals(ctx.effectiveCapacity())) {
@@ -258,208 +335,10 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
       }
     }
 
-    if (!Array.isArray(score.spans)) {
-      reasons.push("spans must be an array");
-    } else {
-      try {
-        SpanIndex.fromScore(score, eventLocationById, staffNByStaffId);
-      } catch (err) {
-        reasons.push(err instanceof Error ? err.message : "Invalid score spans");
-      }
-    }
-
-    return reasons;
-  }
-}
-
-export interface HitMapCoverageCandidate {
-  readonly score: ScoreDTO;
-  readonly rendered: RenderedScore;
-}
-
-/** Specification enforcing EI-1 1:1 multistaff AST-to-HitBox bijection and geometry invariants. */
-export class HitMapCoverageSpec implements Specification<HitMapCoverageCandidate> {
-  isSatisfiedBy(candidate: HitMapCoverageCandidate): boolean {
-    return this.failureReasons(candidate).length === 0;
-  }
-
-  failureReasons(candidate: HitMapCoverageCandidate): readonly string[] {
-    const { score, rendered } = candidate;
-    const reasons: string[] = [];
-
-    if (rendered.pages.length === 0) {
-      reasons.push("RenderedScore must contain at least one page");
-    }
-    for (let i = 0; i < rendered.pages.length; i++) {
-      const page = rendered.pages[i];
-      if (!page || page.pageIndex !== i) {
-        reasons.push(`Page index mismatch at ${i}`);
-      } else if (
-        !page.svgMarkup ||
-        !page.viewBox ||
-        !Number.isFinite(page.width) ||
-        page.width <= 0 ||
-        !Number.isFinite(page.height) ||
-        page.height <= 0
-      ) {
-        reasons.push(`Invalid page dimensions or markup on page ${i}`);
-      }
-    }
-
-    if (rendered.systems.length === 0) {
-      reasons.push("RenderedScore must contain at least one system");
-    }
-    for (let s = 0; s < rendered.systems.length; s++) {
-      const sys = rendered.systems[s];
-      if (!sys || sys.systemIndex !== s) {
-        reasons.push(`System index mismatch at ${s}`);
-      } else if (
-        sys.pageIndex < 0 ||
-        sys.pageIndex >= rendered.pages.length ||
-        !isPositiveFiniteRect(sys.bbox) ||
-        !sys.firstMeasureId ||
-        !sys.lastMeasureId
-      ) {
-        reasons.push(`Invalid SystemHitBox geometry at system ${s}`);
-      }
-    }
-
-    const expectedStaffIds = new Set<string>();
-    const expectedStaffNById = new Map<string, number>();
-    let staffN = 0;
-    for (const part of score.parts) {
-      for (const staff of part.staves) {
-        staffN += 1;
-        expectedStaffIds.add(staff.staffId);
-        expectedStaffNById.set(staff.staffId, staffN);
-        if (rendered.staffNByStaffId.get(staff.staffId) !== staffN) {
-          reasons.push(`staffNByStaffId mismatch for ${staff.staffId}`);
-        }
-      }
-    }
-    if (rendered.staffNByStaffId.size !== expectedStaffIds.size) {
-      reasons.push(
-        `staffNByStaffId size ${rendered.staffNByStaffId.size} !== totalStaffCount ${expectedStaffIds.size}`
-      );
-    }
-
-    const expectedStavesLen = rendered.systems.length * expectedStaffIds.size;
-    if (rendered.staves.length !== expectedStavesLen) {
-      reasons.push(
-        `StaffHitBox count ${rendered.staves.length} !== systems(${rendered.systems.length}) * staves(${expectedStaffIds.size})`
-      );
-    }
-    const seenSystemStaff = new Set<string>();
-    for (const st of rendered.staves) {
-      const key = `${st.systemIndex}:${st.staffId}`;
-      if (
-        !expectedStaffIds.has(st.staffId) ||
-        expectedStaffNById.get(st.staffId) !== st.staffN ||
-        seenSystemStaff.has(key) ||
-        !(st.staffTop < st.staffBottom) ||
-        !Number.isFinite(st.leftX) ||
-        !Number.isFinite(st.rightX) ||
-        st.leftX > st.rightX
-      ) {
-        reasons.push(`Invalid StaffHitBox for ${key}`);
-      }
-      seenSystemStaff.add(key);
-    }
-
-    const hasPickup = score.measureMap[0]?.capacityOverride !== undefined;
-    for (let i = 0; i < score.measureMap.length; i++) {
-      const meta = score.measureMap[i]!;
-      const isPickup = i === 0 && hasPickup;
-      const expectedBarNum = isPickup ? 0 : hasPickup ? i : i + 1;
-      const mBox = rendered.measures.get(meta.measureId);
-
-      if (!mBox) {
-        reasons.push(`Missing MeasureHitBox for ${meta.measureId}`);
-      } else {
-        if (
-          mBox.measureNumber !== expectedBarNum ||
-          !isPositiveFiniteRect(mBox.bbox) ||
-          !Number.isFinite(mBox.contentStartX) ||
-          !Number.isFinite(mBox.contentEndX) ||
-          mBox.contentStartX > mBox.contentEndX ||
-          !(mBox.staffTop < mBox.staffBottom)
-        ) {
-          reasons.push(`Invalid MeasureHitBox geometry for ${meta.measureId}`);
-        }
-        if (isPickup) {
-          if (mBox.mNumBBox !== null) {
-            reasons.push(`Pickup bar ${meta.measureId} must have mNumBBox === null`);
-          }
-        } else if (!isPositiveFiniteRect(mBox.mNumBBox)) {
-          reasons.push(`Missing or invalid mNumBBox on numbered bar ${meta.measureId}`);
-        }
-      }
-    }
-    if (rendered.measures.size !== score.measureMap.length) {
-      reasons.push(
-        `MeasureHitBox count ${rendered.measures.size} !== AST measure count ${score.measureMap.length}`
-      );
-    }
-
-    const expectedEventIds = new Set<string>();
-    let curStaffN = 0;
-    for (const part of score.parts) {
-      for (const staff of part.staves) {
-        curStaffN += 1;
-        for (const measure of staff.measures) {
-          for (let vIdx = 0; vIdx < measure.voices.length; vIdx++) {
-            const voice = measure.voices[vIdx]!;
-            const expectedLayerN = (vIdx + 1) as 1 | 2;
-            let prevAnchorX = -Infinity;
-
-            for (const ev of voice.events) {
-              expectedEventIds.add(ev.eventId);
-              const eBox = rendered.events.get(ev.eventId);
-              if (!eBox) {
-                reasons.push(`Missing EventHitBox for ${ev.eventId}`);
-                continue;
-              }
-              if (
-                eBox.partId !== part.partId ||
-                eBox.staffId !== staff.staffId ||
-                eBox.voiceId !== voice.voiceId ||
-                eBox.measureId !== measure.measureId ||
-                eBox.staffN !== curStaffN ||
-                eBox.layerN !== expectedLayerN ||
-                !isPositiveFiniteRect(eBox.bbox) ||
-                !Number.isFinite(eBox.anchorX) ||
-                !Number.isFinite(eBox.noteheadCenterY) ||
-                !(eBox.staffTop < eBox.staffBottom)
-              ) {
-                reasons.push(`Invalid EventHitBox metadata/geometry for ${ev.eventId}`);
-                continue;
-              }
-              if (!(eBox.anchorX > prevAnchorX)) {
-                reasons.push(
-                  `Non-monotonic anchorX in (${measure.measureId}, ${staff.staffId}, ${voice.voiceId}) at ${ev.eventId}: ${eBox.anchorX} <= ${prevAnchorX}`
-                );
-              }
-              prevAnchorX = eBox.anchorX;
-            }
-          }
-        }
-      }
-    }
-
-    if (rendered.events.size !== expectedEventIds.size) {
-      reasons.push(
-        `EventHitBox count ${rendered.events.size} !== AST event count ${expectedEventIds.size}`
-      );
-    }
-
-    return reasons;
+    return { eventLocationById, staffNByStaffId };
   }
 }
 
 export function validateEngraverInput(score: ScoreDTO): readonly string[] {
   return new EngraverInputSpec().failureReasons(score);
-}
-
-export function validateHitMapCoverage(score: ScoreDTO, rendered: RenderedScore): readonly string[] {
-  return new HitMapCoverageSpec().failureReasons({ score, rendered });
 }

@@ -1,4 +1,4 @@
-import type { Rect } from "../../contracts/engraver";
+import type { LayerN, Rect } from "../../contracts/engraver";
 
 /** Structured error codes emitted by the engraver bounded domain. */
 export type EngraverErrorCode =
@@ -40,7 +40,7 @@ export interface RawEventGeometry {
   readonly eventId: string;
   readonly measureId: string;
   readonly staffN: number;
-  readonly layerN: 1 | 2;
+  readonly layerN: LayerN;
   readonly systemIndex: number;
   readonly bbox: Rect;
   readonly anchorX: number;

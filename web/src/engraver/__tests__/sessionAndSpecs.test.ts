@@ -307,6 +307,118 @@ describe("EngraverInputSpec & HitMapCoverageSpec", () => {
     ];
     expect(() => buildRenderedScore(score, droppedStaffPages, 4.2)).toThrowError(EngraverError);
   });
+
+  it("accepts 4 voices and valid ascending chords, rejects 5 voices / invalid chords / leaked child __p* hit-boxes (F-09N1, F-10N1, M-19)", () => {
+    const spec = new EngraverInputSpec();
+    const make4VoiceScore = (chordPitches: ScoreDTO["parts"][0]["staves"][0]["measures"][0]["voices"][0]["events"][0] extends infer _ ? Array<{ step: "C" | "D" | "E" | "F" | "G" | "A" | "B"; alter: -2 | -1 | 0 | 1 | 2; octave: number }> : never, voiceCount = 4): ScoreDTO => ({
+      schemaVersion: "2.0",
+      nextId: 50,
+      metadata: { title: "4-Voice Chord", composer: "Test" },
+      measureMap: [
+        {
+          measureId: "m_1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          keySignature: { fifths: 0, mode: "major" },
+        },
+      ],
+      parts: [
+        {
+          partId: "p_1",
+          name: "Piano",
+          shortName: "Pno",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s_1",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m_1",
+                  voices: Array.from({ length: voiceCount }, (_, idx) => ({
+                    voiceId: `v_${idx + 1}`,
+                    events:
+                      idx === 0
+                        ? [{ eventId: "e_chord", kind: "chord" as const, duration: { num: 1, den: 1 }, pitches: chordPitches }]
+                        : [{ eventId: `e_v${idx + 1}`, kind: "rest" as const, duration: { num: 1, den: 1 } }],
+                  })),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      spans: [],
+    });
+
+    const valid4 = make4VoiceScore([
+      { step: "C", alter: 0, octave: 4 },
+      { step: "E", alter: 0, octave: 4 },
+      { step: "G", alter: 0, octave: 4 },
+      { step: "B", alter: 0, octave: 4 },
+    ]);
+    expect(spec.isSatisfiedBy(valid4)).toBe(true);
+
+    // Reject 5 voices
+    expect(spec.isSatisfiedBy(make4VoiceScore([{ step: "C", alter: 0, octave: 4 }, { step: "E", alter: 0, octave: 4 }], 5))).toBe(false);
+    // Reject < 2 pitches
+    expect(spec.isSatisfiedBy(make4VoiceScore([{ step: "C", alter: 0, octave: 4 }]))).toBe(false);
+    // Reject descending [E4, C4]
+    expect(spec.isSatisfiedBy(make4VoiceScore([{ step: "E", alter: 0, octave: 4 }, { step: "C", alter: 0, octave: 4 }]))).toBe(false);
+    // Reject identical [C4, C4]
+    expect(spec.isSatisfiedBy(make4VoiceScore([{ step: "C", alter: 0, octave: 4 }, { step: "C", alter: 0, octave: 4 }]))).toBe(false);
+    // Reject enharmonic duplicate [C#4, Db4]
+    expect(spec.isSatisfiedBy(make4VoiceScore([{ step: "C", alter: 1, octave: 4 }, { step: "D", alter: -1, octave: 4 }]))).toBe(false);
+    // Reject out-of-range pitch in chord
+    expect(spec.isSatisfiedBy(make4VoiceScore([{ step: "A", alter: -1, octave: 0 }, { step: "C", alter: 0, octave: 4 }]))).toBe(false);
+
+    // HitMapCoverageSpec accepts 4-layer geometry
+    const fourLayerPages: RawPageGeometry[] = [
+      {
+        pageIndex: 0,
+        viewBox: "0 0 920 200",
+        width: 920,
+        height: 200,
+        svgMarkup: "<svg/>",
+        systemCount: 1,
+        systems: [{ systemIndex: 0, bbox: { x: 0, y: 0, width: 300, height: 150 }, firstMeasureId: "m_1", lastMeasureId: "m_1" }],
+        staves: [{ staffN: 1, systemIndex: 0, staffTop: 40, staffBottom: 80, leftX: 0, rightX: 300 }],
+        measures: [
+          {
+            measureId: "m_1",
+            systemIndex: 0,
+            bbox: { x: 0, y: 0, width: 300, height: 150 },
+            contentStartX: 40,
+            contentEndX: 290,
+            mNumBBox: { x: 4, y: 4, width: 10, height: 10 },
+            staffTop: 40,
+            staffBottom: 80,
+          },
+        ],
+        events: [1, 2, 3, 4].map((layerN) => ({
+          eventId: layerN === 1 ? "e_chord" : `e_v${layerN}`,
+          measureId: "m_1",
+          staffN: 1,
+          layerN: layerN as 1 | 2 | 3 | 4,
+          systemIndex: 0,
+          bbox: { x: 50, y: 40, width: 16, height: 32 },
+          anchorX: 58,
+          noteheadCenterY: 56,
+          staffTop: 40,
+          staffBottom: 80,
+        })),
+      },
+    ];
+    const rendered = buildRenderedScore(valid4, fourLayerPages, 2.0);
+    expect(rendered.events.size).toBe(4);
+    expect(rendered.events.get("e_v3")?.layerN).toBe(3);
+    expect(rendered.events.get("e_v4")?.layerN).toBe(4);
+
+    // Reject leaked child __p0 ID (M-19)
+    const leakedEvents = new Map(rendered.events);
+    leakedEvents.set("e_chord__p0", { ...rendered.events.get("e_chord")!, eventId: "e_chord__p0" });
+    expect(validateHitMapCoverage(valid4, { ...rendered, events: leakedEvents }).length).toBeGreaterThan(0);
+  });
 });
 
 describe("EngravingSession State Machine", () => {

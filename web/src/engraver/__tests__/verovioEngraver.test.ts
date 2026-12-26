@@ -205,6 +205,7 @@ function makeFakeDeps() {
     loader,
     geometryExtractor,
     setOptions,
+    loadData,
     loadToolkit,
     destroyToolkit,
     disposeExtractor,
@@ -301,5 +302,120 @@ describe("VerovioEngraver facade", () => {
     deps.setFailCoverage(false);
     const ok = engraver.render(valid, { pageWidthPx: 920 });
     expect(ok.events.size).toBe(3);
+  });
+
+  it("renders a 4-voice chord score through fake ports and returns 1:1 chord HitBoxes without mutating errors", async () => {
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 30,
+      metadata: { title: "4-Voice Chord Facade", composer: "Test" },
+      measureMap: [
+        {
+          measureId: "m_1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          keySignature: { fifths: 0, mode: "major" },
+        },
+      ],
+      parts: [
+        {
+          partId: "p_1",
+          name: "Piano",
+          shortName: "Pno",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s_1",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m_1",
+                  voices: [
+                    {
+                      voiceId: "v_1",
+                      events: [
+                        {
+                          eventId: "e_ch1",
+                          kind: "chord",
+                          duration: { num: 1, den: 1 },
+                          pitches: [
+                            { step: "C", alter: 0, octave: 4 },
+                            { step: "E", alter: 0, octave: 4 },
+                            { step: "G", alter: 0, octave: 4 },
+                          ],
+                        },
+                      ],
+                    },
+                    { voiceId: "v_2", events: [{ eventId: "e_v2", kind: "rest", duration: { num: 1, den: 1 } }] },
+                    { voiceId: "v_3", events: [{ eventId: "e_v3", kind: "rest", duration: { num: 1, den: 1 } }] },
+                    { voiceId: "v_4", events: [{ eventId: "e_v4", kind: "rest", duration: { num: 1, den: 1 } }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      spans: [],
+    };
+
+    const deps = makeFakeDeps();
+    deps.extractPageGeometry.mockImplementation(
+      (pageIndex: number, svgMarkup: string, startingSystemIndex: number): RawPageGeometry => ({
+        pageIndex,
+        viewBox: "0 0 920 240",
+        width: 920,
+        height: 240,
+        svgMarkup,
+        systemCount: 1,
+        systems: [
+          {
+            systemIndex: startingSystemIndex,
+            bbox: { x: 10, y: 10, width: 300, height: 120 },
+            firstMeasureId: "m_1",
+            lastMeasureId: "m_1",
+          },
+        ],
+        staves: [{ staffN: 1, systemIndex: startingSystemIndex, staffTop: 30, staffBottom: 70, leftX: 10, rightX: 310 }],
+        measures: [
+          {
+            measureId: "m_1",
+            systemIndex: startingSystemIndex,
+            bbox: { x: 10, y: 10, width: 300, height: 120 },
+            contentStartX: 50,
+            contentEndX: 305,
+            mNumBBox: { x: 12, y: 2, width: 12, height: 10 },
+            staffTop: 30,
+            staffBottom: 70,
+          },
+        ],
+        events: [1, 2, 3, 4].map((layerN) => ({
+          eventId: layerN === 1 ? "e_ch1" : `e_v${layerN}`,
+          measureId: "m_1",
+          staffN: 1,
+          layerN: layerN as 1 | 2 | 3 | 4,
+          systemIndex: startingSystemIndex,
+          bbox: { x: 50, y: 30, width: 16, height: 32 },
+          anchorX: 58,
+          noteheadCenterY: 46,
+          staffTop: 30,
+          staffBottom: 70,
+        })),
+      })
+    );
+
+    const engraver = createVerovioEngraver({
+      loader: deps.loader,
+      geometryExtractor: deps.geometryExtractor,
+      now: deps.now,
+    });
+    await engraver.init();
+    const rendered = engraver.render(score, { pageWidthPx: 920 });
+    expect(rendered.events.size).toBe(4);
+    expect(rendered.events.get("e_ch1")?.layerN).toBe(1);
+    expect(rendered.events.get("e_v4")?.layerN).toBe(4);
+    expect(deps.loadData).toHaveBeenCalledTimes(1);
+    expect((deps.loadData.mock.calls[0] as unknown as [string])[0]).toContain('<chord xml:id="e_ch1"');
+    engraver.dispose();
   });
 });

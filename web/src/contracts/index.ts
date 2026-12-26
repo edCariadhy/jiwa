@@ -1,5 +1,6 @@
 export type {
   Alter,
+  ChordEventDTO,
   ClefKind,
   DynamicLevel,
   EnsemblePreset,
@@ -21,8 +22,10 @@ export type {
   StaffDTO,
   SyllabicKind,
   Tempo,
+  TieSpanDTO,
   TimeSignature,
   VoiceDTO,
+  VoiceSlot,
 } from "./score";
 
 export type {
@@ -69,6 +72,7 @@ export type {
   EngraverOptions,
   EngraverPort,
   EventHitBox,
+  LayerN,
   MeasureHitBox,
   PageRender,
   Rect,

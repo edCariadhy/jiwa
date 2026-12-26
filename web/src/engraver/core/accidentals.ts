@@ -1,5 +1,12 @@
 import { Rational } from "../../contracts/rational";
-import type { Alter, NoteEventDTO, Pitch, PitchStep, VoiceDTO } from "../../contracts/score";
+import type {
+  Alter,
+  ChordEventDTO,
+  NoteEventDTO,
+  Pitch,
+  PitchStep,
+  VoiceDTO,
+} from "../../contracts/score";
 import { EngraverError } from "./errors";
 import type { KeySignatureSpec } from "./keySignature";
 
@@ -22,14 +29,15 @@ export interface ResolvedAccidental {
 
 export interface MeasureVoiceAccidentalResult {
   readonly resolvedByEventId: ReadonlyMap<string, ResolvedAccidental>;
+  readonly resolvedChordByEventId: ReadonlyMap<string, readonly ResolvedAccidental[]>;
   readonly nextState: BarAccidentalState;
 }
 
-interface ChronologicalNoteEntry {
+interface ChronologicalPitchedEntry {
   readonly onset: Rational;
   readonly layerIdx: number;
   readonly seqIdx: number;
-  readonly event: NoteEventDTO;
+  readonly event: NoteEventDTO | ChordEventDTO;
 }
 
 /** Pure immutable per-staff (step, octave) accidental state machine across layers and barlines (EI-5). */
@@ -95,9 +103,41 @@ export class BarAccidentalState {
     };
   }
 
-  /** Resolves all notes across 1-2 voices on a staff in chronological exact rational onset order. */
+  /** Resolves all tones of a chord in ascending pitch order with same-octave split-alter protection. */
+  resolveChord(pitches: readonly Pitch[]): {
+    readonly tones: readonly ResolvedAccidental[];
+    readonly nextState: BarAccidentalState;
+  } {
+    const slotCounts = new Map<string, number>();
+    for (const p of pitches) {
+      const slot = `${p.step}:${p.octave}`;
+      slotCounts.set(slot, (slotCounts.get(slot) ?? 0) + 1);
+    }
+
+    const tones: ResolvedAccidental[] = [];
+    let state: BarAccidentalState = this;
+    for (const p of pitches) {
+      const slot = `${p.step}:${p.octave}`;
+      const res = state.resolveNote(p);
+      if ((slotCounts.get(slot) ?? 0) > 1 && res.accid === null) {
+        tones.push({
+          nextState: res.nextState,
+          accid: ALTER_TO_MEI[p.alter],
+          accidGes: null,
+          isCautionary: false,
+        });
+      } else {
+        tones.push(res);
+      }
+      state = res.nextState;
+    }
+
+    return { tones, nextState: state };
+  }
+
+  /** Resolves all notes and chords across 1-4 voices on a staff in chronological exact rational onset order. */
   resolveMeasureVoices(voices: readonly VoiceDTO[]): MeasureVoiceAccidentalResult {
-    const entries: ChronologicalNoteEntry[] = [];
+    const entries: ChronologicalPitchedEntry[] = [];
 
     for (let layerIdx = 0; layerIdx < voices.length; layerIdx++) {
       const voice = voices[layerIdx];
@@ -105,7 +145,7 @@ export class BarAccidentalState {
       let onset = Rational.ZERO;
       for (let seqIdx = 0; seqIdx < voice.events.length; seqIdx++) {
         const ev = voice.events[seqIdx]!;
-        if (ev.kind === "note") {
+        if (ev.kind === "note" || ev.kind === "chord") {
           entries.push({ onset, layerIdx, seqIdx, event: ev });
         }
         onset = onset.add(Rational.fromFraction(ev.duration));
@@ -117,14 +157,21 @@ export class BarAccidentalState {
     );
 
     const resolvedByEventId = new Map<string, ResolvedAccidental>();
+    const resolvedChordByEventId = new Map<string, readonly ResolvedAccidental[]>();
     let state: BarAccidentalState = this;
     for (const entry of entries) {
-      const resolved = state.resolveNote(entry.event.pitch);
-      resolvedByEventId.set(entry.event.eventId, resolved);
-      state = resolved.nextState;
+      if (entry.event.kind === "chord") {
+        const resolved = state.resolveChord(entry.event.pitches);
+        resolvedChordByEventId.set(entry.event.eventId, resolved.tones);
+        state = resolved.nextState;
+      } else {
+        const resolved = state.resolveNote(entry.event.pitch);
+        resolvedByEventId.set(entry.event.eventId, resolved);
+        state = resolved.nextState;
+      }
     }
 
-    return { resolvedByEventId, nextState: state };
+    return { resolvedByEventId, resolvedChordByEventId, nextState: state };
   }
 
   /** Resets per-bar alterations and promotes non-key-default final alters to 1-bar cautionary. */

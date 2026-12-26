@@ -49,11 +49,21 @@ export interface MeasureMetaDTO {
   readonly tempo?: Tempo;
 }
 
+export type VoiceSlot = 0 | 1 | 2 | 3;
+
 export interface NoteEventDTO {
   readonly eventId: string;
   readonly kind: "note";
   readonly duration: Fraction;
   readonly pitch: Pitch;
+  readonly lyrics?: readonly LyricDTO[];
+}
+
+export interface ChordEventDTO {
+  readonly eventId: string;
+  readonly kind: "chord";
+  readonly duration: Fraction;
+  readonly pitches: readonly Pitch[];
   readonly lyrics?: readonly LyricDTO[];
 }
 
@@ -63,7 +73,7 @@ export interface RestEventDTO {
   readonly duration: Fraction;
 }
 
-export type EventDTO = NoteEventDTO | RestEventDTO;
+export type EventDTO = NoteEventDTO | ChordEventDTO | RestEventDTO;
 
 export interface VoiceDTO {
   readonly voiceId: string;
@@ -89,20 +99,23 @@ export interface PartDTO {
   readonly staves: readonly StaffDTO[];
 }
 
+export interface TieSpanDTO {
+  readonly spanId: string;
+  readonly kind: "tie";
+  readonly staffId: string;
+  readonly voiceSlot: VoiceSlot;
+  readonly startEventId: string;
+  readonly endEventId: string;
+  readonly tiePitch?: Pitch;
+}
+
 export type SpanDTO =
-  | {
-      readonly spanId: string;
-      readonly kind: "tie";
-      readonly staffId: string;
-      readonly voiceSlot: 0 | 1;
-      readonly startEventId: string;
-      readonly endEventId: string;
-    }
+  | TieSpanDTO
   | {
       readonly spanId: string;
       readonly kind: "slur";
       readonly staffId: string;
-      readonly voiceSlot: 0 | 1;
+      readonly voiceSlot: VoiceSlot;
       readonly startEventId: string;
       readonly endEventId: string;
     }

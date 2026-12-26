@@ -5,6 +5,7 @@ package note
 import (
 	"errors"
 	"fmt"
+	"sort"
 )
 
 // Sentinel errors returned by note domain validation and transformations.
@@ -113,6 +114,42 @@ func (p Pitch) MIDI() int {
 // DiatonicPosition returns the linear staff coordinate 7*Octave + stepIndex.
 func (p Pitch) DiatonicPosition() int {
 	return p.Octave*7 + stepIndices[p.Step]
+}
+
+// Compare orders pitches by sounding MIDI, breaking enharmonic ties deterministically
+// by DiatonicPosition and then Alter.
+func (p Pitch) Compare(other Pitch) int {
+	if d := p.MIDI() - other.MIDI(); d != 0 {
+		return d
+	}
+	if d := p.DiatonicPosition() - other.DiatonicPosition(); d != 0 {
+		return d
+	}
+	return p.Alter - other.Alter
+}
+
+// NormalizeChordPitches validates every pitch, sorts a defensive copy in ascending
+// MIDI order, and rejects empty input or enharmonic/duplicate MIDI collisions.
+func NormalizeChordPitches(pitches []Pitch) ([]Pitch, error) {
+	if len(pitches) == 0 {
+		return nil, fmt.Errorf("%w: chord pitches cannot be empty", ErrInvalidEvent)
+	}
+	sorted := make([]Pitch, len(pitches))
+	for i, p := range pitches {
+		if err := p.Validate(); err != nil {
+			return nil, err
+		}
+		sorted[i] = p
+	}
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].Compare(sorted[j]) < 0
+	})
+	for i := 1; i < len(sorted); i++ {
+		if sorted[i-1].MIDI() == sorted[i].MIDI() {
+			return nil, fmt.Errorf("%w: duplicate MIDI pitch %d in chord", ErrInvalidEvent, sorted[i].MIDI())
+		}
+	}
+	return sorted, nil
 }
 
 // WithAlter returns a copy of p with the given alter if within valid pitch bounds.

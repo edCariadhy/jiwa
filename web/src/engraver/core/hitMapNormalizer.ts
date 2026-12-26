@@ -8,7 +8,7 @@ import type {
 } from "../../contracts/engraver";
 import type { ScoreDTO } from "../../contracts/score";
 import { EngraverError, type RawPageGeometry } from "./errors";
-import { HitMapCoverageSpec } from "./validate";
+import { HitMapCoverageSpec } from "./hitMapCoverageSpec";
 
 interface StaffMeta {
   readonly partId: string;

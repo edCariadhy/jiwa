@@ -319,11 +319,14 @@ func (s *Score) Apply(cmd Command) (*Score, Patch, []string, string, bool, error
 	}
 
 	beforeSpans := cloneSpans(s.Spans)
-	next.reconcileSpans()
+	strippedRefs := next.reconcileSpans()
 	if !spansEqual(beforeSpans, next.Spans) {
 		patch.SpansChanged = true
 		patch.BeforeSpans = beforeSpans
 		patch.AfterSpans = cloneSpans(next.Spans)
+	}
+	if len(strippedRefs) > 0 {
+		affected = mergeStrippedMeasuresIntoPatch(s, next, &patch, affected, strippedRefs)
 	}
 
 	if err := next.Validate(); err != nil {
@@ -333,6 +336,50 @@ func (s *Score) Apply(cmd Command) (*Score, Patch, []string, string, bool, error
 		affected = []string{}
 	}
 	return next, patch, affected, createdID, true, nil
+}
+
+func mergeStrippedMeasuresIntoPatch(before, after *Score, patch *Patch, affected []string, refs []strippedMeasureRef) []string {
+	if patch.StructureChanged {
+		patch.AfterParts = cloneParts(after.Parts)
+	}
+	seenAffected := make(map[string]bool, len(affected))
+	for _, id := range affected {
+		seenAffected[id] = true
+	}
+	for _, ref := range refs {
+		afterM := after.Parts[ref.partIdx].Staves[ref.staffIdx].Measures[ref.measureIdx]
+		mID := string(afterM.MeasureID)
+		if !seenAffected[mID] {
+			seenAffected[mID] = true
+			affected = append(affected, mID)
+		}
+		if patch.StructureChanged {
+			continue
+		}
+		updated := false
+		for i := range patch.Touched {
+			t := &patch.Touched[i]
+			if t.PartIdx == ref.partIdx && t.StaffIdx == ref.staffIdx && t.MeasureIdx == ref.measureIdx {
+				t.AfterMeasure = afterM.Clone()
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			beforeM := before.Parts[ref.partIdx].Staves[ref.staffIdx].Measures[ref.measureIdx]
+			meta := after.MeasureMap[ref.measureIdx].Clone()
+			patch.Touched = append(patch.Touched, StaffMeasureDeltaEntry{
+				PartIdx:       ref.partIdx,
+				StaffIdx:      ref.staffIdx,
+				MeasureIdx:    ref.measureIdx,
+				BeforeMeta:    before.MeasureMap[ref.measureIdx].Clone(),
+				AfterMeta:     meta,
+				BeforeMeasure: beforeM.Clone(),
+				AfterMeasure:  afterM.Clone(),
+			})
+		}
+	}
+	return affected
 }
 
 func (s *Score) applyWithoutReconcile(cmd Command) (*Score, Patch, []string, string, bool, error) {

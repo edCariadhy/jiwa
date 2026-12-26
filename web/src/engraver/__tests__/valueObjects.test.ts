@@ -354,6 +354,182 @@ describe("SpanIndex", () => {
       )
     ).toThrowError(EngraverError);
   });
+
+  it("resolves partial chord ties to child-note xml:ids, enforces per-MIDI non-branching, and applies two-pass lyrics guard (F-09A, M-18)", () => {
+    const c4 = { step: "C" as const, alter: 0 as const, octave: 4 };
+    const e4 = { step: "E" as const, alter: 0 as const, octave: 4 };
+    const g4 = { step: "G" as const, alter: 0 as const, octave: 4 };
+    const b4 = { step: "B" as const, alter: 0 as const, octave: 4 };
+    const a4 = { step: "A" as const, alter: 0 as const, octave: 4 };
+    const c5 = { step: "C" as const, alter: 0 as const, octave: 5 };
+
+    const chordLocations = new Map<string, EventLocation>([
+      [
+        "e_12",
+        {
+          measureId: "m_1",
+          staffId: "s_1",
+          voiceId: "v_1",
+          voiceSlot: 0,
+          event: { eventId: "e_12", kind: "chord", duration: { num: 1, den: 2 }, pitches: [c4, e4, g4, b4] },
+        },
+      ],
+      [
+        "e_13",
+        {
+          measureId: "m_2",
+          staffId: "s_1",
+          voiceId: "v_1",
+          voiceSlot: 0,
+          event: { eventId: "e_13", kind: "chord", duration: { num: 1, den: 2 }, pitches: [c4, e4, a4, c5] },
+        },
+      ],
+      [
+        "e_n1",
+        {
+          measureId: "m_1",
+          staffId: "s_1",
+          voiceId: "v_2",
+          voiceSlot: 1,
+          event: { eventId: "e_n1", kind: "note", duration: { num: 1, den: 2 }, pitch: c4 },
+        },
+      ],
+      [
+        "e_c2",
+        {
+          measureId: "m_2",
+          staffId: "s_1",
+          voiceId: "v_2",
+          voiceSlot: 1,
+          event: { eventId: "e_c2", kind: "chord", duration: { num: 1, den: 2 }, pitches: [c4, e4] },
+        },
+      ],
+      [
+        "e_n2",
+        {
+          measureId: "m_1",
+          staffId: "s_1",
+          voiceId: "v_3",
+          voiceSlot: 2,
+          event: { eventId: "e_n2", kind: "note", duration: { num: 1, den: 2 }, pitch: e4 },
+        },
+      ],
+      [
+        "e_r1",
+        {
+          measureId: "m_1",
+          staffId: "s_1",
+          voiceId: "v_4",
+          voiceSlot: 3,
+          event: { eventId: "e_r1", kind: "rest", duration: { num: 1, den: 2 } },
+        },
+      ],
+      [
+        "e_full1",
+        {
+          measureId: "m_1",
+          staffId: "s_2",
+          voiceId: "v_5",
+          voiceSlot: 0,
+          event: { eventId: "e_full1", kind: "chord", duration: { num: 1, den: 2 }, pitches: [c4, e4] },
+        },
+      ],
+      [
+        "e_full2",
+        {
+          measureId: "m_2",
+          staffId: "s_2",
+          voiceId: "v_5",
+          voiceSlot: 0,
+          event: { eventId: "e_full2", kind: "chord", duration: { num: 1, den: 2 }, pitches: [c4, e4] },
+        },
+      ],
+    ]);
+
+    const score = makeScore([
+      // 2-of-4 partial chord->chord ties
+      { spanId: "t_c4", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13", tiePitch: c4 },
+      { spanId: "t_e4", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13", tiePitch: e4 },
+      // Legacy note->chord without tiePitch
+      { spanId: "t_nc", kind: "tie", staffId: "s_1", voiceSlot: 1, startEventId: "e_n1", endEventId: "e_c2" },
+      // Legacy chord->note without tiePitch
+      { spanId: "t_cn", kind: "tie", staffId: "s_1", voiceSlot: 2, startEventId: "e_c2", endEventId: "e_n2" },
+      // Fully-tied chord on s_2
+      { spanId: "t_f0", kind: "tie", staffId: "s_2", voiceSlot: 0, startEventId: "e_full1", endEventId: "e_full2", tiePitch: c4 },
+      { spanId: "t_f1", kind: "tie", staffId: "s_2", voiceSlot: 0, startEventId: "e_full1", endEventId: "e_full2", tiePitch: e4 },
+      // Slur targeting chord directly in voiceSlot 3
+      { spanId: "sl_c", kind: "slur", staffId: "s_1", voiceSlot: 3, startEventId: "e_12", endEventId: "e_13" },
+    ]);
+
+    const idx = SpanIndex.fromScore(score, chordLocations, staffN);
+    // Partially tied chord preserves lyrics (NOT a tied continuation)
+    expect(idx.isTiedContinuation("e_13")).toBe(false);
+    // Fully tied chord suppresses lyrics
+    expect(idx.isTiedContinuation("e_full2")).toBe(true);
+
+    const m1Xml = idx.serializeMeasureSpansXml("m_1", staffN, "");
+    expect(m1Xml).toContain('<tie xml:id="t_c4" staff="1" startid="#e_12__p0" endid="#e_13__p0"/>');
+    expect(m1Xml).toContain('<tie xml:id="t_e4" staff="1" startid="#e_12__p1" endid="#e_13__p1"/>');
+    expect(m1Xml).toContain('<tie xml:id="t_nc" staff="1" startid="#e_n1" endid="#e_c2__p0"/>');
+    expect(m1Xml).toContain('<slur xml:id="sl_c" staff="1" startid="#e_12" endid="#e_13"/>');
+
+    const m2Xml = idx.serializeMeasureSpansXml("m_2", staffN, "");
+    expect(m2Xml).toContain('<tie xml:id="t_cn" staff="1" startid="#e_c2__p1" endid="#e_n2"/>');
+
+    // Reject ambiguous chord->chord without tiePitch
+    expect(() =>
+      SpanIndex.fromScore(
+        makeScore([{ spanId: "t_amb", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13" }]),
+        chordLocations,
+        staffN
+      )
+    ).toThrowError(EngraverError);
+
+    // Reject duplicate outgoing tie on same (eventId, midi)
+    expect(() =>
+      SpanIndex.fromScore(
+        makeScore([
+          { spanId: "t_dup1", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13", tiePitch: c4 },
+          { spanId: "t_dup2", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_12", endEventId: "e_n1", tiePitch: c4 },
+        ]),
+        chordLocations,
+        staffN
+      )
+    ).toThrowError(EngraverError);
+
+    // Reject tiePitch on non-tie span
+    expect(() =>
+      SpanIndex.fromScore(
+        makeScore([
+          { spanId: "sl_bad", kind: "slur", staffId: "s_1", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13", tiePitch: c4 } as unknown as ScoreDTO["spans"][number],
+        ]),
+        chordLocations,
+        staffN
+      )
+    ).toThrowError(EngraverError);
+
+    // Reject out-of-range voiceSlot (-1 / 4)
+    expect(() =>
+      SpanIndex.fromScore(
+        makeScore([
+          { spanId: "sl_v4", kind: "slur", staffId: "s_1", voiceSlot: 4 as never, startEventId: "e_12", endEventId: "e_13" },
+        ]),
+        chordLocations,
+        staffN
+      )
+    ).toThrowError(EngraverError);
+
+    // Reject rest endpoint on tie
+    expect(() =>
+      SpanIndex.fromScore(
+        makeScore([
+          { spanId: "t_rest", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_r1", endEventId: "e_n1" },
+        ]),
+        chordLocations,
+        staffN
+      )
+    ).toThrowError(EngraverError);
+  });
 });
 
 describe("RenderConfig", () => {

@@ -308,8 +308,8 @@ type AppendMeasureAndPutEventCommand struct {
 
 func (c AppendMeasureAndPutEventCommand) CommandType() CommandKind { return CmdAppendMeasureAndPut }
 func (c AppendMeasureAndPutEventCommand) Validate() error {
-	if c.VoiceSlot < 0 || c.VoiceSlot > 1 {
-		return NewDomainError(ErrInvalidTarget, "voiceSlot must be 0 or 1")
+	if c.VoiceSlot < 0 || c.VoiceSlot >= MaxVoicesPerStaff {
+		return NewDomainError(ErrInvalidTarget, fmt.Sprintf("voiceSlot must be in [0..%d]", MaxVoicesPerStaff-1))
 	}
 	if err := c.Duration.Validate(); err != nil || !c.Duration.IsPositive() {
 		return NewDomainError(ErrInvalidDuration, "duration must be positive canonical fraction")

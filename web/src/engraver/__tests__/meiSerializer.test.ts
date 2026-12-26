@@ -604,4 +604,158 @@ describe("MeiSerializer", () => {
     ]);
     expect(() => serializer.serialize(broken)).toThrowError(EngraverError);
   });
+
+  it("serializes <chord>, child-note <tie> anchors, chord lyrics, [F#4, F♮5] accidentals, mixed chord/note <beam>, and 4-layer alternating stems (F-09A, F-09B, F-09C, M-18)", () => {
+    const c4: Pitch = { step: "C", alter: 0, octave: 4 };
+    const e4: Pitch = { step: "E", alter: 0, octave: 4 };
+    const g4: Pitch = { step: "G", alter: 0, octave: 4 };
+    const b4: Pitch = { step: "B", alter: 0, octave: 4 };
+    const a4: Pitch = { step: "A", alter: 0, octave: 4 };
+    const c5: Pitch = { step: "C", alter: 0, octave: 5 };
+    const fSharp4: Pitch = { step: "F", alter: 1, octave: 4 };
+    const fNat5: Pitch = { step: "F", alter: 0, octave: 5 };
+
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 200,
+      metadata: { title: "Chords & 4 Voices", composer: "Test" },
+      measureMap: [
+        {
+          measureId: "m_1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          keySignature: { fifths: 0, mode: "major" },
+        },
+        { measureId: "m_2", index: 1 },
+      ],
+      parts: [
+        {
+          partId: "p_1",
+          name: "Piano",
+          shortName: "Pno",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s_1",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m_1",
+                  voices: [
+                    {
+                      voiceId: "v_1",
+                      events: [
+                        {
+                          eventId: "e_12",
+                          kind: "chord",
+                          duration: { num: 1, den: 2 },
+                          pitches: [c4, e4, g4, b4],
+                          lyrics: [{ verse: 1, text: "Hal", syllabic: "single" }],
+                        },
+                        { eventId: "e_b1", kind: "chord", duration: { num: 1, den: 8 }, pitches: [c4, e4] },
+                        { eventId: "e_b2", kind: "note", duration: { num: 1, den: 8 }, pitch: g4 },
+                        { eventId: "e_r_b1", kind: "rest", duration: { num: 1, den: 4 } },
+                      ],
+                    },
+                    {
+                      voiceId: "v_2",
+                      events: [
+                        { eventId: "e_l2_n", kind: "chord", duration: { num: 1, den: 2 }, pitches: [fSharp4, fNat5] },
+                        { eventId: "e_l2_r", kind: "rest", duration: { num: 1, den: 2 } },
+                      ],
+                    },
+                    {
+                      voiceId: "v_3",
+                      events: [{ eventId: "e_l3_n", kind: "note", duration: { num: 1, den: 1 }, pitch: c5 }],
+                    },
+                    {
+                      voiceId: "v_4",
+                      events: [{ eventId: "e_l4_r", kind: "rest", duration: { num: 1, den: 1 } }],
+                    },
+                  ],
+                },
+                {
+                  measureId: "m_2",
+                  voices: [
+                    {
+                      voiceId: "v_1_m2",
+                      events: [
+                        {
+                          eventId: "e_13",
+                          kind: "chord",
+                          duration: { num: 1, den: 2 },
+                          pitches: [c4, e4, a4, c5],
+                          lyrics: [{ verse: 1, text: "le", syllabic: "single" }],
+                        },
+                        {
+                          eventId: "e_full_tie",
+                          kind: "chord",
+                          duration: { num: 1, den: 2 },
+                          pitches: [c4, e4],
+                          lyrics: [{ verse: 1, text: "DROP_ME", syllabic: "single" }],
+                        },
+                      ],
+                    },
+                    {
+                      voiceId: "v_2_m2",
+                      events: [{ eventId: "e_m2_v2", kind: "rest", duration: { num: 1, den: 1 } }],
+                    },
+                    {
+                      voiceId: "v_3_m2",
+                      events: [{ eventId: "e_m2_v3", kind: "rest", duration: { num: 1, den: 1 } }],
+                    },
+                    {
+                      voiceId: "v_4_m2",
+                      events: [{ eventId: "e_m2_v4", kind: "note", duration: { num: 1, den: 1 }, pitch: c4 }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      spans: [
+        { spanId: "t_c4", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13", tiePitch: c4 },
+        { spanId: "t_e4", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13", tiePitch: e4 },
+        { spanId: "t_f1", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_13", endEventId: "e_full_tie", tiePitch: c4 },
+        { spanId: "t_f2", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "e_13", endEventId: "e_full_tie", tiePitch: e4 },
+        { spanId: "sl_1", kind: "slur", staffId: "s_1", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13" },
+      ],
+    };
+
+    const doc = serializer.serialize(score);
+
+    // 4-tone <chord> with child __p0..__p3 notes and direct lyric
+    expect(doc.xml).toContain('<chord xml:id="e_12" dur="2" stem.dir="up">');
+    expect(doc.xml).toContain('<note xml:id="e_12__p0" pname="c" oct="4"/>');
+    expect(doc.xml).toContain('<note xml:id="e_12__p3" pname="b" oct="4"/>');
+    expect(doc.xml).toContain('<verse n="1"><syl>Hal</syl></verse></chord>');
+
+    // Partially-tied chord e_13 keeps lyrics; fully-tied chord e_full_tie suppresses lyrics
+    expect(doc.xml).toContain('<verse n="1"><syl>le</syl></verse></chord>');
+    expect(doc.xml).not.toContain("DROP_ME");
+
+    // Partial chord <tie> targets child-note IDs (kills M-18); <slur> targets chord directly
+    expect(doc.xml).toContain('<tie xml:id="t_c4" staff="1" startid="#e_12__p0" endid="#e_13__p0"/>');
+    expect(doc.xml).toContain('<tie xml:id="t_e4" staff="1" startid="#e_12__p1" endid="#e_13__p1"/>');
+    expect(doc.xml).toContain('<slur xml:id="sl_1" staff="1" startid="#e_12" endid="#e_13"/>');
+
+    // [F#4, F♮5] accidental octave isolation (F-09B)
+    expect(doc.xml).toContain('<note xml:id="e_l2_n__p0" pname="f" oct="4" accid="s"/>');
+    expect(doc.xml).toContain('<note xml:id="e_l2_n__p1" pname="f" oct="5"/>');
+
+    // Mixed <chord> + <note> beaming (F-09C)
+    expect(doc.xml).toMatch(/<beam>\s*<chord xml:id="e_b1"[\s\S]*?<\/chord>\s*<note xml:id="e_b2"/);
+
+    // 4-layer alternating stems (1:up, 2:down, 3:up, 4:down) and zero <mRest>
+    expect(doc.xml).toContain('<layer n="1">');
+    expect(doc.xml).toContain('<layer n="2">');
+    expect(doc.xml).toContain('<layer n="3">');
+    expect(doc.xml).toContain('<layer n="4">');
+    expect(doc.xml).toContain('<chord xml:id="e_l2_n" dur="2" stem.dir="down">');
+    expect(doc.xml).toContain('<note xml:id="e_l3_n" pname="c" oct="5" dur="1" stem.dir="up"/>');
+    expect(doc.xml).toContain('<note xml:id="e_m2_v4" pname="c" oct="4" dur="1" stem.dir="down"/>');
+    expect(doc.xml).not.toContain("<mRest");
+  });
 });

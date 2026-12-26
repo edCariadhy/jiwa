@@ -288,8 +288,7 @@ func (s *Score) Clone() *Score {
 	for i, p := range s.Parts {
 		parts[i] = p.Clone()
 	}
-	spans := make([]Span, len(s.Spans))
-	copy(spans, s.Spans)
+	spans := cloneSpans(s.Spans)
 	return &Score{
 		SchemaVersion: s.SchemaVersion,
 		NextID:        s.NextID,

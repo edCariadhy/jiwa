@@ -30,34 +30,22 @@ const (
 	DynFF DynamicLevel = "ff"
 )
 
+var dynamicVelocities = map[DynamicLevel]int{
+	DynPP: 38, DynP: 54, DynMP: 70, DynMF: 86, DynF: 102, DynFF: 116,
+}
+
 // Velocity returns the canonical MIDI velocity for a dynamic level (default mf=86).
 func (d DynamicLevel) Velocity() int {
-	switch d {
-	case DynPP:
-		return 38
-	case DynP:
-		return 54
-	case DynMP:
-		return 70
-	case DynMF:
-		return 86
-	case DynF:
-		return 102
-	case DynFF:
-		return 116
-	default:
-		return 86
+	if v, ok := dynamicVelocities[d]; ok {
+		return v
 	}
+	return 86
 }
 
 // IsValid reports whether d is one of pp..ff.
 func (d DynamicLevel) IsValid() bool {
-	switch d {
-	case DynPP, DynP, DynMP, DynMF, DynF, DynFF:
-		return true
-	default:
-		return false
-	}
+	_, ok := dynamicVelocities[d]
+	return ok
 }
 
 // HairpinDirection enumerates crescendo and diminuendo wedges.
@@ -81,20 +69,23 @@ type Span struct {
 	VoiceSlot    int              `json:"voiceSlot"`
 	StartEventID NodeID           `json:"startEventId"`
 	EndEventID   NodeID           `json:"endEventId,omitempty"`
+	TiePitch     *note.Pitch      `json:"tiePitch,omitempty"`
 	Level        DynamicLevel     `json:"level,omitempty"`
 	Direction    HairpinDirection `json:"direction,omitempty"`
 }
 
-// MarshalJSON ensures voiceSlot is emitted for tie/slur (including 0) and omitted for dynamic/hairpin.
+// MarshalJSON ensures voiceSlot is emitted for tie/slur (including 0) and omitted for dynamic/hairpin,
+// and omits tiePitch whenever nil for byte-compatibility with single-note v2.0 documents.
 func (sp Span) MarshalJSON() ([]byte, error) {
 	if sp.Kind == SpanTie || sp.Kind == SpanSlur {
 		type spanWithVoice struct {
-			SpanID       NodeID   `json:"spanId"`
-			Kind         SpanKind `json:"kind"`
-			StaffID      NodeID   `json:"staffId"`
-			VoiceSlot    int      `json:"voiceSlot"`
-			StartEventID NodeID   `json:"startEventId"`
-			EndEventID   NodeID   `json:"endEventId,omitempty"`
+			SpanID       NodeID      `json:"spanId"`
+			Kind         SpanKind    `json:"kind"`
+			StaffID      NodeID      `json:"staffId"`
+			VoiceSlot    int         `json:"voiceSlot"`
+			StartEventID NodeID      `json:"startEventId"`
+			EndEventID   NodeID      `json:"endEventId,omitempty"`
+			TiePitch     *note.Pitch `json:"tiePitch,omitempty"`
 		}
 		return json.Marshal(spanWithVoice{
 			SpanID:       sp.SpanID,
@@ -103,6 +94,7 @@ func (sp Span) MarshalJSON() ([]byte, error) {
 			VoiceSlot:    sp.VoiceSlot,
 			StartEventID: sp.StartEventID,
 			EndEventID:   sp.EndEventID,
+			TiePitch:     sp.TiePitch,
 		})
 	}
 	type spanWithoutVoice struct {
@@ -111,6 +103,7 @@ func (sp Span) MarshalJSON() ([]byte, error) {
 		StaffID      NodeID           `json:"staffId"`
 		StartEventID NodeID           `json:"startEventId"`
 		EndEventID   NodeID           `json:"endEventId,omitempty"`
+		TiePitch     *note.Pitch      `json:"tiePitch,omitempty"`
 		Level        DynamicLevel     `json:"level,omitempty"`
 		Direction    HairpinDirection `json:"direction,omitempty"`
 	}
@@ -120,6 +113,7 @@ func (sp Span) MarshalJSON() ([]byte, error) {
 		StaffID:      sp.StaffID,
 		StartEventID: sp.StartEventID,
 		EndEventID:   sp.EndEventID,
+		TiePitch:     sp.TiePitch,
 		Level:        sp.Level,
 		Direction:    sp.Direction,
 	})
@@ -146,8 +140,66 @@ func (sp Span) IsSlur() bool    { return sp.Kind == SpanSlur }
 func (sp Span) IsDynamic() bool { return sp.Kind == SpanDynamic }
 func (sp Span) IsHairpin() bool { return sp.Kind == SpanHairpin }
 
-// Clone returns a copy of Span.
-func (sp Span) Clone() Span { return sp }
+// Clone returns a deep copy of Span.
+func (sp Span) Clone() Span {
+	cp := sp
+	if sp.TiePitch != nil {
+		p := *sp.TiePitch
+		cp.TiePitch = &p
+	}
+	return cp
+}
+
+// Equal reports value equality across all Span fields including optional TiePitch.
+func (sp Span) Equal(other Span) bool {
+	if sp.SpanID != other.SpanID || sp.Kind != other.Kind || sp.StaffID != other.StaffID ||
+		sp.VoiceSlot != other.VoiceSlot || sp.StartEventID != other.StartEventID ||
+		sp.EndEventID != other.EndEventID || sp.Level != other.Level || sp.Direction != other.Direction {
+		return false
+	}
+	if (sp.TiePitch == nil) != (other.TiePitch == nil) {
+		return false
+	}
+	return sp.TiePitch == nil || *sp.TiePitch == *other.TiePitch
+}
+
+// ResolveTieMIDI returns the canonical sounding MIDI pitch connected by a SpanTie.
+func (sp Span) ResolveTieMIDI(startEv, endEv note.Event) (int, error) {
+	if sp.Kind != SpanTie || !startEv.IsPitched() || !endEv.IsPitched() {
+		return 0, NewDomainError(ErrInvalidSpan, "tie endpoints must be pitched events on SpanTie")
+	}
+	if sp.TiePitch != nil {
+		if err := sp.TiePitch.Validate(); err != nil {
+			return 0, NewDomainError(ErrInvalidSpan, fmt.Sprintf("invalid tiePitch: %v", err))
+		}
+		midi := sp.TiePitch.MIDI()
+		if !startEv.ContainsMIDI(midi) || !endEv.ContainsMIDI(midi) {
+			return 0, NewDomainError(ErrInvalidSpan, fmt.Sprintf("tiePitch MIDI %d missing from tie endpoint", midi))
+		}
+		return midi, nil
+	}
+	var midi int
+	switch {
+	case startEv.IsNote() && endEv.IsNote():
+		midi = startEv.Pitch.MIDI()
+		if midi != endEv.Pitch.MIDI() {
+			return 0, NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie pitch mismatch (%d != %d)", midi, endEv.Pitch.MIDI()))
+		}
+	case startEv.IsNote() && endEv.IsChord():
+		midi = startEv.Pitch.MIDI()
+		if !endEv.ContainsMIDI(midi) {
+			return 0, NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie pitch MIDI %d missing from end chord", midi))
+		}
+	case startEv.IsChord() && endEv.IsNote():
+		midi = endEv.Pitch.MIDI()
+		if !startEv.ContainsMIDI(midi) {
+			return 0, NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie pitch MIDI %d missing from start chord", midi))
+		}
+	default:
+		return 0, NewDomainError(ErrInvalidSpan, "chord-to-chord tie requires explicit tiePitch")
+	}
+	return midi, nil
+}
 
 // Validate checks structural fields of Span independent of Score cross-references.
 func (sp Span) Validate() error {
@@ -165,10 +217,18 @@ func (sp Span) Validate() error {
 	if err := sp.StartEventID.Validate(); err != nil {
 		return NewDomainError(ErrInvalidSpan, fmt.Sprintf("invalid startEventId on span: %v", err))
 	}
+	if sp.Kind != SpanTie && sp.TiePitch != nil {
+		return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tiePitch is only valid on tie spans, got %q", sp.Kind))
+	}
+	if sp.TiePitch != nil {
+		if err := sp.TiePitch.Validate(); err != nil {
+			return NewDomainError(ErrInvalidSpan, fmt.Sprintf("invalid tiePitch: %v", err))
+		}
+	}
 	switch sp.Kind {
 	case SpanTie, SpanSlur:
-		if sp.VoiceSlot != 0 && sp.VoiceSlot != 1 {
-			return NewDomainError(ErrInvalidSpan, fmt.Sprintf("span voiceSlot %d must be 0 or 1", sp.VoiceSlot))
+		if sp.VoiceSlot < 0 || sp.VoiceSlot >= MaxVoicesPerStaff {
+			return NewDomainError(ErrInvalidSpan, fmt.Sprintf("span voiceSlot %d must be in [0..%d]", sp.VoiceSlot, MaxVoicesPerStaff-1))
 		}
 		if err := sp.EndEventID.Validate(); err != nil {
 			return NewDomainError(ErrInvalidSpan, fmt.Sprintf("%s span requires valid endEventId: %v", sp.Kind, err))
@@ -247,15 +307,70 @@ func buildEventTimelineIndex(s *Score) map[NodeID]eventTimelineSlot {
 	return idx
 }
 
-// TiedContinuationIDs returns the set of all EventIDs targeted as EndEventID of a tie span.
-func (s *Score) TiedContinuationIDs() map[string]bool {
-	out := make(map[string]bool)
-	if s == nil {
+type tieMIDIKey struct {
+	eventID NodeID
+	midi    int
+}
+
+type strippedMeasureRef struct {
+	partIdx    int
+	staffIdx   int
+	measureIdx int
+}
+
+func isFullyTied(ev note.Event, tiedMIDIs map[int]bool) bool {
+	pitches := ev.AllPitches()
+	if len(pitches) == 0 || len(tiedMIDIs) == 0 {
+		return false
+	}
+	for _, p := range pitches {
+		if !tiedMIDIs[p.MIDI()] {
+			return false
+		}
+	}
+	return true
+}
+
+// TiedIncomingMIDIs maps each tie-target EventID to its set of resolved incoming tied MIDI pitches.
+func (s *Score) TiedIncomingMIDIs() map[string]map[int]bool {
+	out := make(map[string]map[int]bool)
+	if s == nil || len(s.Spans) == 0 {
 		return out
 	}
+	tl := buildEventTimelineIndex(s)
 	for _, sp := range s.Spans {
-		if sp.Kind == SpanTie && sp.EndEventID != "" {
-			out[string(sp.EndEventID)] = true
+		if sp.Kind != SpanTie || sp.EndEventID == "" {
+			continue
+		}
+		startSlot, okS := tl[sp.StartEventID]
+		endSlot, okE := tl[sp.EndEventID]
+		if !okS || !okE {
+			continue
+		}
+		midi, err := sp.ResolveTieMIDI(startSlot.event, endSlot.event)
+		if err != nil {
+			continue
+		}
+		endKey := string(sp.EndEventID)
+		if out[endKey] == nil {
+			out[endKey] = make(map[int]bool)
+		}
+		out[endKey][midi] = true
+	}
+	return out
+}
+
+// TiedContinuationIDs returns only EventIDs where every sounding pitch has an incoming tie.
+func (s *Score) TiedContinuationIDs() map[string]bool {
+	out := make(map[string]bool)
+	if s == nil || len(s.Spans) == 0 {
+		return out
+	}
+	tl := buildEventTimelineIndex(s)
+	incoming := s.TiedIncomingMIDIs()
+	for id, midis := range incoming {
+		if slot, ok := tl[NodeID(id)]; ok && isFullyTied(slot.event, midis) {
+			out[id] = true
 		}
 	}
 	return out
@@ -271,20 +386,21 @@ type hairpinInterval struct {
 	end   measure.Fraction
 }
 
-// reconcileSpans prunes broken/non-contiguous/mismatched/overlapping spans in stable order
-// and strips any lyrics on surviving tied continuation notes.
-func (s *Score) reconcileSpans() {
+// reconcileSpans runs two-pass span pruning and lyric stripping on fully-tied events,
+// cloning any measure before mutating lyrics and returning touched measure coordinates.
+func (s *Score) reconcileSpans() []strippedMeasureRef {
 	if s == nil {
-		return
+		return nil
 	}
 	if len(s.Spans) == 0 {
 		s.Spans = []Span{}
-		return
+		return nil
 	}
 	tl := buildEventTimelineIndex(s)
 	kept := make([]Span, 0, len(s.Spans))
-	tieOut := make(map[NodeID]bool)
-	tieIn := make(map[NodeID]bool)
+	tieOut := make(map[tieMIDIKey]bool)
+	tieIn := make(map[tieMIDIKey]bool)
+	tieInByEvent := make(map[NodeID]map[int]bool)
 	seenDyn := make(map[dynKey]bool)
 	hairpinsByStaff := make(map[NodeID][]hairpinInterval)
 
@@ -299,41 +415,33 @@ func (s *Score) reconcileSpans() {
 		switch sp.Kind {
 		case SpanTie:
 			endSlot, okEnd := tl[sp.EndEventID]
-			if !okEnd || endSlot.staffID != sp.StaffID {
+			if !okEnd || endSlot.staffID != sp.StaffID ||
+				startSlot.voiceSlot != sp.VoiceSlot || endSlot.voiceSlot != sp.VoiceSlot ||
+				!startSlot.endBeat.Equal(endSlot.onsetBeat) {
 				continue
 			}
-			if startSlot.voiceSlot != sp.VoiceSlot || endSlot.voiceSlot != sp.VoiceSlot {
+			midi, err := sp.ResolveTieMIDI(startSlot.event, endSlot.event)
+			if err != nil {
 				continue
 			}
-			if !startSlot.event.IsNote() || !endSlot.event.IsNote() ||
-				startSlot.event.Pitch == nil || endSlot.event.Pitch == nil {
+			outKey := tieMIDIKey{eventID: sp.StartEventID, midi: midi}
+			inKey := tieMIDIKey{eventID: sp.EndEventID, midi: midi}
+			if tieOut[outKey] || tieIn[inKey] {
 				continue
 			}
-			if startSlot.event.Pitch.MIDI() != endSlot.event.Pitch.MIDI() {
-				continue
+			tieOut[outKey], tieIn[inKey] = true, true
+			if tieInByEvent[sp.EndEventID] == nil {
+				tieInByEvent[sp.EndEventID] = make(map[int]bool)
 			}
-			if !startSlot.endBeat.Equal(endSlot.onsetBeat) {
-				continue
-			}
-			if tieOut[sp.StartEventID] || tieIn[sp.EndEventID] {
-				continue
-			}
-			tieOut[sp.StartEventID] = true
-			tieIn[sp.EndEventID] = true
+			tieInByEvent[sp.EndEventID][midi] = true
 			kept = append(kept, sp)
 
 		case SpanSlur:
 			endSlot, okEnd := tl[sp.EndEventID]
-			if !okEnd || endSlot.staffID != sp.StaffID {
-				continue
-			}
-			if startSlot.voiceSlot != sp.VoiceSlot || endSlot.voiceSlot != sp.VoiceSlot {
-				continue
-			}
-			if !startSlot.event.IsNote() || !endSlot.event.IsNote() {
-				continue
-			}
-			if startSlot.onsetBeat.Cmp(endSlot.onsetBeat) >= 0 {
+			if !okEnd || endSlot.staffID != sp.StaffID ||
+				startSlot.voiceSlot != sp.VoiceSlot || endSlot.voiceSlot != sp.VoiceSlot ||
+				!startSlot.event.IsPitched() || !endSlot.event.IsPitched() ||
+				startSlot.onsetBeat.Cmp(endSlot.onsetBeat) >= 0 {
 				continue
 			}
 			kept = append(kept, sp)
@@ -348,10 +456,7 @@ func (s *Score) reconcileSpans() {
 
 		case SpanHairpin:
 			endSlot, okEnd := tl[sp.EndEventID]
-			if !okEnd || endSlot.staffID != sp.StaffID {
-				continue
-			}
-			if startSlot.onsetBeat.Cmp(endSlot.onsetBeat) >= 0 {
+			if !okEnd || endSlot.staffID != sp.StaffID || startSlot.onsetBeat.Cmp(endSlot.onsetBeat) >= 0 {
 				continue
 			}
 			cand := hairpinInterval{start: startSlot.onsetBeat, end: endSlot.endBeat}
@@ -371,15 +476,21 @@ func (s *Score) reconcileSpans() {
 	}
 
 	s.Spans = kept
-	// Strip lyrics on any surviving tied continuation note.
-	for id := range tieIn {
+	var stripped []strippedMeasureRef
+	seenRef := make(map[strippedMeasureRef]bool)
+	for id, tiedMIDIs := range tieInByEvent {
 		slot, ok := tl[id]
-		if !ok {
+		if !ok || !isFullyTied(slot.event, tiedMIDIs) || len(slot.event.Lyrics) == 0 {
 			continue
 		}
-		ev := &s.Parts[slot.partIdx].Staves[slot.staffIdx].Measures[slot.measureIdx].Voices[slot.voiceSlot].Events[slot.eventIdx]
-		if len(ev.Lyrics) > 0 {
-			ev.Lyrics = nil
+		ref := strippedMeasureRef{partIdx: slot.partIdx, staffIdx: slot.staffIdx, measureIdx: slot.measureIdx}
+		if !seenRef[ref] {
+			seenRef[ref] = true
+			m := &s.Parts[ref.partIdx].Staves[ref.staffIdx].Measures[ref.measureIdx]
+			*m = m.Clone()
+			stripped = append(stripped, ref)
 		}
+		s.Parts[slot.partIdx].Staves[slot.staffIdx].Measures[slot.measureIdx].Voices[slot.voiceSlot].Events[slot.eventIdx].Lyrics = nil
 	}
+	return stripped
 }

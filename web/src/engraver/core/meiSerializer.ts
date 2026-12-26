@@ -1,5 +1,6 @@
 import { Rational } from "../../contracts/rational";
 import type {
+  ChordEventDTO,
   EventDTO,
   LyricDTO,
   MeasureMetaDTO,
@@ -7,8 +8,9 @@ import type {
   PartRole,
   ScoreDTO,
   StaffDTO,
+  VoiceSlot,
 } from "../../contracts/score";
-import { BarAccidentalState } from "./accidentals";
+import { BarAccidentalState, type ResolvedAccidental } from "./accidentals";
 import { MetricBeamPolicy } from "./beaming";
 import { ClefSpec } from "./clef";
 import { DurationSpec } from "./duration";
@@ -16,7 +18,7 @@ import { EngraverError, type MeiDocument } from "./errors";
 import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { BeamBucketPolicy, MeiSerializerPort } from "./ports";
-import { SpanIndex, type EventLocation } from "./spanIndex";
+import { SpanIndex, chordNoteXmlId, type EventLocation } from "./spanIndex";
 import { EngraverInputSpec } from "./validate";
 
 interface StaffEntry {
@@ -133,7 +135,8 @@ export class MeiSerializer implements MeiSerializerPort {
                 measureId: measure.measureId,
                 staffId: staff.staffId,
                 voiceId: voice.voiceId,
-                voiceSlot: vIdx as 0 | 1,
+                voiceSlot: vIdx as VoiceSlot,
+                event: ev,
               });
             }
           }
@@ -234,7 +237,8 @@ export class MeiSerializer implements MeiSerializerPort {
     for (let s = 0; s < staffEntries.length; s++) {
       const entry = staffEntries[s]!;
       const measure = entry.staff.measures[index]!;
-      const { resolvedByEventId, nextState } = accStates[s]!.resolveMeasureVoices(measure.voices);
+      const { resolvedByEventId, resolvedChordByEventId, nextState } =
+        accStates[s]!.resolveMeasureVoices(measure.voices);
       accStates[s] = nextState.advanceBar();
 
       const voiceCount = measure.voices.length;
@@ -243,7 +247,8 @@ export class MeiSerializer implements MeiSerializerPort {
       for (let v = 0; v < voiceCount; v++) {
         const voice = measure.voices[v]!;
         const layerN = v + 1;
-        const stemDir = voiceCount === 2 ? (layerN === 1 ? "up" : "down") : null;
+        const stemDir: "up" | "down" | null =
+          voiceCount >= 2 ? (layerN % 2 === 1 ? "up" : "down") : null;
         const layerItems: string[] = [];
 
         if (metricCtx.isWholeBarMRest(voice.events, voiceCount)) {
@@ -253,13 +258,13 @@ export class MeiSerializer implements MeiSerializerPort {
           for (const item of partitioned) {
             if (item.kind === "beam") {
               const beamChildren = item.events.map(
-                (noteEv) =>
-                  `                    ${this.serializeEvent(noteEv, resolvedByEventId, stemDir, spanIndex)}`
+                (pitchedEv) =>
+                  `                    ${this.serializeEvent(pitchedEv, resolvedByEventId, resolvedChordByEventId, stemDir, spanIndex)}`
               );
               layerItems.push(`                  <beam>\n${beamChildren.join("\n")}\n                  </beam>`);
             } else {
               layerItems.push(
-                `                  ${this.serializeEvent(item.event, resolvedByEventId, stemDir, spanIndex)}`
+                `                  ${this.serializeEvent(item.event, resolvedByEventId, resolvedChordByEventId, stemDir, spanIndex)}`
               );
             }
           }
@@ -286,7 +291,8 @@ export class MeiSerializer implements MeiSerializerPort {
 
   private serializeEvent(
     ev: EventDTO,
-    resolvedByEventId: ReadonlyMap<string, ReturnType<BarAccidentalState["resolveNote"]>>,
+    resolvedByEventId: ReadonlyMap<string, ResolvedAccidental>,
+    resolvedChordByEventId: ReadonlyMap<string, readonly ResolvedAccidental[]>,
     stemDir: "up" | "down" | null,
     spanIndex: SpanIndex
   ): string {
@@ -295,6 +301,17 @@ export class MeiSerializer implements MeiSerializerPort {
 
     if (ev.kind === "rest") {
       return durSpec.wrapXml(`<rest xml:id="${id}" ${durSpec.toMeiAttrs()}/>`);
+    }
+
+    if (ev.kind === "chord") {
+      const resolvedTones = resolvedChordByEventId.get(ev.eventId);
+      if (!resolvedTones || resolvedTones.length !== ev.pitches.length) {
+        throw new EngraverError(
+          "ErrInvalidScoreInput",
+          `Missing accidental resolution for chord ${ev.eventId}`
+        );
+      }
+      return this.serializeChordEvent(ev, resolvedTones, durSpec, stemDir, spanIndex);
     }
 
     const resolved = resolvedByEventId.get(ev.eventId);
@@ -314,5 +331,29 @@ export class MeiSerializer implements MeiSerializerPort {
       : `<note ${attrs}/>`;
 
     return durSpec.wrapXml(noteXml);
+  }
+
+  private serializeChordEvent(
+    ev: ChordEventDTO,
+    resolvedTones: readonly ResolvedAccidental[],
+    durSpec: DurationSpec,
+    stemDir: "up" | "down" | null,
+    spanIndex: SpanIndex
+  ): string {
+    const id = escapeXml(ev.eventId);
+    const stemAttr = stemDir ? ` stem.dir="${stemDir}"` : "";
+    const childNotes = ev.pitches.map((pitch, idx) => {
+      const resolved = resolvedTones[idx]!;
+      const accidAttr = resolved.accid ? ` accid="${resolved.accid}"` : "";
+      const accidGesAttr = resolved.accidGes ? ` accid.ges="${resolved.accidGes}"` : "";
+      const noteId = escapeXml(chordNoteXmlId(ev.eventId, idx));
+      return `<note xml:id="${noteId}" pname="${pitch.step.toLowerCase()}" oct="${pitch.octave}"${accidAttr}${accidGesAttr}/>`;
+    });
+
+    const hasLyrics =
+      !spanIndex.isTiedContinuation(ev.eventId) && ev.lyrics !== undefined && ev.lyrics.length > 0;
+    const lyricsXml = hasLyrics ? serializeLyricsXml(ev.lyrics!) : "";
+    const chordXml = `<chord xml:id="${id}" ${durSpec.toMeiAttrs()}${stemAttr}>${childNotes.join("")}${lyricsXml}</chord>`;
+    return durSpec.wrapXml(chordXml);
   }
 }
