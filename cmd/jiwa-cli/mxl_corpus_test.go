@@ -94,7 +94,7 @@ func maxSimulStaffOnset(plan playback.Plan) int {
 func assertNoChordOrVoiceWarnings(t *testing.T, phase string, ws []musicxml.Warning) {
 	t.Helper()
 	for _, w := range ws {
-		if w.Code == musicxml.WarnChordTruncated || w.Code == musicxml.WarnExtraVoiceDropped {
+		if w.Code == musicxml.WarnChordTruncated || w.Code == musicxml.WarnExtraVoiceDropped || w.Code == musicxml.WarnTranspositionApplied {
 			t.Fatalf("%s emitted forbidden warning %s: %+v", phase, w.Code, w)
 		}
 		if w.Code == musicxml.WarnUnsupportedElement {
@@ -102,6 +102,41 @@ func assertNoChordOrVoiceWarnings(t *testing.T, phase string, ws []musicxml.Warn
 			case "articulations", "fermata", "ornaments", "grace", "tuplet", "time-modification", "repeat", "ending":
 				t.Fatalf("%s emitted forbidden expression/grace/tuplet/repeat warning %s: %+v", phase, w.Element, w)
 			}
+		}
+	}
+}
+
+var expectedCorpusRoles = map[string][]score.PartRole{
+	"bach-bwv1.6":               {score.RoleHorn, score.RoleSoprano, score.RoleAlto, score.RoleTenor, score.RoleBass},
+	"bach-bwv10.7":              {score.RoleSoprano, score.RoleAlto, score.RoleTenor, score.RoleBass},
+	"bach-bwv101.7":             {score.RoleSoprano, score.RoleAlto, score.RoleTenor, score.RoleBass},
+	"monteverdi-madrigal-3-1":   {score.RoleMelody, score.RoleMelody, score.RoleAlto, score.RoleTenor, score.RoleBass},
+	"chorale-with-parallels":    {score.RoleMelody, score.RoleMelody, score.RoleMelody, score.RoleMelody},
+	"mozart-k155-mvt1":          {score.RoleViolin, score.RoleViolin, score.RoleViola, score.RoleCello},
+	"mozart-k458-mvt2":          {score.RoleViolin, score.RoleViolin, score.RoleViola, score.RoleCello},
+	"haydn-op74no1-mvt3":        {score.RoleViolin, score.RoleViolin, score.RoleViola, score.RoleCello},
+	"schumann-op41no1-mvt2":     {score.RoleViolin, score.RoleViolin, score.RoleViola, score.RoleCello},
+	"corelli-op3no1-grave":      {score.RoleViolin, score.RoleViolin, score.RoleOrgan},
+	"weber-concertino-clarinet": {score.RoleClarinet, score.RolePiano},
+	"handel-lascia-chio-pianga": {score.RoleSoprano, score.RolePiano},
+	"verdi-la-donna-e-mobile":   {score.RolePiano},
+	"schumann-dichterliebe-no2": {score.RoleSoprano, score.RolePiano},
+	"mozart-k545-mvt1-expo":     {score.RolePiano},
+	"joplin-maple-leaf-rag":     {score.RolePiano},
+}
+
+func assertCorpusRoles(t *testing.T, id, phase string, s *score.Score) {
+	t.Helper()
+	want, ok := expectedCorpusRoles[id]
+	if !ok {
+		t.Fatalf("%s: missing expected roles entry for %s", phase, id)
+	}
+	if len(s.Parts) != len(want) {
+		t.Fatalf("%s: %s parts len=%d want %d", phase, id, len(s.Parts), len(want))
+	}
+	for i, w := range want {
+		if s.Parts[i].Role != w {
+			t.Fatalf("%s: %s part[%d] role=%q want %q", phase, id, i, s.Parts[i].Role, w)
 		}
 	}
 }
@@ -404,6 +439,7 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 				t.Fatalf("expected ok ImportResult with score")
 			}
 			assertNoChordOrVoiceWarnings(t, "initial import", imp.Warnings)
+			assertCorpusRoles(t, tc.ID, "initial import", imp.Score)
 
 			origParts := len(imp.Score.Parts)
 			origBars := len(imp.Score.MeasureMap)
@@ -465,6 +501,19 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 				t.Fatalf("expected ok round-trip ImportResult")
 			}
 			assertNoChordOrVoiceWarnings(t, "round-trip re-import", rt.Warnings)
+			assertCorpusRoles(t, tc.ID, "round-trip re-import", rt.Score)
+			for i := range imp.Score.Parts {
+				if !rt.Score.Parts[i].Transpose.Equal(imp.Score.Parts[i].Transpose) {
+					t.Fatalf("%s: part[%d] transpose drift: orig=%+v rt=%+v", tc.ID, i, imp.Score.Parts[i].Transpose, rt.Score.Parts[i].Transpose)
+				}
+			}
+			for mIdx := range imp.Score.MeasureMap {
+				origKS := imp.Score.MeasureMap[mIdx].KeySignature
+				rtKS := rt.Score.MeasureMap[mIdx].KeySignature
+				if (origKS == nil) != (rtKS == nil) || (origKS != nil && *origKS != *rtKS) {
+					t.Fatalf("%s: bar %d concert key drift: orig=%+v rt=%+v", tc.ID, mIdx+1, origKS, rtKS)
+				}
+			}
 
 			rtTones := countPitchedTones(rt.Score)
 			if len(rt.Score.Parts) != origParts || len(rt.Score.MeasureMap) != origBars {
@@ -521,7 +570,60 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 				if origRF < 2 || origG != 34 || origTR != 3 {
 					t.Fatalf("weber-concertino-clarinet: expected rf>=2 graces=34 tupletRests=3, got rf=%d g=%d tr=%d", origRF, origG, origTR)
 				}
+				wantTr := &score.PartTransposition{Diatonic: -1, Chromatic: -2, OctaveChange: 0}
+				if !imp.Score.Parts[0].Transpose.Equal(wantTr) {
+					t.Fatalf("weber P1 transpose = %+v, want %+v", imp.Score.Parts[0].Transpose, wantTr)
+				}
+				if got := imp.Score.MeasureMap[0].KeySignature; got == nil || got.Fifths != -3 {
+					t.Fatalf("weber bar 1 concert key = %+v, want -3", got)
+				}
+				if got := imp.Score.ActivePartKeySignature(0, 0).Fifths; got != -1 {
+					t.Fatalf("weber P1 written key fifths = %d, want -1", got)
+				}
+				p1ID, p2ID := string(imp.Score.Parts[0].PartID), string(imp.Score.Parts[1].PartID)
+				sawP1, sawP2 := false, false
+				for _, ev := range plan.Events {
+					if ev.PartID == p1ID {
+						sawP1 = true
+						if ev.Instrument != playback.InstrumentWoodwind {
+							t.Fatalf("weber P1 instrument = %q, want woodwind", ev.Instrument)
+						}
+					} else if ev.PartID == p2ID {
+						sawP2 = true
+						if ev.Instrument != playback.InstrumentPiano {
+							t.Fatalf("weber P2 instrument = %q, want piano", ev.Instrument)
+						}
+					}
+				}
+				if !sawP1 || !sawP2 {
+					t.Fatalf("weber plan missing P1 (%v) or P2 (%v) events", sawP1, sawP2)
+				}
+			case "corelli-op3no1-grave":
+				p3ID := string(imp.Score.Parts[2].PartID)
+				for _, ev := range plan.Events {
+					if ev.PartID == p3ID && ev.Instrument != playback.InstrumentOrgan {
+						t.Fatalf("corelli P3 instrument = %q, want organ", ev.Instrument)
+					}
+				}
+			case "bach-bwv1.6":
+				p1ID := string(imp.Score.Parts[0].PartID)
+				for _, ev := range plan.Events {
+					if ev.PartID == p1ID && ev.Instrument != playback.InstrumentBrass {
+						t.Fatalf("bach-bwv1.6 P1 instrument = %q, want brass", ev.Instrument)
+					}
+				}
+			case "mozart-k155-mvt1":
+				for _, ev := range plan.Events {
+					if ev.Instrument != playback.InstrumentStrings {
+						t.Fatalf("%s instrument = %q, want strings", tc.ID, ev.Instrument)
+					}
+				}
 			case "haydn-op74no1-mvt3":
+				for _, ev := range plan.Events {
+					if ev.Instrument != playback.InstrumentStrings {
+						t.Fatalf("%s instrument = %q, want strings", tc.ID, ev.Instrument)
+					}
+				}
 				if origG != 30 {
 					t.Fatalf("haydn-op74no1-mvt3: expected 30 grace notes, got %d", origG)
 				}
@@ -529,6 +631,11 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 					t.Fatalf("haydn-op74no1-mvt3: expected normalized 1st ending idx=73 and open 2nd ending idx=74")
 				}
 			case "mozart-k458-mvt2":
+				for _, ev := range plan.Events {
+					if ev.Instrument != playback.InstrumentStrings {
+						t.Fatalf("%s instrument = %q, want strings", tc.ID, ev.Instrument)
+					}
+				}
 				for _, idx := range []int{37, 61} {
 					v1, v2 := imp.Score.MeasureMap[idx].Volta, imp.Score.MeasureMap[idx+1].Volta
 					if v1 == nil || v2 == nil || len(v1.Numbers) != 1 || v1.Numbers[0] != 1 || !v2.OpenRight {
@@ -536,6 +643,11 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 					}
 				}
 			case "schumann-op41no1-mvt2":
+				for _, ev := range plan.Events {
+					if ev.Instrument != playback.InstrumentStrings {
+						t.Fatalf("%s instrument = %q, want strings", tc.ID, ev.Instrument)
+					}
+				}
 				v48 := imp.Score.MeasureMap[47].Volta
 				v52 := imp.Score.MeasureMap[51].Volta
 				if v48 == nil || v52 == nil || !v52.OpenRight {

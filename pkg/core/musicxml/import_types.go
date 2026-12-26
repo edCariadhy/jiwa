@@ -35,9 +35,23 @@ type xmlPartList struct {
 }
 
 type xmlScorePart struct {
-	ID         string `xml:"id,attr"`
-	PartName   string `xml:"part-name"`
-	PartAbbrev string `xml:"part-abbreviation"`
+	ID               string               `xml:"id,attr"`
+	PartName         string               `xml:"part-name"`
+	PartAbbrev       string               `xml:"part-abbreviation"`
+	ScoreInstruments []xmlScoreInstrument `xml:"score-instrument"`
+	MidiInstruments  []xmlMidiInstrument  `xml:"midi-instrument"`
+}
+
+type xmlScoreInstrument struct {
+	ID              string `xml:"id,attr"`
+	InstrumentName  string `xml:"instrument-name"`
+	InstrumentSound string `xml:"instrument-sound"`
+}
+
+type xmlMidiInstrument struct {
+	ID          string `xml:"id,attr"`
+	MidiChannel int    `xml:"midi-channel"`
+	MidiProgram int    `xml:"midi-program"`
 }
 
 type xmlPart struct {
@@ -84,8 +98,9 @@ type xmlClef struct {
 }
 
 type xmlTranspose struct {
-	Chromatic    int `xml:"chromatic"`
-	OctaveChange int `xml:"octave-change"`
+	Diatonic     *int `xml:"diatonic"`
+	Chromatic    int  `xml:"chromatic"`
+	OctaveChange int  `xml:"octave-change"`
 }
 
 type xmlDirection struct {
@@ -223,6 +238,18 @@ func defaultShortName(role score.PartRole, name string) string {
 		return "B"
 	case score.RolePiano:
 		return "Pno"
+	case score.RoleViolin:
+		return "Vln"
+	case score.RoleViola:
+		return "Vla"
+	case score.RoleCello:
+		return "Vc"
+	case score.RoleClarinet:
+		return "Cl"
+	case score.RoleHorn:
+		return "Hn"
+	case score.RoleOrgan:
+		return "Org"
 	default:
 		if len(name) >= 3 {
 			return name[:3]
@@ -235,7 +262,9 @@ func defaultClefForRole(role score.PartRole) string {
 	switch role {
 	case score.RoleTenor:
 		return string(score.ClefTreble8vb)
-	case score.RoleBass:
+	case score.RoleViola:
+		return string(score.ClefAlto)
+	case score.RoleCello, score.RoleBass:
 		return string(score.ClefBass)
 	default:
 		return string(score.ClefTreble)

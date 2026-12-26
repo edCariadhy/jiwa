@@ -17,9 +17,23 @@ import (
 type InstrumentKind string
 
 const (
-	InstrumentVocal InstrumentKind = "vocal"
-	InstrumentPiano InstrumentKind = "piano"
+	InstrumentVocal    InstrumentKind = "vocal"
+	InstrumentPiano    InstrumentKind = "piano"
+	InstrumentStrings  InstrumentKind = "strings"
+	InstrumentWoodwind InstrumentKind = "woodwind"
+	InstrumentBrass    InstrumentKind = "brass"
+	InstrumentOrgan    InstrumentKind = "organ"
 )
+
+// IsValid reports whether k is one of the six canonical playback instrument families.
+func (k InstrumentKind) IsValid() bool {
+	switch k {
+	case InstrumentVocal, InstrumentPiano, InstrumentStrings, InstrumentWoodwind, InstrumentBrass, InstrumentOrgan:
+		return true
+	default:
+		return false
+	}
+}
 
 // CompileOptions configures optional deterministic playback humanization.
 type CompileOptions struct {
@@ -187,10 +201,8 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 	for _, stp := range steps {
 		mIdx := stp.writtenMeasureIdx
 		for pIdx, p := range s.Parts {
-			inst := InstrumentVocal
-			if p.Role == score.RolePiano {
-				inst = InstrumentPiano
-			}
+			sound := newPartSoundProfile(p)
+			inst := sound.instrument
 			for sIdx, st := range p.Staves {
 				staffDyns := dynsByStaff[string(st.StaffID)]
 				staffHps := hairpinsByStaff[string(st.StaffID)]
@@ -198,7 +210,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 				for vIdx, v := range m.Voices {
 					pos := stp.startBeat
 					gp := newGraceRunScheduler().planVoice(stp.stepIdx, v.Events, stp.startBeat, curBeat, tg)
-					ornRealizer := newOrnamentRealizer(s.ActiveKeySignature(mIdx))
+					ornRealizer := newOrnamentRealizer(s.ActivePartKeySignature(pIdx, mIdx))
 					for eIdx, ev := range v.Events {
 						if ev.Grace != nil {
 							if tt, hasTrim := gp.tiedTrimFor(eIdx); hasTrim {
@@ -230,7 +242,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 										StartSec:       slStartSec,
 										DurationSec:    slEndSec - slStartSec,
 										TimingOffsetUs: offsetUs,
-										MIDIPitch:      pitch.MIDI(),
+										MIDIPitch:      sound.soundingMIDI(pitch.MIDI()),
 										Velocity:       vel,
 										EndVelocity:    vel,
 										partIdx:        pIdx,
@@ -338,7 +350,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 										StartSec:       slStartSec,
 										DurationSec:    slEndSec - slStartSec,
 										TimingOffsetUs: offsetUs,
-										MIDIPitch:      sl.pitch.MIDI(),
+										MIDIPitch:      sound.soundingMIDI(sl.pitch.MIDI()),
 										Velocity:       startVel,
 										EndVelocity:    endVel,
 										partIdx:        pIdx,
@@ -364,7 +376,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								StartSec:       noteStartSec,
 								DurationSec:    soundEndSec - noteStartSec,
 								TimingOffsetUs: offsetUs,
-								MIDIPitch:      midi,
+								MIDIPitch:      sound.soundingMIDI(midi),
 								Velocity:       startVel,
 								EndVelocity:    endVel,
 								partIdx:        pIdx,

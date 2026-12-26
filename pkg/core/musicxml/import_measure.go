@@ -162,24 +162,31 @@ func (sp *staffPendingSpans) flushPart(warnings *[]Warning, pName string) {
 }
 
 type measureParseState struct {
-	s                  *score.Score
-	p                  *score.Part
-	pName              string
-	mIdx               int
-	mNum               int
-	divisions          int64
-	staffCount         int
-	transposeChromatic int
-	cursor             measure.Fraction
-	lastNoteOffset     measure.Fraction
-	voiceMap           staffVoiceMap
-	voicesByStaff      [][score.MaxVoicesPerStaff][]pendingNote
-	lastPrimaryIdx     [][score.MaxVoicesPerStaff]int
-	tupletTracker      *tupletGroupTracker
-	spans              *staffPendingSpans
-	openTies           map[tieOpenKey]openTieEntry
-	openSlurs          map[[3]int]score.NodeID
-	warnings           *[]Warning
+	s              *score.Score
+	p              *score.Part
+	pName          string
+	mIdx           int
+	mNum           int
+	divisions      int64
+	staffCount     int
+	cursor         measure.Fraction
+	lastNoteOffset measure.Fraction
+	voiceMap       staffVoiceMap
+	voicesByStaff  [][score.MaxVoicesPerStaff][]pendingNote
+	lastPrimaryIdx [][score.MaxVoicesPerStaff]int
+	tupletTracker  *tupletGroupTracker
+	spans          *staffPendingSpans
+	openTies       map[tieOpenKey]openTieEntry
+	openSlurs      map[[3]int]score.NodeID
+	warnings       *[]Warning
+}
+
+func (st *measureParseState) writtenKey() note.KeySignature {
+	concert := st.s.ActiveKeySignature(st.mIdx)
+	if st.p != nil && st.p.Transpose != nil {
+		return st.p.Transpose.WrittenKeySignature(concert)
+	}
+	return concert
 }
 
 func (st *measureParseState) resetLastPrimary() {
@@ -308,11 +315,8 @@ func resolveImportedPitch(st *measureParseState, xp *xmlPitch) note.Pitch {
 		Alter:  xp.Alter,
 		Octave: xp.Octave,
 	}
-	if st.transposeChromatic != 0 {
-		pVal = note.PitchFromMIDI(pVal.MIDI()+st.transposeChromatic, st.s.ActiveKeySignature(st.mIdx))
-	}
 	if err := pVal.Validate(); err != nil {
-		pVal = note.PitchFromMIDI(pVal.MIDI(), st.s.ActiveKeySignature(st.mIdx))
+		pVal = note.PitchFromMIDI(pVal.MIDI(), st.writtenKey())
 	}
 	return pVal
 }

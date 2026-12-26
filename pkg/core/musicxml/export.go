@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
-	"strings"
 
 	"github.com/jiwa/jiwa/pkg/core/measure"
 	"github.com/jiwa/jiwa/pkg/core/note"
@@ -85,6 +84,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 		buf.WriteString("</creator></identification>\n")
 	}
 
+	partExp := partInstrumentExporter{}
 	buf.WriteString("  <part-list>\n")
 	for i, p := range s.Parts {
 		pid := fmt.Sprintf("P%d", i+1)
@@ -97,6 +97,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 			_ = xml.EscapeText(&buf, []byte(p.ShortName))
 			buf.WriteString("</part-abbreviation>\n")
 		}
+		partExp.writePartInstruments(&buf, pid, p.Role)
 		buf.WriteString("    </score-part>\n")
 	}
 	buf.WriteString("  </part-list>\n")
@@ -118,7 +119,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 			}
 			barExp.writeLeftBarline(&buf, mIdx)
 			if mIdx == 0 || meta.TimeSignature != nil || meta.KeySignature != nil {
-				writeAttributes(&buf, s, p, mIdx, divisions)
+				writeAttributes(&buf, s, pIdx, p, mIdx, divisions)
 			}
 			if meta.Tempo != nil {
 				fmt.Fprintf(&buf, "      <sound tempo=\"%d\"/>\n", meta.Tempo.BPM)
@@ -166,12 +167,13 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func writeAttributes(buf *bytes.Buffer, s *score.Score, p score.Part, mIdx int, divisions int64) {
+func writeAttributes(buf *bytes.Buffer, s *score.Score, pIdx int, p score.Part, mIdx int, divisions int64) {
 	buf.WriteString("      <attributes>\n")
 	if mIdx == 0 {
 		fmt.Fprintf(buf, "        <divisions>%d</divisions>\n", divisions)
 	}
-	if ks := s.MeasureMap[mIdx].KeySignature; ks != nil {
+	if s.MeasureMap[mIdx].KeySignature != nil {
+		ks := s.ActivePartKeySignature(pIdx, mIdx)
 		fmt.Fprintf(buf, "        <key><fifths>%d</fifths><mode>%s</mode></key>\n", ks.Fifths, ks.Mode)
 	}
 	if ts := s.MeasureMap[mIdx].TimeSignature; ts != nil {
@@ -193,6 +195,7 @@ func writeAttributes(buf *bytes.Buffer, s *score.Score, p score.Part, mIdx int, 
 			}
 			buf.WriteString("</clef>\n")
 		}
+		partInstrumentExporter{}.writeTranspose(buf, p.Transpose)
 	}
 	buf.WriteString("      </attributes>\n")
 }
@@ -412,22 +415,4 @@ func lcm64(a, b int64) int64 {
 		return 1
 	}
 	return (a / gcd64(a, b)) * b
-}
-
-func inferPartRole(name, abbr string) score.PartRole {
-	n := strings.ToLower(strings.TrimSpace(name + " " + abbr))
-	switch {
-	case strings.Contains(n, "soprano"):
-		return score.RoleSoprano
-	case strings.Contains(n, "alto"):
-		return score.RoleAlto
-	case strings.Contains(n, "tenor"):
-		return score.RoleTenor
-	case strings.Contains(n, "bass"):
-		return score.RoleBass
-	case strings.Contains(n, "piano"):
-		return score.RolePiano
-	default:
-		return score.RoleMelody
-	}
 }
