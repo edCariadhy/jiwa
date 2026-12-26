@@ -7,6 +7,7 @@ import (
 	"github.com/jiwa/jiwa/pkg/core/measure"
 	"github.com/jiwa/jiwa/pkg/core/musicxml"
 	"github.com/jiwa/jiwa/pkg/core/note"
+	"github.com/jiwa/jiwa/pkg/core/playback"
 	"github.com/jiwa/jiwa/pkg/core/score"
 	"github.com/jiwa/jiwa/pkg/core/session"
 )
@@ -104,12 +105,14 @@ func TestMusicXMLRoundTripAndWarningMatrix(t *testing.T) {
 			t.Fatalf("imported score invalid: %v", err)
 		}
 		wantCodes := map[musicxml.WarningCode]bool{
-			musicxml.WarnTranspositionApplied: false,
-			musicxml.WarnDynamicCoerced:       false,
-			musicxml.WarnUnsupportedElement:   false,
-			musicxml.WarnLyricOnTiedNote:      false,
+			musicxml.WarnDynamicCoerced:     false,
+			musicxml.WarnUnsupportedElement: false,
+			musicxml.WarnLyricOnTiedNote:    false,
 		}
 		for _, w := range res.Warnings {
+			if w.Code == musicxml.WarnTranspositionApplied {
+				t.Fatalf("unexpected WarnTranspositionApplied on lossless <transpose>: %+v", w)
+			}
 			wantCodes[w.Code] = true
 			if w.Code == musicxml.WarnUnsupportedElement && w.Element == "repeat" {
 				t.Fatalf("unexpected repeat warning: %+v", w)
@@ -123,16 +126,48 @@ func TestMusicXMLRoundTripAndWarningMatrix(t *testing.T) {
 				t.Fatalf("missing expected warning code %s in %+v", code, res.Warnings)
 			}
 		}
-		// Sounding pitch transposed by -2 semitones: grace B4 -> A4 (69), C5 (72) -> Bb4 (70).
+		if res.Score.Parts[0].Role != score.RoleClarinet {
+			t.Fatalf("expected RoleClarinet, got %q", res.Score.Parts[0].Role)
+		}
+		wantTr := &score.PartTransposition{Diatonic: -1, Chromatic: -2, OctaveChange: 0}
+		if !res.Score.Parts[0].Transpose.Equal(wantTr) {
+			t.Fatalf("expected Transpose %+v, got %+v", wantTr, res.Score.Parts[0].Transpose)
+		}
+		if gotKS := res.Score.ActiveKeySignature(0); gotKS.Fifths != -2 || gotKS.Mode != "major" {
+			t.Fatalf("expected concert key Bb major (-2), got %+v", gotKS)
+		}
+		// Written AST pitches preserved losslessly: grace B4 (71), C5 (72).
 		evs := res.Score.Parts[0].Staves[0].Measures[0].Voices[0].Events
 		if len(evs) != 3 || !evs[0].IsGrace() {
 			t.Fatalf("expected [grace, C5, C5], got %+v", evs)
 		}
-		if evs[1].Pitch.MIDI() != 70 {
-			t.Fatalf("expected transposed MIDI 70 (Bb4), got %d", evs[1].Pitch.MIDI())
+		if evs[0].Pitch.MIDI() != 71 {
+			t.Fatalf("expected written grace MIDI 71 (B4), got %d", evs[0].Pitch.MIDI())
+		}
+		if evs[1].Pitch.MIDI() != 72 {
+			t.Fatalf("expected written MIDI 72 (C5), got %d", evs[1].Pitch.MIDI())
 		}
 		if len(evs[2].Lyrics) != 0 {
 			t.Fatalf("expected 0 lyrics on tied continuation, got %+v", evs[2].Lyrics)
+		}
+		plan, err := playback.Compile(res.Score, 1)
+		if err != nil {
+			t.Fatalf("playback.Compile failed: %v", err)
+		}
+		var sawMain bool
+		for _, pe := range plan.Events {
+			if pe.Instrument != playback.InstrumentWoodwind {
+				t.Fatalf("expected InstrumentWoodwind, got %q", pe.Instrument)
+			}
+			if pe.EventID == evs[1].EventID {
+				sawMain = true
+				if pe.MIDIPitch != 70 {
+					t.Fatalf("expected sounding MIDI 70 (Bb4) for written C5, got %d", pe.MIDIPitch)
+				}
+			}
+		}
+		if !sawMain {
+			t.Fatalf("missing playback event for main note %s", evs[1].EventID)
 		}
 	})
 

@@ -77,9 +77,15 @@ func importMusicXML(raw []byte) (ImportResult, error) {
 		s.MeasureMap[i] = score.MeasureMeta{MeasureID: s.MintID(score.PrefixMeasure), Index: i}
 	}
 
+	scans := make([]partPreScan, len(doc.Parts))
+	for i, xp := range doc.Parts {
+		scans[i] = preScanPart(xp)
+	}
+	concertKeyResolver{}.resolveAll(s, doc.Parts, scans)
+
 	var warnings []Warning
-	for _, xp := range doc.Parts {
-		part, partWarnings, err := parseXMLPart(s, xp, partInfo[xp.ID], barCount)
+	for i, xp := range doc.Parts {
+		part, partWarnings, err := parseXMLPart(s, xp, partInfo[xp.ID], scans[i], barCount)
 		if err != nil {
 			return ImportResult{}, err
 		}
@@ -99,50 +105,34 @@ func importMusicXML(raw []byte) (ImportResult, error) {
 	}, nil
 }
 
-func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (score.Part, []Warning, error) {
+func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, scan partPreScan, barCount int) (score.Part, []Warning, error) {
 	var warnings []Warning
 	pName := strings.TrimSpace(meta.PartName)
 	if pName == "" {
 		pName = xp.ID
 	}
-	role := inferPartRole(pName, meta.PartAbbrev)
+	role := partRoleClassifier{}.classify(meta, scan)
 	shortName := strings.TrimSpace(meta.PartAbbrev)
 	if shortName == "" {
 		shortName = defaultShortName(role, pName)
 	}
 
 	divisions := int64(1)
-	staffCount := 1
+	staffCount := scan.xmlStaffCount
 	if role == score.RolePiano {
 		staffCount = 2
 	}
 	clefs := []string{defaultClefForRole(role), string(score.ClefBass)}
-	transposeChromatic := 0
-
-	if len(xp.Measures) > 0 {
-		for _, item := range xp.Measures[0].Items {
-			if item.XMLName.Local == "attributes" {
-				var attrs xmlAttributes
-				_ = xml.Unmarshal(wrapXML("attributes", item.Inner), &attrs)
-				if attrs.Staves != nil && *attrs.Staves >= 2 {
-					staffCount = 2
-				}
-				for _, cl := range attrs.Clefs {
-					idx := cl.Number - 1
-					if idx < 0 {
-						idx = 0
-					}
-					if idx < 2 {
-						clefs[idx] = decodeXMLClef(cl)
-					}
-				}
-			}
+	for i := 0; i < 2 && i < len(scan.clefs); i++ {
+		if scan.clefs[i] != "" {
+			clefs[i] = scan.clefs[i]
 		}
 	}
 
 	p := score.Part{
 		PartID: s.MintID(score.PrefixPart), Name: pName, ShortName: shortName, Role: role,
-		Staves: make([]score.Staff, staffCount),
+		Transpose: scan.transpose.Clone(),
+		Staves:    make([]score.Staff, staffCount),
 	}
 	for sIdx := 0; sIdx < staffCount; sIdx++ {
 		p.Staves[sIdx] = score.Staff{
@@ -173,23 +163,22 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 		}
 
 		st := &measureParseState{
-			s:                  s,
-			p:                  &p,
-			pName:              pName,
-			mIdx:               mIdx,
-			mNum:               mNum,
-			divisions:          divisions,
-			staffCount:         staffCount,
-			transposeChromatic: transposeChromatic,
-			cursor:             measure.Fraction{Num: 0, Den: 1},
-			voiceMap:           voiceMap,
-			voicesByStaff:      make([][score.MaxVoicesPerStaff][]pendingNote, staffCount),
-			lastPrimaryIdx:     lastPrimary,
-			tupletTracker:      newTupletGroupTracker(staffCount),
-			spans:              partSpans,
-			openTies:           openTies,
-			openSlurs:          openSlurs,
-			warnings:           &warnings,
+			s:              s,
+			p:              &p,
+			pName:          pName,
+			mIdx:           mIdx,
+			mNum:           mNum,
+			divisions:      divisions,
+			staffCount:     staffCount,
+			cursor:         measure.Fraction{Num: 0, Den: 1},
+			voiceMap:       voiceMap,
+			voicesByStaff:  make([][score.MaxVoicesPerStaff][]pendingNote, staffCount),
+			lastPrimaryIdx: lastPrimary,
+			tupletTracker:  newTupletGroupTracker(staffCount),
+			spans:          partSpans,
+			openTies:       openTies,
+			openSlurs:      openSlurs,
+			warnings:       &warnings,
 		}
 
 		for _, item := range xm.Items {
@@ -215,17 +204,6 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 					ts := measure.TimeSignature{Beats: attrs.Times[0].Beats, BeatType: attrs.Times[0].BeatType}
 					if ts.Validate() == nil {
 						s.MeasureMap[mIdx].TimeSignature = &ts
-					}
-				}
-				if attrs.Transpose != nil {
-					shift := attrs.Transpose.Chromatic + attrs.Transpose.OctaveChange*12
-					if shift != 0 {
-						st.transposeChromatic = shift
-						transposeChromatic = shift
-						warnings = append(warnings, Warning{
-							Code: WarnTranspositionApplied, MeasureNumber: mNum, PartName: pName, Element: "transpose",
-							Message: fmt.Sprintf("applied sounding transposition of %d semitones", shift),
-						})
 					}
 				}
 
