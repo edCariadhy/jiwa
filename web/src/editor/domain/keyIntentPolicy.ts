@@ -105,7 +105,7 @@ export class KeyIntentPolicy {
     }
     const upper = ev.key.toUpperCase();
     if (upper === "M") return { type: "ToggleMissingOne" };
-    if (upper === "L") return { type: "ToggleLoopBracket" };
+    if (upper === "L" && !ev.shiftKey) return { type: "ToggleLoopBracket" };
     return { type: "RejectedInRehearse", reason: "Rehearse mode is read-only." };
   }
 
@@ -229,6 +229,13 @@ export class KeyIntentPolicy {
         ? { type: "RemoveTuplet" }
         : { type: "ApplyTuplet", actualNotes: 3, normalNotes: 2 };
     }
+
+    // Repeats, Voltas & Structural Barlines (collision-free Arrange shortcuts: {, }, ;, ', Shift+L)
+    if (ev.key === "{") return { type: "ToggleRepeat", side: "start" };
+    if (ev.key === "}") return { type: "ToggleRepeat", side: "end" };
+    if (ev.key === ";" && !ev.shiftKey) return { type: "CycleVolta" };
+    if (ev.key === "'" && !ev.shiftKey) return { type: "CycleBarline" };
+    if (upper === "L" && ev.shiftKey) return { type: "ClearVolta", wholeGroup: true };
 
     // Accidentals & Delete
     if (ev.key === "=" || ev.key === "+") return { type: "SetAccidental", alter: 1 };

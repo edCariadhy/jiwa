@@ -110,9 +110,20 @@ export class PlayheadInterpolationStrategy {
 
     let endX = measureHit.contentEndX;
     if (plan) {
-      const spanIdx = plan.playheadSpans.findIndex((s) => s.eventId === activeHit.eventId);
+      let spanIdx = plan.playheadSpans.findIndex(
+        (s) =>
+          s.eventId === activeHit.eventId &&
+          frame.timeSec >= s.startSec - 1e-6 &&
+          frame.timeSec <= s.startSec + s.durationSec + 1e-6,
+      );
+      if (spanIdx < 0) {
+        spanIdx = plan.playheadSpans.findIndex((s) => s.eventId === activeHit.eventId);
+      }
       const nextSpan = spanIdx >= 0 ? plan.playheadSpans[spanIdx + 1] : undefined;
-      const nextHit = nextSpan ? rendered.events.get(nextSpan.eventId) : undefined;
+      const nextHit =
+        nextSpan && nextSpan.measureId === frame.activeMeasureId
+          ? rendered.events.get(nextSpan.eventId)
+          : undefined;
       if (
         nextHit &&
         nextHit.pageIndex === activeHit.pageIndex &&

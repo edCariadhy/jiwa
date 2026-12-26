@@ -414,4 +414,58 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     hud.render(session.snapshot());
     expect(hud.root.textContent).toContain("tuplet 3:2");
   });
+
+  it("F-12A/F-12B/F-12C: exposes all 10 repeat/volta/barline palette items, shortcut rows, and Micro-HUD badges", () => {
+    const dispatch = vi.fn();
+    const header = new ChromeHeaderView({ dispatch, focusCanvas: vi.fn() });
+    expect(header.root.querySelectorAll(".jiwa-header-control").length).toBeLessThanOrEqual(6);
+
+    const palette = new CommandPaletteView(dispatch);
+    palette.focus();
+    const expectedLabels = [
+      "Toggle Repeat Start (|:)",
+      "Toggle Repeat End (:|)",
+      "Cycle Volta Ending (1. / 2. / Clear)",
+      "Set 1st Ending (1.)",
+      "Set 2nd Ending (2. Open)",
+      "Clear Volta Ending",
+      "Cycle Barline (Regular / || / |])",
+      "Set Double Barline (||)",
+      "Set Final Barline (|])",
+      "Reset Regular Barline",
+    ];
+    for (const label of expectedLabels) {
+      expect(palette.root.textContent).toContain(label);
+    }
+    const finalBtn = Array.from(palette.root.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Set Final Barline (|])"),
+    ) as HTMLButtonElement;
+    finalBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "SetBarline", barlineRight: "final" });
+
+    const shortcuts = new ShortcutModalView(dispatch);
+    expect(shortcuts.root.textContent).toContain("{ / }");
+    expect(shortcuts.root.textContent).toContain("; / ' / Shift+L");
+
+    const hud = new CursorMicroHudView();
+    const barScore: ScoreDTO = {
+      ...makeScore(),
+      measureMap: [
+        {
+          measureId: "m1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          barlineLeft: "repeat-start",
+          barlineRight: "repeat-end",
+          volta: { groupId: "g1", numbers: [1], openRight: false },
+        },
+      ],
+    };
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: barScore, history: HIST, diagnostics: [] });
+    hud.render(session.snapshot());
+    expect(hud.root.textContent).toContain("|:");
+    expect(hud.root.textContent).toContain(":|");
+    expect(hud.root.textContent).toContain("1.");
+  });
 });
