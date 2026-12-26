@@ -2,6 +2,7 @@ import type {
   ArticulationKind,
   BarlineStyle,
   ClefKind,
+  CustomTimbrePreset,
   DynamicLevel,
   EnsemblePreset,
   FermataKind,
@@ -12,6 +13,7 @@ import type {
   LyricDTO,
   OrnamentKind,
   PartRole,
+  PartTimbre,
   PartTranspositionDTO,
   Pitch,
   PitchStep,
@@ -143,6 +145,7 @@ export type Command =
       readonly shortName: string;
       readonly clefs: readonly ClefKind[];
       readonly transpose?: PartTranspositionDTO;
+      readonly timbre?: PartTimbre;
     }
   | { readonly type: "RemovePart"; readonly partId: string }
   | {
@@ -284,4 +287,17 @@ export type Command =
       readonly type: "ClearVolta";
       readonly measureId: string;
       readonly wholeGroup?: boolean;
+    }
+  | {
+      readonly type: "SetPartTimbre";
+      readonly partId: string;
+      readonly timbre: PartTimbre | null;
+    }
+  | {
+      readonly type: "SaveCustomTimbre";
+      readonly preset: CustomTimbrePreset;
+    }
+  | {
+      readonly type: "DeleteCustomTimbre";
+      readonly id: string;
     };

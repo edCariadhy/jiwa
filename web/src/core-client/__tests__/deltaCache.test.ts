@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { MeasureDTO, MeasureMetaDTO, ScoreDTO, ScoreDelta } from "../../contracts";
+import type {
+  BuiltinTimbrePresetID,
+  Command,
+  CustomTimbrePreset,
+  MeasureDTO,
+  MeasureMetaDTO,
+  PartTimbre,
+  PartTimbrePlan,
+  PlaybackPlan,
+  ScoreDTO,
+  ScoreDelta,
+  TimbrePresetID,
+  TimbreShape,
+} from "../../contracts";
 import { ImmutableDeltaScoreCache } from "../deltaCache";
 
 function makeMeasure(id: string, index: number, staffNum: number, isBar0 = false): { meta: MeasureMetaDTO; measure: MeasureDTO } {
@@ -239,5 +252,242 @@ describe("ImmutableDeltaScoreCache", () => {
       voiceSlot: 3,
       tiePitch: { step: "C", alter: 0, octave: 4 },
     });
+  });
+
+  it("FIX-AC2-01: preserves non-empty customTimbres and per-part timbre across single-measure PutEvent delta", () => {
+    const customPreset: CustomTimbrePreset = {
+      id: "velvet-choir",
+      name: "Velvet Choir",
+      basePresetId: "choir-aah",
+      shape: { brightnessPct: 40, warmthPct: 85, vibratoDepthCents: 0 },
+    };
+    const base = makeSATBPianoScore(4);
+    const sopranoTimbre: PartTimbre = { presetId: "custom:velvet-choir", shape: { attackMs: 55 } };
+    const bassTimbre: PartTimbre = { presetId: "pizzicato-strings" };
+    const initial: ScoreDTO = {
+      ...base,
+      customTimbres: [customPreset],
+      parts: base.parts.map((p, idx) => {
+        if (idx === 0) return { ...p, timbre: sopranoTimbre };
+        if (idx === 3) return { ...p, timbre: bassTimbre };
+        return p;
+      }),
+    };
+    const initialSnapshotJson = JSON.stringify(initial);
+
+    const cache = new ImmutableDeltaScoreCache();
+    cache.replace(initial);
+
+    const next = cache.applyDelta({
+      nextId: 120,
+      measureOrderChanged: false,
+      spansChanged: false,
+      updatedMeasures: [
+        {
+          measureId: "m_2",
+          meta: { measureId: "m_2", index: 1 },
+          staffMeasures: [
+            {
+              partId: "p_1",
+              staffId: "s_1",
+              measure: {
+                measureId: "m_2",
+                voices: [
+                  {
+                    voiceId: "v_1_2",
+                    events: [
+                      {
+                        eventId: "e_timbre_1",
+                        kind: "note",
+                        duration: { num: 1, den: 4 },
+                        pitch: { step: "G", alter: 0, octave: 4 },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(next).not.toBe(initial);
+    expect(next.customTimbres).toEqual([customPreset]);
+    expect(next.parts[0]?.timbre).toEqual(sopranoTimbre);
+    expect(next.parts[3]?.timbre).toEqual(bassTimbre);
+    // FIX-AC2-04: referential sharing and zero mutation on prev
+    expect(next.parts[3]).toBe(initial.parts[3]);
+    expect(JSON.stringify(initial)).toBe(initialSnapshotJson);
+  });
+
+  it("FIX-AC2-02: keeps customTimbres absent (undefined, not []) when omitted on previous snapshot", () => {
+    const initial = makeSATBPianoScore(2);
+    expect("customTimbres" in initial).toBe(false);
+
+    const cache = new ImmutableDeltaScoreCache();
+    cache.replace(initial);
+
+    const next = cache.applyDelta({
+      nextId: 130,
+      measureOrderChanged: false,
+      spansChanged: false,
+      updatedMeasures: [
+        {
+          measureId: "m_1",
+          meta: initial.measureMap[0]!,
+          staffMeasures: [
+            {
+              partId: "p_1",
+              staffId: "s_1",
+              measure: {
+                measureId: "m_1",
+                voices: [
+                  {
+                    voiceId: "v_1_1",
+                    events: [
+                      {
+                        eventId: "e_absent_1",
+                        kind: "note",
+                        duration: { num: 1, den: 2 },
+                        pitch: { step: "C", alter: 0, octave: 5 },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect("customTimbres" in next).toBe(false);
+    expect(next.customTimbres).toBeUndefined();
+    expect(JSON.stringify(next)).not.toContain("customTimbres");
+  });
+
+  it("FIX-AC2-03 & FIX-AC2-04: preserves explicit empty customTimbres: [] and PartDTO.timbre across measureOrderChanged splice", () => {
+    const base = makeSATBPianoScore(3);
+    const feltPiano: PartTimbre = { presetId: "felt-piano" };
+    const initial: ScoreDTO = {
+      ...base,
+      customTimbres: [],
+      parts: base.parts.map((p, idx) => (idx === 4 ? { ...p, timbre: feltPiano } : p)),
+    };
+    const prevPartsRef = initial.parts;
+    const prevMeasure0Ref = initial.parts[0]?.staves[0]?.measures[0];
+
+    const cache = new ImmutableDeltaScoreCache();
+    cache.replace(initial);
+
+    const next = cache.applyDelta({
+      nextId: 200,
+      measureOrderChanged: true,
+      measureIds: ["m_1", "m_2", "m_3", "m_4"],
+      spansChanged: false,
+      updatedMeasures: [
+        {
+          measureId: "m_4",
+          meta: makeMeasure("m_4", 3, 0).meta,
+          staffMeasures: [
+            { partId: "p_1", staffId: "s_1", measure: makeMeasure("m_4", 3, 1).measure },
+            { partId: "p_2", staffId: "s_2", measure: makeMeasure("m_4", 3, 2).measure },
+            { partId: "p_3", staffId: "s_3", measure: makeMeasure("m_4", 3, 3).measure },
+            { partId: "p_4", staffId: "s_4", measure: makeMeasure("m_4", 3, 4).measure },
+            { partId: "p_5", staffId: "s_5", measure: makeMeasure("m_4", 3, 5).measure },
+            { partId: "p_5", staffId: "s_6", measure: makeMeasure("m_4", 3, 6).measure },
+          ],
+        },
+      ],
+    });
+
+    expect(next).not.toBe(initial);
+    expect(Array.isArray(next.customTimbres)).toBe(true);
+    expect(next.customTimbres).toEqual([]);
+    expect(next.parts[4]?.timbre).toEqual(feltPiano);
+    expect(next.parts[4]?.staves[1]?.measures).toHaveLength(4);
+    expect(initial.parts).toBe(prevPartsRef);
+    expect(initial.parts[0]?.staves[0]?.measures[0]).toBe(prevMeasure0Ref);
+    expect(initial.parts[4]?.staves[1]?.measures).toHaveLength(3);
+  });
+
+  it("FIX-AC1-01..03: re-exports all 14 built-in presets, 12-key PartTimbrePlan, and timbre commands from contracts barrel", () => {
+    const builtins: readonly BuiltinTimbrePresetID[] = [
+      "choir-aah",
+      "choir-ooh",
+      "choir-eeh",
+      "choir-hum",
+      "grand-piano",
+      "felt-piano",
+      "electric-piano",
+      "bowed-strings",
+      "pizzicato-strings",
+      "clarinet",
+      "flute",
+      "oboe",
+      "french-horn",
+      "pipe-organ",
+    ];
+    const customRef: TimbrePresetID = "custom:velvet-choir";
+    const shape: TimbreShape = {
+      brightnessPct: 40,
+      attackMs: 30,
+      releaseMs: 200,
+      vibratoDepthCents: 0,
+      vibratoRateTenthsHz: 50,
+      warmthPct: 85,
+      vowelMorphPct: 0,
+    };
+    const partTimbre: PartTimbre = { presetId: customRef, shape };
+    const customPreset: CustomTimbrePreset = {
+      id: "velvet-choir",
+      name: "Velvet Choir",
+      basePresetId: "choir-aah",
+      shape,
+    };
+    const cmds: readonly Command[] = [
+      {
+        type: "AddPart",
+        role: "piano",
+        name: "Piano",
+        shortName: "Pno",
+        clefs: ["treble", "bass"],
+        timbre: { presetId: "grand-piano" },
+      },
+      { type: "SetPartTimbre", partId: "p_1", timbre: partTimbre },
+      { type: "SetPartTimbre", partId: "p_1", timbre: null },
+      { type: "SaveCustomTimbre", preset: customPreset },
+      { type: "DeleteCustomTimbre", id: "velvet-choir" },
+    ];
+    const planEntry: PartTimbrePlan = {
+      partId: "p_1",
+      presetId: customRef,
+      basePresetId: "choir-aah",
+      instrument: "vocal",
+      midiProgram: 53,
+      brightnessPct: 40,
+      attackMs: 30,
+      releaseMs: 200,
+      vibratoDepthCents: 0,
+      vibratoRateTenthsHz: 50,
+      warmthPct: 85,
+      vowelMorphPct: 0,
+    };
+    const plan: PlaybackPlan = {
+      scoreRevision: 1,
+      tempoBpm: 120,
+      totalDurationBeat: { num: 4, den: 1 },
+      totalDurationSec: 8,
+      partTimbres: [planEntry],
+      events: [],
+      playheadSpans: [],
+      measureSpans: [],
+    };
+
+    expect(builtins).toHaveLength(14);
+    expect(cmds).toHaveLength(5);
+    expect(Object.keys(planEntry)).toHaveLength(12);
+    expect(plan.partTimbres?.[0]?.presetId).toBe("custom:velvet-choir");
   });
 });

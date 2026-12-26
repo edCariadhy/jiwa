@@ -100,6 +100,7 @@ export class ImmutableDeltaScoreCache implements DeltaScoreCache {
       measureMap: nextMeasureMap,
       parts: nextParts,
       spans: delta.spansChanged ? (delta.spans ?? []) : prev.spans,
+      ...(prev.customTimbres !== undefined ? { customTimbres: prev.customTimbres } : {}),
     };
 
     this.snapshot = nextScore;
