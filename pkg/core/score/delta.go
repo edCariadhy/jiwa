@@ -58,10 +58,13 @@ type Patch struct {
 	MetadataChanged     bool
 	BeforeMetadata      Metadata
 	AfterMetadata       Metadata
-	SpansChanged        bool
-	BeforeSpans         []Span
-	AfterSpans          []Span
-	StructureChanged    bool
+	SpansChanged         bool
+	BeforeSpans          []Span
+	AfterSpans           []Span
+	CustomTimbresChanged bool
+	BeforeCustomTimbres  []CustomTimbrePreset
+	AfterCustomTimbres   []CustomTimbrePreset
+	StructureChanged     bool
 	BeforeParts         []Part
 	AfterParts          []Part
 	MeasureOrderChanged bool
@@ -81,6 +84,9 @@ func (p Patch) ApplyForward(s *Score) *Score {
 	}
 	if p.SpansChanged {
 		next.Spans = cloneSpans(p.AfterSpans)
+	}
+	if p.CustomTimbresChanged {
+		next.CustomTimbres = cloneCustomTimbres(p.AfterCustomTimbres)
 	}
 	if p.StructureChanged {
 		next.Parts = cloneParts(p.AfterParts)
@@ -122,6 +128,9 @@ func (p Patch) ApplyReverse(s *Score) *Score {
 	}
 	if p.SpansChanged {
 		next.Spans = cloneSpans(p.BeforeSpans)
+	}
+	if p.CustomTimbresChanged {
+		next.CustomTimbres = cloneCustomTimbres(p.BeforeCustomTimbres)
 	}
 	if p.StructureChanged {
 		next.Parts = cloneParts(p.BeforeParts)
@@ -300,6 +309,7 @@ func cloneScoreShallow(s *Score) *Score {
 			ShortName: p.ShortName,
 			Role:      p.Role,
 			Transpose: p.Transpose.Clone(),
+			Timbre:    p.Timbre.Clone(),
 			Staves:    staves,
 		}
 	}
@@ -310,6 +320,7 @@ func cloneScoreShallow(s *Score) *Score {
 		MeasureMap:    mm,
 		Parts:         parts,
 		Spans:         cloneSpans(s.Spans),
+		CustomTimbres: cloneCustomTimbres(s.CustomTimbres),
 	}
 }
 

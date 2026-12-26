@@ -317,9 +317,40 @@ func slotBefore(a, b eventTimelineSlot) bool {
 	return a.eventIdx < b.eventIdx
 }
 
+// TimbreSpec validates score-scoped custom timbre presets and cross-part references.
+type TimbreSpec struct{}
+
+// IsSatisfiedBy enforces custom preset validity, uniqueness, and no dangling part refs.
+func (TimbreSpec) IsSatisfiedBy(s *Score) error {
+	defined := make(map[string]struct{}, len(s.CustomTimbres))
+	for _, preset := range s.CustomTimbres {
+		if err := preset.Validate(); err != nil {
+			return err
+		}
+		if _, dup := defined[preset.ID]; dup {
+			return NewDomainError(ErrInvalidScore, fmt.Sprintf("duplicate custom timbre id %q", preset.ID))
+		}
+		defined[preset.ID] = struct{}{}
+	}
+	for _, p := range s.Parts {
+		if p.Timbre == nil {
+			continue
+		}
+		cid, isCustom := p.Timbre.PresetID.CustomID()
+		if !isCustom {
+			continue
+		}
+		if _, ok := defined[cid]; !ok {
+			return NewDomainError(ErrInvalidScore, fmt.Sprintf("part %s references missing custom timbre %q", p.PartID, cid))
+		}
+	}
+	return nil
+}
+
 var scoreValidationSpec = CompositeSpec[*Score]{
 	Specs: []Specification[*Score]{
 		HeaderSpec{},
+		TimbreSpec{},
 		UniqueIDSpec{},
 		MultistaffCapacitySpec{},
 		SpanIntegritySpec{},

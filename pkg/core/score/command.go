@@ -98,6 +98,9 @@ var commandDecoders = map[CommandKind]func([]byte) (Command, error){
 	CmdClearVolta:            decodeCommand[ClearVoltaCommand],
 	CmdSetPartInstrument:     decodeCommand[SetPartInstrumentCommand],
 	CmdSetPartTransposition:  decodeCommand[SetPartTranspositionCommand],
+	CmdSetPartTimbre:         decodeCommand[SetPartTimbreCommand],
+	CmdSaveCustomTimbre:      decodeCommand[SaveCustomTimbreCommand],
+	CmdDeleteCustomTimbre:    decodeCommand[DeleteCustomTimbreCommand],
 }
 
 // UnmarshalCommand parses a JSON command payload into a concrete Command value.

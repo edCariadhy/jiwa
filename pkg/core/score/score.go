@@ -108,12 +108,13 @@ func (t Tempo) Validate() error {
 
 // Score is the Aggregate Root owning canonical musical state and monotonic NextID.
 type Score struct {
-	SchemaVersion string        `json:"schemaVersion"`
-	NextID        uint64        `json:"nextId"`
-	Metadata      Metadata      `json:"metadata"`
-	MeasureMap    []MeasureMeta `json:"measureMap"`
-	Parts         []Part        `json:"parts"`
-	Spans         []Span        `json:"spans"`
+	SchemaVersion string               `json:"schemaVersion"`
+	NextID        uint64               `json:"nextId"`
+	Metadata      Metadata             `json:"metadata"`
+	MeasureMap    []MeasureMeta        `json:"measureMap"`
+	Parts         []Part               `json:"parts"`
+	Spans         []Span               `json:"spans"`
+	CustomTimbres []CustomTimbrePreset `json:"customTimbres,omitempty"`
 }
 
 // MintID allocates a deterministic monotonic NodeID and advances NextID.
@@ -314,5 +315,6 @@ func (s *Score) Clone() *Score {
 		MeasureMap:    mm,
 		Parts:         parts,
 		Spans:         spans,
+		CustomTimbres: cloneCustomTimbres(s.CustomTimbres),
 	}
 }

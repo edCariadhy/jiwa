@@ -98,24 +98,29 @@ func buildMeasureMetaPatch(before, after *Score, indices []int) Patch {
 
 func buildStructuralPatch(before, after *Score) Patch {
 	return Patch{
-		BeforeNextID:     before.NextID,
-		AfterNextID:      after.NextID,
-		MetadataChanged:  !before.Metadata.Equal(after.Metadata),
-		BeforeMetadata:   before.Metadata,
-		AfterMetadata:    after.Metadata,
-		SpansChanged:     !spansEqual(before.Spans, after.Spans),
-		BeforeSpans:      cloneSpans(before.Spans),
-		AfterSpans:       cloneSpans(after.Spans),
-		StructureChanged: true,
-		BeforeParts:      cloneParts(before.Parts),
-		AfterParts:       cloneParts(after.Parts),
-		BeforeMeasureMap: cloneMeasureMetas(before.MeasureMap),
-		AfterMeasureMap:  cloneMeasureMetas(after.MeasureMap),
+		BeforeNextID:         before.NextID,
+		AfterNextID:          after.NextID,
+		MetadataChanged:      !before.Metadata.Equal(after.Metadata),
+		BeforeMetadata:       before.Metadata,
+		AfterMetadata:        after.Metadata,
+		SpansChanged:         !spansEqual(before.Spans, after.Spans),
+		BeforeSpans:          cloneSpans(before.Spans),
+		AfterSpans:           cloneSpans(after.Spans),
+		CustomTimbresChanged: !customTimbresEqual(before.CustomTimbres, after.CustomTimbres),
+		BeforeCustomTimbres:  cloneCustomTimbres(before.CustomTimbres),
+		AfterCustomTimbres:   cloneCustomTimbres(after.CustomTimbres),
+		StructureChanged:     true,
+		BeforeParts:          cloneParts(before.Parts),
+		AfterParts:           cloneParts(after.Parts),
+		BeforeMeasureMap:     cloneMeasureMetas(before.MeasureMap),
+		AfterMeasureMap:      cloneMeasureMetas(after.MeasureMap),
 	}
 }
 
 func buildDiffPatch(before, after *Score) Patch {
-	if !partsStructureEqual(before.Parts, after.Parts) || !measureOrderEqual(before.MeasureMap, after.MeasureMap) {
+	if !customTimbresEqual(before.CustomTimbres, after.CustomTimbres) ||
+		!partsStructureEqual(before.Parts, after.Parts) ||
+		!measureOrderEqual(before.MeasureMap, after.MeasureMap) {
 		return buildStructuralPatch(before, after)
 	}
 	p := Patch{
@@ -155,6 +160,7 @@ func partsStructureEqual(a, b []Part) bool {
 		if a[i].PartID != b[i].PartID || a[i].Role != b[i].Role ||
 			a[i].Name != b[i].Name || a[i].ShortName != b[i].ShortName ||
 			!a[i].Transpose.Equal(b[i].Transpose) ||
+			!a[i].Timbre.Equal(b[i].Timbre) ||
 			len(a[i].Staves) != len(b[i].Staves) {
 			return false
 		}
