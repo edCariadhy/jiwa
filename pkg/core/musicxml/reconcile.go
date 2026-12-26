@@ -30,6 +30,48 @@ type hairpinBeatRange struct {
 	end   measure.Fraction
 }
 
+type tieOpenKey struct {
+	staffIdx  int
+	voiceSlot int
+	midi      int
+}
+
+type openTieEntry struct {
+	eventID score.NodeID
+	isChord bool
+	pitch   note.Pitch
+}
+
+func recordVoiceTies(st *measureParseState, stID score.NodeID, sIdx, vSlot int, pn pendingNote) {
+	eID := score.NodeID(pn.ev.EventID)
+	for _, p := range pn.ev.AllPitches() {
+		midi := p.MIDI()
+		key := tieOpenKey{staffIdx: sIdx, voiceSlot: vSlot, midi: midi}
+		if _, isStop := pn.tieStops[midi]; isStop {
+			if open, ok := st.openTies[key]; ok {
+				var tiePitch *note.Pitch
+				if open.isChord || pn.ev.IsChord() {
+					pCopy := p
+					tiePitch = &pCopy
+				}
+				st.s.Spans = append(st.s.Spans, score.Span{
+					SpanID: st.s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: vSlot,
+					StartEventID: open.eventID, EndEventID: eID, TiePitch: tiePitch,
+				})
+				delete(st.openTies, key)
+			} else {
+				*st.warnings = append(*st.warnings, Warning{
+					Code: WarnUnclosedSpan, MeasureNumber: st.mNum, PartName: st.pName, Element: "tie",
+					Message: fmt.Sprintf("ignored unmatched tie stop on MIDI %d", midi),
+				})
+			}
+		}
+		if _, isStart := pn.tieStarts[midi]; isStart {
+			st.openTies[key] = openTieEntry{eventID: eID, isChord: pn.ev.IsChord(), pitch: p}
+		}
+	}
+}
+
 type tiePitchKey struct {
 	eventID score.NodeID
 	midi    int
@@ -169,6 +211,10 @@ func (r *spanReconciler) acceptTie(sp score.Span, start importTimelineSlot, mNum
 		r.warn(sp, mNum, "dropped tie on non-pitched endpoint")
 		return false
 	}
+	if start.event.Grace != nil || end.event.Grace != nil {
+		r.warn(sp, mNum, "dropped tie on grace note endpoint")
+		return false
+	}
 	midi, ok := resolveImportTieMIDI(sp, start.event, end.event)
 	if !ok {
 		r.warn(sp, mNum, "dropped tie with pitch mismatch or ambiguous chord tie")
@@ -207,11 +253,21 @@ func (r *spanReconciler) acceptSlur(sp score.Span, start importTimelineSlot, mNu
 		r.warn(sp, mNum, "dropped slur on non-pitched endpoint")
 		return false
 	}
-	if start.onsetBeat.Cmp(end.onsetBeat) >= 0 {
+	if !slotBefore(start, end) {
 		r.warn(sp, mNum, "dropped reversed or zero-length slur")
 		return false
 	}
 	return true
+}
+
+func slotBefore(a, b importTimelineSlot) bool {
+	if cmp := a.onsetBeat.Cmp(b.onsetBeat); cmp != 0 {
+		return cmp < 0
+	}
+	if a.measureIdx != b.measureIdx {
+		return a.measureIdx < b.measureIdx
+	}
+	return a.eventIdx < b.eventIdx
 }
 
 func (r *spanReconciler) acceptDynamic(sp score.Span, mNum int) bool {

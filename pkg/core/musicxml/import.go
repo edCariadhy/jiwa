@@ -184,6 +184,7 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 			voiceMap:           voiceMap,
 			voicesByStaff:      make([][score.MaxVoicesPerStaff][]pendingNote, staffCount),
 			lastPrimaryIdx:     lastPrimary,
+			tupletTracker:      newTupletGroupTracker(staffCount),
 			spans:              partSpans,
 			openTies:           openTies,
 			openSlurs:          openSlurs,

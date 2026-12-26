@@ -335,8 +335,8 @@ func TestUnclosedWedgeAndSpanCapture(t *testing.T) {
 				seenRepeat = true
 			}
 		}
-		if !seenGrace || !seenRepeat {
-			t.Fatalf("expected grace and repeat WarnUnsupportedElement, got %+v", res.Warnings)
+		if seenGrace || !seenRepeat {
+			t.Fatalf("expected repeat WarnUnsupportedElement and 0 grace warnings, got %+v", res.Warnings)
 		}
 	})
 }

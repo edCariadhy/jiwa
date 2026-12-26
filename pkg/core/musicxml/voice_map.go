@@ -30,7 +30,7 @@ func buildStaffVoiceMap(xp xmlPart, staffCount int) staffVoiceMap {
 			if err := xml.Unmarshal(wrapXML("note", item.Inner), &xn); err != nil {
 				continue
 			}
-			if xn.Grace != nil || xn.Duration <= 0 {
+			if xn.Grace == nil && xn.Duration <= 0 {
 				continue
 			}
 			sIdx := clampStaffIndex(xn.Staff, staffCount)
@@ -131,7 +131,7 @@ func newPendingNote(offset measure.Fraction, ev note.Event, tStart, tStop bool, 
 		offset: offset,
 		ev:     ev,
 	}
-	if ev.IsNote() && ev.Pitch != nil {
+	if ev.IsNote() && ev.Pitch != nil && ev.Grace == nil {
 		p := *ev.Pitch
 		if tStart {
 			pn.tieStarts = map[int]note.Pitch{p.MIDI(): p}
@@ -165,20 +165,24 @@ func (pn *pendingNote) mergeChordTone(p note.Pitch, tStart, tStop bool, sStarts,
 		}
 	}
 	midi := canonical.MIDI()
-	if tStart {
-		if pn.tieStarts == nil {
-			pn.tieStarts = make(map[int]note.Pitch)
+	if pn.ev.Grace == nil {
+		if tStart {
+			if pn.tieStarts == nil {
+				pn.tieStarts = make(map[int]note.Pitch)
+			}
+			pn.tieStarts[midi] = canonical
 		}
-		pn.tieStarts[midi] = canonical
-	}
-	if tStop {
-		if pn.tieStops == nil {
-			pn.tieStops = make(map[int]note.Pitch)
+		if tStop {
+			if pn.tieStops == nil {
+				pn.tieStops = make(map[int]note.Pitch)
+			}
+			pn.tieStops[midi] = canonical
 		}
-		pn.tieStops[midi] = canonical
 	}
 	pn.addSlurSpans(sStarts, sStops)
-	pn.mergeLyrics(lyrics)
+	if pn.ev.Grace == nil {
+		pn.mergeLyrics(lyrics)
+	}
 	exprs.mergeIntoEvent(&pn.ev)
 }
 

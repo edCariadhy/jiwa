@@ -122,7 +122,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 				fmt.Fprintf(&buf, "      <sound tempo=\"%d\"/>\n", meta.Tempo.BPM)
 			}
 
-			capUnits := durationUnits(s.EffectiveCapacity(mIdx), divisions)
+			capUnits := safeDurationUnits(s.EffectiveCapacity(mIdx), divisions)
 			for sIdx, st := range p.Staves {
 				if sIdx > 0 {
 					fmt.Fprintf(&buf, "      <backup><duration>%d</duration></backup>\n", capUnits)
@@ -134,7 +134,8 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 					}
 					voiceNum := sIdx*score.MaxVoicesPerStaff + vIdx + 1
 					multiStaff := len(p.Staves) > 1
-					for _, ev := range v.Events {
+					tBounds := computeTupletExportBounds(v.Events)
+					for eIdx, ev := range v.Events {
 						if lvl, ok := dynAtEvent[ev.EventID]; ok {
 							writeDirectionXML(&buf, fmt.Sprintf("<dynamics><%s/></dynamics>", lvl), sIdx+1, multiStaff)
 						}
@@ -146,7 +147,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 							writeDirectionXML(&buf, fmt.Sprintf(`<wedge type="%s" number="1"/>`, wType), sIdx+1, multiStaff)
 						}
 
-						writeNoteXML(&buf, ev, sIdx+1, voiceNum, multiStaff, divisions, tieStartSet, tieStopSet, slurStarts, slurEnds)
+						writeNoteXML(&buf, ev, tBounds.boundsFor(eIdx), sIdx+1, voiceNum, multiStaff, divisions, tieStartSet, tieStopSet, slurStarts, slurEnds)
 
 						if hpEnds[ev.EventID] {
 							writeDirectionXML(&buf, `<wedge type="stop" number="1"/>`, sIdx+1, multiStaff)
@@ -220,29 +221,43 @@ func allEventPitchesTied(ev note.Event, tieStops map[tiePitchKey]bool) bool {
 func writeNoteXML(
 	buf *bytes.Buffer,
 	ev note.Event,
+	tBound tupletBoundary,
 	staffNum, voiceNum int,
 	multiStaff bool,
 	divisions int64,
 	tieStarts, tieStops map[tiePitchKey]bool,
 	slurStarts, slurEnds map[string][]int,
 ) {
+	if ev.Grace != nil {
+		writeGraceNoteXML(buf, ev, staffNum, voiceNum, multiStaff, slurStarts, slurEnds)
+		return
+	}
+	notatedDur := ev.Duration
+	if ev.Tuplet != nil {
+		notatedDur = ev.Tuplet.WrittenDuration
+	}
+	hasTupletNotation := ev.Tuplet != nil && (tBound.isStart || tBound.isStop)
 	if ev.IsRest() {
 		buf.WriteString("      <note>\n")
 		buf.WriteString("        <rest/>\n")
-		fmt.Fprintf(buf, "        <duration>%d</duration>\n", durationUnits(ev.Duration, divisions))
+		fmt.Fprintf(buf, "        <duration>%d</duration>\n", safeDurationUnits(ev.Duration, divisions))
 		fmt.Fprintf(buf, "        <voice>%d</voice>\n", voiceNum)
-		if typeName, dots, ok := xmlDurationType(ev.Duration); ok {
+		if typeName, dots, ok := xmlDurationTypeWith64(notatedDur); ok {
 			fmt.Fprintf(buf, "        <type>%s</type>\n", typeName)
 			for d := 0; d < dots; d++ {
 				buf.WriteString("        <dot/>\n")
 			}
 		}
+		writeTimeModificationXML(buf, ev.Tuplet)
 		if multiStaff {
 			fmt.Fprintf(buf, "        <staff>%d</staff>\n", staffNum)
 		}
-		if ev.Fermata != nil {
+		if ev.Fermata != nil || hasTupletNotation {
 			buf.WriteString("        <notations>")
-			writeFermataXML(buf, *ev.Fermata)
+			writeTupletNotationsXML(buf, ev.Tuplet, tBound)
+			if ev.Fermata != nil {
+				writeFermataXML(buf, *ev.Fermata)
+			}
 			buf.WriteString("</notations>\n")
 		}
 		buf.WriteString("      </note>\n")
@@ -250,8 +265,8 @@ func writeNoteXML(
 	}
 
 	evNodeID := score.NodeID(ev.EventID)
-	durUnits := durationUnits(ev.Duration, divisions)
-	typeName, dots, hasType := xmlDurationType(ev.Duration)
+	durUnits := safeDurationUnits(ev.Duration, divisions)
+	typeName, dots, hasType := xmlDurationTypeWith64(notatedDur)
 	sStarts := slurStarts[ev.EventID]
 	sEnds := slurEnds[ev.EventID]
 	fullyTied := allEventPitchesTied(ev, tieStops)
@@ -285,12 +300,14 @@ func writeNoteXML(
 				buf.WriteString("        <dot/>\n")
 			}
 		}
+		writeTimeModificationXML(buf, ev.Tuplet)
 		if multiStaff {
 			fmt.Fprintf(buf, "        <staff>%d</staff>\n", staffNum)
 		}
 		hasSlurs := i == 0 && (len(sStarts) > 0 || len(sEnds) > 0)
 		hasExpr := i == 0 && hasExportExpressions(ev)
-		if tStart || tStop || hasSlurs || hasExpr {
+		hasTuplet := i == 0 && hasTupletNotation
+		if tStart || tStop || hasSlurs || hasExpr || hasTuplet {
 			buf.WriteString("        <notations>")
 			if tStop {
 				buf.WriteString("<tied type=\"stop\"/>")
@@ -299,6 +316,7 @@ func writeNoteXML(
 				buf.WriteString("<tied type=\"start\"/>")
 			}
 			if i == 0 {
+				writeTupletNotationsXML(buf, ev.Tuplet, tBound)
 				for _, n := range sEnds {
 					fmt.Fprintf(buf, "<slur type=\"stop\" number=\"%d\"/>", n)
 				}
@@ -356,10 +374,14 @@ func computeExportDivisions(s *score.Score) int64 {
 			for _, m := range st.Measures {
 				for _, v := range m.Voices {
 					for _, ev := range v.Events {
-						// ev.Duration = num / den; we want (num * 4 * div) % den == 0 -> div divisible by den / gcd(den, 4)
+						if ev.Grace != nil || ev.Duration.IsZero() || ev.Duration.Den <= 0 {
+							continue
+						}
 						g := gcd64(ev.Duration.Den, 4)
 						need := ev.Duration.Den / g
-						div = lcm64(div, need)
+						if next, ok := safeLCM64(div, need, maxExportDivisions); ok {
+							div = next
+						}
 					}
 				}
 			}

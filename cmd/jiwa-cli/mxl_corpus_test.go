@@ -99,8 +99,8 @@ func assertNoChordOrVoiceWarnings(t *testing.T, phase string, ws []musicxml.Warn
 		}
 		if w.Code == musicxml.WarnUnsupportedElement {
 			switch w.Element {
-			case "articulations", "fermata", "ornaments":
-				t.Fatalf("%s emitted forbidden expression warning %s: %+v", phase, w.Element, w)
+			case "articulations", "fermata", "ornaments", "grace", "tuplet", "time-modification":
+				t.Fatalf("%s emitted forbidden expression/grace/tuplet warning %s: %+v", phase, w.Element, w)
 			}
 		}
 	}
@@ -153,6 +153,12 @@ func validatePlaybackPlanInvariants(t *testing.T, id string, s *score.Score, pla
 	}
 	prevStart := -1.0
 	for i, ev := range plan.Events {
+		if ev.StartSec < -eps || ev.DurationSec <= 0 {
+			t.Fatalf("%s: TimedEvent[%d] invalid timing start=%.6f dur=%.6f", id, i, ev.StartSec, ev.DurationSec)
+		}
+		if ev.StartSec+ev.DurationSec > plan.TotalDurationSec+eps {
+			t.Fatalf("%s: TimedEvent[%d] exceeds TotalDurationSec (%.6f > %.6f)", id, i, ev.StartSec+ev.DurationSec, plan.TotalDurationSec)
+		}
 		if ev.StartSec+eps < prevStart {
 			t.Fatalf("%s: TimedEvent[%d] non-monotonic startSec=%.6f < %.6f", id, i, ev.StartSec, prevStart)
 		}
@@ -161,11 +167,54 @@ func validatePlaybackPlanInvariants(t *testing.T, id string, s *score.Score, pla
 			t.Fatalf("%s: TimedEvent[%d] velocity out of [1..127]: %d/%d", id, i, ev.Velocity, ev.EndVelocity)
 		}
 	}
+	byStaff := make(map[string][]playback.PlayheadSpan)
 	for i, ps := range plan.PlayheadSpans {
+		if ps.DurationBeat.IsZero() {
+			t.Fatalf("%s: PlayheadSpan[%d] (%s) has zero metric duration", id, i, ps.EventID)
+		}
 		if ps.StartSec+ps.DurationSec > plan.TotalDurationSec+eps {
 			t.Fatalf("%s: PlayheadSpan[%d] exceeds TotalDurationSec (%.6f > %.6f)", id, i, ps.StartSec+ps.DurationSec, plan.TotalDurationSec)
 		}
+		byStaff[ps.StaffID] = append(byStaff[ps.StaffID], ps)
 	}
+	for staffID, spans := range byStaff {
+		curStaff := 0.0
+		for i, ps := range spans {
+			if math.Abs(ps.StartSec-curStaff) > eps && ps.StartSec > curStaff {
+				t.Fatalf("%s: staff %s PlayheadSpan[%d] gap start=%.6f > %.6f", id, staffID, i, ps.StartSec, curStaff)
+			}
+			if ps.StartSec+ps.DurationSec > curStaff {
+				curStaff = ps.StartSec + ps.DurationSec
+			}
+		}
+		if math.Abs(curStaff-plan.TotalDurationSec) > eps {
+			t.Fatalf("%s: staff %s PlayheadSpans end=%.6f != TotalDurationSec=%.6f", id, staffID, curStaff, plan.TotalDurationSec)
+		}
+	}
+}
+
+func countCorpusGraceAndTuplets(s *score.Score) (graces, tupletNotes, tupletRests int) {
+	for _, p := range s.Parts {
+		for _, st := range p.Staves {
+			for _, m := range st.Measures {
+				for _, v := range m.Voices {
+					for _, e := range v.Events {
+						if e.IsGrace() {
+							graces++
+						}
+						if e.Tuplet != nil {
+							if e.IsRest() {
+								tupletRests++
+							} else {
+								tupletNotes++
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return graces, tupletNotes, tupletRests
 }
 
 func TestCorpusMXLRoundTripCLI(t *testing.T) {
@@ -298,6 +347,12 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 				t.Fatalf("%s: expression round-trip drift: orig=(%d,%d,%d,%d) rt=(%d,%d,%d,%d)",
 					tc.ID, origA, origF, origRF, origO, rtA, rtF, rtRF, rtO)
 			}
+			origG, origTN, origTR := countCorpusGraceAndTuplets(imp.Score)
+			rtG, rtTN, rtTR := countCorpusGraceAndTuplets(rt.Score)
+			if origG != rtG || origTN != rtTN || origTR != rtTR {
+				t.Fatalf("%s: grace/tuplet round-trip drift: orig=(%d,%d,%d) rt=(%d,%d,%d)",
+					tc.ID, origG, origTN, origTR, rtG, rtTN, rtTR)
+			}
 			switch tc.ID {
 			case "bach-bwv10.7":
 				if origF != 16 {
@@ -312,12 +367,16 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 					t.Fatalf("mozart-k545-mvt1-expo: expected 1 ornament and 0 warnings, got o=%d warnings=%+v", origO, imp.Warnings)
 				}
 			case "weber-concertino-clarinet":
-				if origRF < 2 {
-					t.Fatalf("weber-concertino-clarinet: expected >= 2 rest fermatas, got %d", origRF)
+				if origRF < 2 || origG != 34 || origTR != 3 {
+					t.Fatalf("weber-concertino-clarinet: expected rf>=2 graces=34 tupletRests=3, got rf=%d g=%d tr=%d", origRF, origG, origTR)
+				}
+			case "haydn-op74no1-mvt3":
+				if origG != 30 {
+					t.Fatalf("haydn-op74no1-mvt3: expected 30 grace notes, got %d", origG)
 				}
 			}
-			t.Logf("parts=%d bars=%d tones=%d/%d staff2Dirs=%d chordLyrics=%d expr=(a=%d,f=%d,rf=%d,o=%d) maxSimul=%d",
-				origParts, origBars, rtTones, origTones, origStaff2Dirs, origChordLyrics, origA, origF, origRF, origO, maxSimulStaffOnset(plan))
+			t.Logf("parts=%d bars=%d tones=%d/%d staff2Dirs=%d chordLyrics=%d expr=(a=%d,f=%d,rf=%d,o=%d) gt=(g=%d,tn=%d,tr=%d) maxSimul=%d",
+				origParts, origBars, rtTones, origTones, origStaff2Dirs, origChordLyrics, origA, origF, origRF, origO, origG, origTN, origTR, maxSimulStaffOnset(plan))
 		})
 	}
 
