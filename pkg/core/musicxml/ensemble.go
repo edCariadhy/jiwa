@@ -431,19 +431,43 @@ var exportInstrumentSpecs = map[score.PartRole]exportInstrumentSpec{
 	score.RoleOrgan:    {name: "Organ", sound: "keyboard.organ", program: 20},
 }
 
-func (partInstrumentExporter) writePartInstruments(buf *bytes.Buffer, pid string, role score.PartRole) {
-	spec, ok := exportInstrumentSpecs[role]
-	if !ok {
+func (e partInstrumentExporter) writePartInstruments(buf *bytes.Buffer, pid string, p score.Part, customTimbres []score.CustomTimbrePreset) {
+	instID := pid + "-I1"
+	// Untimbred fast path: preserve legacy role specs verbatim.
+	if p.Timbre == nil {
+		spec, ok := exportInstrumentSpecs[p.Role]
+		if !ok {
+			return
+		}
+		e.writeInstrumentElements(buf, instID, spec.name, spec.sound, spec.program)
 		return
 	}
-	instID := pid + "-I1"
+	resolved, err := score.ResolvePartTimbre(p, customTimbres)
+	if spec, ok := exportInstrumentSpecs[p.Role]; ok {
+		program := spec.program
+		if err == nil {
+			program = resolved.MIDIProgram
+		}
+		e.writeInstrumentElements(buf, instID, spec.name, spec.sound, program)
+		return
+	}
+	// RoleMelody with explicit timbre omits <instrument-sound> to avoid role clobber.
+	if err != nil {
+		return
+	}
+	e.writeInstrumentElements(buf, instID, "Melody", "", resolved.MIDIProgram)
+}
+
+func (partInstrumentExporter) writeInstrumentElements(buf *bytes.Buffer, instID, name, sound string, program int) {
 	fmt.Fprintf(buf, "      <score-instrument id=\"%s\">\n", instID)
-	fmt.Fprintf(buf, "        <instrument-name>%s</instrument-name>\n", spec.name)
-	fmt.Fprintf(buf, "        <instrument-sound>%s</instrument-sound>\n", spec.sound)
+	fmt.Fprintf(buf, "        <instrument-name>%s</instrument-name>\n", name)
+	if sound != "" {
+		fmt.Fprintf(buf, "        <instrument-sound>%s</instrument-sound>\n", sound)
+	}
 	buf.WriteString("      </score-instrument>\n")
 	fmt.Fprintf(buf, "      <midi-instrument id=\"%s\">\n", instID)
 	buf.WriteString("        <midi-channel>1</midi-channel>\n")
-	fmt.Fprintf(buf, "        <midi-program>%d</midi-program>\n", spec.program)
+	fmt.Fprintf(buf, "        <midi-program>%d</midi-program>\n", program)
 	buf.WriteString("      </midi-instrument>\n")
 }
 

@@ -134,6 +134,7 @@ type Plan struct {
 	TempoBPM          int              `json:"tempoBpm"`
 	TotalDurationBeat measure.Fraction `json:"totalDurationBeat"`
 	TotalDurationSec  float64          `json:"totalDurationSec"`
+	PartTimbres       []PartTimbrePlan `json:"partTimbres,omitempty"`
 	Events            []TimedEvent     `json:"events"`
 	PlayheadSpans     []PlayheadSpan   `json:"playheadSpans"`
 	MeasureSpans      []MeasureSpan    `json:"measureSpans"`
@@ -144,7 +145,20 @@ func (p Plan) Validate() error {
 	if p.TempoBPM < 40 || p.TempoBPM > 240 {
 		return score.NewDomainError(score.ErrInvalidTempo, "invalid plan tempo")
 	}
-	return p.TotalDurationBeat.Validate()
+	if err := p.TotalDurationBeat.Validate(); err != nil {
+		return err
+	}
+	seenParts := make(map[string]struct{}, len(p.PartTimbres))
+	for _, pt := range p.PartTimbres {
+		if err := pt.Validate(); err != nil {
+			return err
+		}
+		if _, dup := seenParts[pt.PartID]; dup {
+			return score.NewDomainError(score.ErrInvalidScore, "duplicate partTimbre partId: "+pt.PartID)
+		}
+		seenParts[pt.PartID] = struct{}{}
+	}
+	return nil
 }
 
 // Compile compiles s into a gapless expressive Plan (defaults to Humanize=false when opts omitted).
@@ -162,6 +176,10 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 	}
 
 	steps, curBeat, err := newRepeatUnroller().unroll(s)
+	if err != nil {
+		return Plan{}, err
+	}
+	partProfiles, partTimbres, err := buildPartTimbreProfiles(s.Parts, s.CustomTimbres)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -201,7 +219,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 	for _, stp := range steps {
 		mIdx := stp.writtenMeasureIdx
 		for pIdx, p := range s.Parts {
-			sound := newPartSoundProfile(p)
+			sound := partProfiles[pIdx]
 			inst := sound.instrument
 			for sIdx, st := range p.Staves {
 				staffDyns := dynsByStaff[string(st.StaffID)]
@@ -423,6 +441,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 		TempoBPM:          s.ActiveTempo(0).BPM,
 		TotalDurationBeat: curBeat,
 		TotalDurationSec:  ft.totalDurationSec(),
+		PartTimbres:       partTimbres,
 		Events:            timedEvents,
 		PlayheadSpans:     playheadSpans,
 		MeasureSpans:      measureSpans,

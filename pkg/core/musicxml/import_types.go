@@ -22,7 +22,17 @@ type xmlWork struct {
 }
 
 type xmlIdentification struct {
-	Creators []xmlCreator `xml:"creator"`
+	Creators      []xmlCreator      `xml:"creator"`
+	Miscellaneous *xmlMiscellaneous `xml:"miscellaneous"`
+}
+
+type xmlMiscellaneous struct {
+	Fields []xmlMiscellaneousField `xml:"miscellaneous-field"`
+}
+
+type xmlMiscellaneousField struct {
+	Name string `xml:"name,attr"`
+	Text string `xml:",chardata"`
 }
 
 type xmlCreator struct {
