@@ -265,4 +265,47 @@ func TestDslParserAndLyricStrip(t *testing.T) {
 			t.Fatalf("score invalid after lyric strip: %v", err)
 		}
 	})
+
+	t.Run("transposed part resolves note DSL in written key", func(t *testing.T) {
+		s, err := score.NewPreset(score.PresetClarinetPiano, score.Config{
+			Measures:     1,
+			KeySignature: note.KeySignature{Fifths: -3, Mode: "major"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m0 := s.MeasureMap[0].MeasureID
+		stID := s.Parts[0].Staves[0].StaffID
+		v0 := score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
+
+		// Concert Eb (-3) -> Bb Clarinet written F major (-1): B->Bb, E->En, degree 4->Bb.
+		batch, err := parser.Parse(s, dsl.ParseRequest{
+			Input:     "B4:4 E4:4 4:4",
+			Mode:      "note",
+			StaffID:   stID,
+			MeasureID: m0,
+			VoiceID:   v0,
+			Offset:    measure.MustFraction(0, 1),
+		})
+		if err != nil {
+			t.Fatalf("Parse on Bb clarinet failed: %v", err)
+		}
+		next, _, _, _, _, err := s.Apply(batch)
+		if err != nil {
+			t.Fatalf("Apply DSL batch failed: %v", err)
+		}
+		evs := next.Parts[0].Staves[0].Measures[0].Voices[0].Events
+		if len(evs) < 3 {
+			t.Fatalf("expected >= 3 events, got %d", len(evs))
+		}
+		if got := *evs[0].Pitch; got.Step != note.StepB || got.Alter != -1 {
+			t.Fatalf("expected written B4 -> Bb4 in F major, got %+v", got)
+		}
+		if got := *evs[1].Pitch; got.Step != note.StepE || got.Alter != 0 {
+			t.Fatalf("expected written E4 -> E natural in F major, got %+v", got)
+		}
+		if got := *evs[2].Pitch; got.Step != note.StepB || got.Alter != -1 {
+			t.Fatalf("expected scale degree 4 -> Bb in F major, got %+v", got)
+		}
+	})
 }

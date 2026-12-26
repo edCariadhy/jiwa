@@ -299,6 +299,7 @@ func cloneScoreShallow(s *Score) *Score {
 			Name:      p.Name,
 			ShortName: p.ShortName,
 			Role:      p.Role,
+			Transpose: p.Transpose.Clone(),
 			Staves:    staves,
 		}
 	}

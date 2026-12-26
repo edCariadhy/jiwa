@@ -15,7 +15,7 @@ func resolveDslPitch(s *score.Score, pIdx, sIdx, mIdx, vIdx int, offset measure.
 	if tok == "" {
 		return note.Pitch{}, false
 	}
-	key := s.ActiveKeySignature(mIdx)
+	key := s.ActivePartKeySignature(pIdx, mIdx)
 	if tok[0] >= '1' && tok[0] <= '7' {
 		deg := int(tok[0] - '1')
 		rest := tok[1:]

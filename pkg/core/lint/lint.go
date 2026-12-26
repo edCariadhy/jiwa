@@ -161,6 +161,7 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 		if !p.IsVocal() || len(p.Staves) == 0 {
 			continue
 		}
+		partShift := p.Transpose.Semitones()
 		for mIdx, m := range p.Staves[0].Measures {
 			if len(m.Voices) == 0 {
 				continue
@@ -176,19 +177,19 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 						headEventID: ev.EventID,
 						measureID:   string(m.MeasureID),
 						measureIdx:  mIdx,
-						topMIDI:     top.MIDI(),
-						bottomMIDI:  bot.MIDI(),
+						topMIDI:     top.MIDI() + partShift,
+						bottomMIDI:  bot.MIDI() + partShift,
 						startBeat:   pos,
 						endBeat:     evEnd,
 					})
 					for _, pt := range ev.AllPitches() {
-						midi := pt.MIDI()
-						if tiePrev[eventMIDIKey{eventID: ev.EventID, midi: midi}] != "" {
+						writtenMIDI := pt.MIDI()
+						if tiePrev[eventMIDIKey{eventID: ev.EventID, midi: writtenMIDI}] != "" {
 							continue
 						}
 						totalDur := ev.Duration
 						curID := ev.EventID
-						for nxt, ok := tieNext[eventMIDIKey{eventID: curID, midi: midi}]; ok; nxt, ok = tieNext[eventMIDIKey{eventID: curID, midi: midi}] {
+						for nxt, ok := tieNext[eventMIDIKey{eventID: curID, midi: writtenMIDI}]; ok; nxt, ok = tieNext[eventMIDIKey{eventID: curID, midi: writtenMIDI}] {
 							if d, exists := durByID[nxt]; exists {
 								totalDur, _ = totalDur.Add(d)
 							}
@@ -201,7 +202,7 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 							headEventID:  ev.EventID,
 							measureID:    string(m.MeasureID),
 							measureIdx:   mIdx,
-							midi:         midi,
+							midi:         writtenMIDI + partShift,
 							startBeat:    pos,
 							endBeat:      endBeat,
 							durationBeat: totalDur,

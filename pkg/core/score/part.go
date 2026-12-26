@@ -246,11 +246,12 @@ func (s Staff) Validate() error {
 
 // Part holds one musical part containing 1..2 staves.
 type Part struct {
-	PartID    NodeID   `json:"partId"`
-	Name      string   `json:"name"`
-	ShortName string   `json:"shortName"`
-	Role      PartRole `json:"role"`
-	Staves    []Staff  `json:"staves"`
+	PartID    NodeID             `json:"partId"`
+	Name      string             `json:"name"`
+	ShortName string             `json:"shortName"`
+	Role      PartRole           `json:"role"`
+	Transpose *PartTransposition `json:"transpose,omitempty"`
+	Staves    []Staff            `json:"staves"`
 }
 
 // IsVocal reports whether this part is an SATB vocal voice.
@@ -280,7 +281,14 @@ func (p Part) Clone() Part {
 	for i, st := range p.Staves {
 		staves[i] = st.Clone()
 	}
-	return Part{PartID: p.PartID, Name: p.Name, ShortName: p.ShortName, Role: p.Role, Staves: staves}
+	return Part{
+		PartID:    p.PartID,
+		Name:      p.Name,
+		ShortName: p.ShortName,
+		Role:      p.Role,
+		Transpose: p.Transpose.Clone(),
+		Staves:    staves,
+	}
 }
 
 // Validate verifies PartID, Role, ShortName, and 1..2 valid staves.
@@ -290,6 +298,11 @@ func (p Part) Validate() error {
 	}
 	if !p.Role.IsValid() {
 		return NewDomainError(ErrInvalidScore, fmt.Sprintf("part %s has invalid role %q", p.PartID, p.Role))
+	}
+	if p.Transpose != nil {
+		if err := p.Transpose.Validate(); err != nil {
+			return err
+		}
 	}
 	if len(p.Staves) < 1 || len(p.Staves) > 2 {
 		return NewDomainError(ErrInvalidScore, fmt.Sprintf("part %s must have 1..2 staves, got %d", p.PartID, len(p.Staves)))

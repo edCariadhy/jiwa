@@ -84,9 +84,11 @@ func (p RehearsalLinkParams) Validate(barCount int) error {
 		return NewDomainError(ErrInvalidTarget, fmt.Sprintf("unsupported rehearsal mode %q", p.Mode))
 	}
 	switch p.Focus {
-	case "", "s", "a", "t", "b", "pno", "all", "soprano", "alto", "tenor", "bass", "piano":
+	case "", "s", "a", "t", "b", "pno", "all":
 	default:
-		return NewDomainError(ErrInvalidTarget, fmt.Sprintf("invalid focus %q", p.Focus))
+		if !PartRole(p.Focus).IsValid() {
+			return NewDomainError(ErrInvalidTarget, fmt.Sprintf("invalid focus %q", p.Focus))
+		}
 	}
 	if p.Loop != nil {
 		if p.Loop.StartBar < 1 || p.Loop.EndBar < p.Loop.StartBar || (barCount > 0 && p.Loop.EndBar > barCount) {

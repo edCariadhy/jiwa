@@ -307,6 +307,66 @@ func TestChoralLinterSkipsGraceNotes_F02D(t *testing.T) {
 	}
 }
 
+func TestChoralLinterSkipsInstrumentsAndShiftsTransposedVocal(t *testing.T) {
+	linter := lint.ChoralLinter{}
+
+	// 1. Violin + Cello in parallel octaves/fifths must emit 0 diagnostics.
+	sq, err := score.NewPreset(score.PresetStringQuartet, score.Config{Measures: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessSQ := session.NewFromScore(sq)
+	q := measure.MustFraction(1, 4)
+	m0 := sq.MeasureMap[0].MeasureID
+	vlnV := score.NodeID(sq.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
+	vcV := score.NodeID(sq.Parts[3].Staves[0].Measures[0].Voices[0].VoiceID)
+	c5, d5 := note.Pitch{Step: note.StepC, Octave: 5}, note.Pitch{Step: note.StepD, Octave: 5}
+	c3, d3 := note.Pitch{Step: note.StepC, Octave: 3}, note.Pitch{Step: note.StepD, Octave: 3}
+	_, _ = sessSQ.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: vlnV, Offset: measure.MustFraction(0, 1), Kind: note.KindNote, Duration: q, Pitch: &c5})
+	_, _ = sessSQ.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: vlnV, Offset: q, Kind: note.KindNote, Duration: q, Pitch: &d5})
+	_, _ = sessSQ.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: vcV, Offset: measure.MustFraction(0, 1), Kind: note.KindNote, Duration: q, Pitch: &c3})
+	_, _ = sessSQ.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: vcV, Offset: q, Kind: note.KindNote, Duration: q, Pitch: &d3})
+	if diags := linter.Analyze(sessSQ.Snapshot()); len(diags) != 0 {
+		t.Fatalf("expected 0 lint diagnostics for violin+cello parallel octaves, got %+v", diags)
+	}
+
+	// 2. Transposed soprano (-1, -2, 0): written A5 (MIDI 81) sounds G5 (MIDI 79), tied across 1/2+1/2 -> TESSITURA_STRAIN (not TESSITURA_HIGH).
+	satb, err := score.NewPreset(score.PresetSATBChoir, score.Config{Measures: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := session.NewFromScore(satb)
+	bb := &score.PartTransposition{Diatonic: -1, Chromatic: -2, OctaveChange: 0}
+	if _, err := sess.Dispatch(score.SetPartTranspositionCommand{PartID: satb.Parts[0].PartID, Transpose: bb}); err != nil {
+		t.Fatal(err)
+	}
+	mBar0 := satb.MeasureMap[0].MeasureID
+	mBar1 := satb.MeasureMap[1].MeasureID
+	sSt := satb.Parts[0].Staves[0].StaffID
+	sv0 := score.NodeID(satb.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
+	sv1 := score.NodeID(satb.Parts[0].Staves[0].Measures[1].Voices[0].VoiceID)
+	h := measure.MustFraction(1, 2)
+	a5 := note.Pitch{Step: note.StepA, Octave: 5}
+	r1, err := sess.Dispatch(score.PutEventCommand{MeasureID: mBar0, VoiceID: sv0, Offset: h, Kind: note.KindNote, Duration: h, Pitch: &a5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := sess.Dispatch(score.PutEventCommand{MeasureID: mBar1, VoiceID: sv1, Offset: measure.MustFraction(0, 1), Kind: note.KindNote, Duration: h, Pitch: &a5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Dispatch(score.AddSpanCommand{Span: score.Span{
+		Kind: score.SpanTie, StaffID: sSt, VoiceSlot: 0,
+		StartEventID: score.NodeID(r1.CreatedEventID), EndEventID: score.NodeID(r2.CreatedEventID),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	diags := linter.Analyze(sess.Snapshot())
+	if len(diags) != 1 || diags[0].Code != lint.CodeTessituraStrain {
+		t.Fatalf("expected single TESSITURA_STRAIN on sounding G5 (tied written A5 in Bb), got %+v", diags)
+	}
+}
+
 func BenchmarkLint(b *testing.B) {
 	s, _ := score.NewPreset(score.PresetSATBPiano, score.Config{Measures: 16})
 	sess := session.NewFromScore(s)
