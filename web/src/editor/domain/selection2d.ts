@@ -2,6 +2,7 @@ import type {
   Command,
   DynamicLevel,
   ScoreDTO,
+  VoiceSlot,
 } from "../../contracts";
 import { Rational } from "../../contracts";
 import { CursorPosition, type LocatedEvent } from "./cursor";
@@ -28,7 +29,7 @@ export class Selection2D {
   public readonly startOffset: Rational;
   public readonly endMeasureIdx: number;
   public readonly endOffset: Rational;
-  public readonly voiceSlot: 0 | 1;
+  public readonly voiceSlot: VoiceSlot;
   public readonly primaryEventId: string | null;
 
   private constructor(params: {
@@ -39,7 +40,7 @@ export class Selection2D {
     startOffset: Rational;
     endMeasureIdx: number;
     endOffset: Rational;
-    voiceSlot: 0 | 1;
+    voiceSlot: VoiceSlot;
     primaryEventId: string | null;
   }) {
     this.kind = params.kind;
@@ -106,7 +107,7 @@ export class Selection2D {
     score: ScoreDTO,
     staffId: string,
     measureId: string,
-    voiceSlot: 0 | 1 = 0,
+    voiceSlot: VoiceSlot = 0,
   ): Selection2D | null {
     const staves = CursorPosition.listStaves(score);
     const sIdx = staves.findIndex((s) => s.staffId === staffId);
@@ -253,7 +254,9 @@ export class Selection2D {
     score: ScoreDTO,
     mod: { readonly diatonicSteps?: number; readonly octaves?: number },
   ): Command {
-    const items = this.resolveLocatedEvents(score).filter((e) => e.event.kind === "note");
+    const items = this.resolveLocatedEvents(score).filter(
+      (e) => e.event.kind === "note" || e.event.kind === "chord",
+    );
     return {
       type: "BatchCommand",
       label: "Transpose Selection",
@@ -269,7 +272,9 @@ export class Selection2D {
   }
 
   public buildDeleteBatch(score: ScoreDTO): Command {
-    const items = this.resolveLocatedEvents(score).filter((e) => e.event.kind === "note");
+    const items = this.resolveLocatedEvents(score).filter(
+      (e) => e.event.kind === "note" || e.event.kind === "chord",
+    );
     return {
       type: "BatchCommand",
       label: "Delete Selection",

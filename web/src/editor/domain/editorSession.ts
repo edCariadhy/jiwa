@@ -2,7 +2,8 @@ import type { Command, EngraverLayoutMode, HistoryMeta, ScoreDTO } from "../../c
 import { Rational } from "../../contracts";
 import type { ArrangeSubstate, EditorAction, EditorPosture, EditorSnapshot } from "./actions";
 import { ChordStackSession } from "./chordStack";
-import { CursorPosition, getTimeSignatureAt } from "./cursor";
+import { ChordVoicePolicy } from "./chordVoicePolicy";
+import { CursorPosition, getActiveKeySignature, getTimeSignatureAt } from "./cursor";
 import { DurationSelection } from "./durationSelection";
 import type { EditorEffect } from "./effects";
 import { RehearsalState } from "./rehearsalState";
@@ -40,7 +41,7 @@ export class EditorSessionFactory {
       dslStripMode: "note", shortcutModalOpen: false, layoutMode: config.layoutMode ?? "continuous",
       score: null, history: EMPTY_HISTORY, diagnostics: [], cursor: CursorPosition.ghostEnd(),
       selection: null, duration: DurationSelection.DEFAULT, shadowManualOverrideOffset: null,
-      chordStack: null, pedalLock: false, rehearsal: RehearsalState.createDefault(emptyScore, false),
+      chordStack: null, chordInputMode: false, pedalLock: false, rehearsal: RehearsalState.createDefault(emptyScore, false),
       hoveredEventId: null, lastEnteredEventId: null, activePlayheadFrame: null, pausedSec: 0,
       overflowActive: false, errorBanner: null, dslError: null, warnings: [],
     }, config.overflowFlashMs ?? 600);
@@ -83,39 +84,18 @@ export class EditorSession {
       case "ImportMusicXmlRequested": return this.commit(next, [{ type: "PickAndImportMusicXml" }]);
       case "SaveJsonRequested": return this.commit(next, [{ type: "SaveJson" }]);
       case "ExportMusicXmlRequested": return this.commit(next, [{ type: "ExportMusicXml" }]);
-      case "ShareRehearsalLink":
-        if (next.score) effects.push({ type: "EncodeAndCopyRehearsalLink", params: next.rehearsal.toRehearsalLinkParams(next.score) });
-        return this.commit(next, effects);
-      case "OpenFocusScope": {
-        const dslStripMode = action.stripMode ?? next.dslStripMode;
-        return this.commit({ ...next, focusScope: action.scope, dslStripMode, dslError: null }, [{ type: "FocusScopeElement", scope: action.scope, stripMode: dslStripMode }]);
-      }
-      case "CancelFocusScope":
-        return this.commit({ ...next, focusScope: "Canvas", dslError: null }, [{ type: "FocusCanvas" }]);
-      case "ToggleShortcutModal": {
-        const open = !next.shortcutModalOpen;
-        return this.commit({ ...next, shortcutModalOpen: open }, open ? [] : [{ type: "FocusCanvas" }]);
-      }
-      case "DismissError":
-        return this.commit({ ...next, errorBanner: null, overflowActive: false }, effects);
-      case "DismissWarnings":
-        return this.commit({ ...next, warnings: [] }, effects);
+      case "ShareRehearsalLink": return this.commit(next, next.score ? [{ type: "EncodeAndCopyRehearsalLink", params: next.rehearsal.toRehearsalLinkParams(next.score) }] : []);
+      case "OpenFocusScope": { const m = action.stripMode ?? next.dslStripMode; return this.commit({ ...next, focusScope: action.scope, dslStripMode: m, dslError: null }, [{ type: "FocusScopeElement", scope: action.scope, stripMode: m }]); }
+      case "CancelFocusScope": return this.commit({ ...next, focusScope: "Canvas", dslError: null }, [{ type: "FocusCanvas" }]);
+      case "ToggleShortcutModal": { const open = !next.shortcutModalOpen; return this.commit({ ...next, shortcutModalOpen: open }, open ? [] : [{ type: "FocusCanvas" }]); }
+      case "DismissError": return this.commit({ ...next, errorBanner: null, overflowActive: false }, effects);
+      case "DismissWarnings": return this.commit({ ...next, warnings: [] }, effects);
       case "TogglePosture": return this.handleTogglePosture(next, effects);
-      case "SetPosture":
-        if (action.posture === next.posture) return this.commit(next, effects);
-        return this.handleTogglePosture(next, effects);
-      case "SaveSucceeded":
-        return this.commit({ ...next, history: action.history }, [{ type: "SyncUnloadGuard", isDirty: action.history.isDirty }]);
-      case "ForkToArrange":
-        return this.commit(
-          { ...next, posture: "arrange", substate: "Navigate", rehearsal: next.rehearsal.withUnlockedHash() },
-          [{ type: "ClearLocationHash" }, { type: "SyncSpotlightCssAttr", staffN: null }, { type: "RenderOverlay" }, { type: "FocusCanvas" }],
-        );
-      case "PointerHoverEvent":
-        if (next.hoveredEventId === action.eventId) return this.commit(next, effects);
-        return this.commit({ ...next, hoveredEventId: action.eventId }, [{ type: "RenderOverlay" }]);
-      case "SetLayoutMode":
-        return this.commit({ ...next, layoutMode: action.layoutMode }, next.score ? [{ type: "CoalescedRenderScore", layoutMode: action.layoutMode }] : []);
+      case "SetPosture": return action.posture === next.posture ? this.commit(next, effects) : this.handleTogglePosture(next, effects);
+      case "SaveSucceeded": return this.commit({ ...next, history: action.history }, [{ type: "SyncUnloadGuard", isDirty: action.history.isDirty }]);
+      case "ForkToArrange": return this.commit({ ...next, posture: "arrange", substate: "Navigate", rehearsal: next.rehearsal.withUnlockedHash() }, [{ type: "ClearLocationHash" }, { type: "SyncSpotlightCssAttr", staffN: null }, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
+      case "PointerHoverEvent": return next.hoveredEventId === action.eventId ? this.commit(next, effects) : this.commit({ ...next, hoveredEventId: action.eventId }, [{ type: "RenderOverlay" }]);
+      case "SetLayoutMode": return this.commit({ ...next, layoutMode: action.layoutMode }, next.score ? [{ type: "CoalescedRenderScore", layoutMode: action.layoutMode }] : []);
       case "DispatchSucceeded": return this.handleDispatchSucceeded(action, next, effects);
       case "DispatchFailed": return this.handleDispatchFailed(action, next, effects);
       case "SetSpotlight": case "SetSpotlightByIndex": case "SetHardSolo": case "SetHardSoloByIndex":
@@ -153,7 +133,7 @@ export class EditorSession {
       return this.commit(next, [{ type: "AnnouncePolite", message: "Read-only rehearsal link — click Fork to Arrange to edit." }]);
     }
     const toRehearse = next.posture === "arrange";
-    next = { ...next, posture: toRehearse ? "rehearse" : "arrange", substate: toRehearse ? "Navigate" : next.substate === "ChordStack" ? "NoteEntry" : next.substate, chordStack: null };
+    next = { ...next, posture: toRehearse ? "rehearse" : "arrange", substate: toRehearse ? "Navigate" : next.substate === "ChordStack" ? "NoteEntry" : next.substate, chordStack: null, chordInputMode: false };
     effects.push({ type: "SyncMixState", mixState: next.rehearsal.mixState }, { type: "RenderOverlay" }, { type: "AnnouncePolite", message: toRehearse ? "Rehearse posture" : "Arrange posture" });
     return this.commit(next, effects);
   }
@@ -257,8 +237,20 @@ export class EditorSession {
         if (next.substate === "ChordStack") return this.commit({ ...next, substate: "NoteEntry", chordStack: null }, [{ type: "RenderOverlay" }]);
         const mId = next.cursor.measureId ?? score.measureMap[0]?.measureId;
         const cs = mId ? ChordStackSession.startAt(score, mId, next.cursor.offset ?? Rational.ZERO, next.cursor.staffId ?? undefined) : null;
-        return cs ? this.commit({ ...next, substate: "ChordStack", chordStack: cs }, [{ type: "RenderOverlay" }]) : this.commit(next, effects);
+        return cs ? this.commit({ ...next, substate: "ChordStack", chordStack: cs, chordInputMode: false }, [{ type: "RenderOverlay" }]) : this.commit(next, effects);
       }
+      case "ToggleSameStaffChordMode": {
+        const enable = !next.chordInputMode;
+        const loc = enable && score && next.selection?.primaryEventId ? CursorPosition.findEventById(score, next.selection.primaryEventId) : null;
+        const cursor = loc ? CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset) : next.cursor;
+        return this.commit({ ...next, chordInputMode: enable, chordStack: null, substate: enable ? "NoteEntry" : next.substate, cursor }, [{ type: "RenderOverlay" }, { type: "AnnouncePolite", message: enable ? "Chord entry mode on." : "Chord entry mode off." }]);
+      }
+      case "AddChordInterval":
+      case "RemoveTopChordTone":
+      case "AddVoice":
+      case "RemoveActiveVoice":
+      case "SwitchVoiceSlot":
+        return this.handleChordOrVoice(action, next, effects);
       case "EnterPitch":
       case "EnterRest":
         return this.handleNoteEntry(action, next, effects);
@@ -268,7 +260,7 @@ export class EditorSession {
           next = { ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null };
         }
         const targetId = next.lastEnteredEventId ?? (score ? next.cursor.resolveEventAt(score)?.event.eventId : null) ?? null;
-        return this.commit({ ...next, substate: "Navigate", chordStack: null, selection: score && targetId ? Selection2D.single(score, targetId) : null }, [...effects, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
+        return this.commit({ ...next, substate: "Navigate", chordStack: null, chordInputMode: false, selection: score && targetId ? Selection2D.single(score, targetId) : null }, [...effects, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
       }
       case "EnterNoteEntry": {
         next = this.stopIfPaused(next, effects);
@@ -315,19 +307,23 @@ export class EditorSession {
       }
       case "ToggleTie": {
         const curEv = score ? next.cursor.resolveEventAt(score) : null;
-        const nextEv = score && curEv?.event.kind === "note" ? CursorPosition.stepEvent(score, curEv.event.eventId, 1) : null;
-        if (!curEv || !nextEv || nextEv.event.kind !== "note") return this.commit(next, effects);
+        const nextEv = score && curEv && curEv.event.kind !== "rest" ? CursorPosition.stepEvent(score, curEv.event.eventId, 1) : null;
+        const tieCmd = curEv && nextEv ? ChordVoicePolicy.buildChordTieCommands(curEv, nextEv) : null;
+        if (!tieCmd) return this.commit(next, effects);
         next = this.stopIfPaused(next, effects);
-        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "AddSpan", span: { kind: "tie", staffId: curEv.staffId, voiceSlot: curEv.voiceSlot, startEventId: curEv.event.eventId, endEventId: nextEv.event.eventId } } }]);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: tieCmd }]);
       }
       case "SetAccidental": {
         const evId = next.selection?.primaryEventId ?? next.lastEnteredEventId ?? (score ? next.cursor.resolveEventAt(score)?.event.eventId : undefined);
         const loc = score && evId
           ? (CursorPosition.findEventById(score, evId) ?? CursorPosition.previousEventBeforeSlot(score, next.cursor.staffId, next.cursor.voiceSlot, next.cursor.measureId, next.cursor.offset))
           : (score ? CursorPosition.previousEventBeforeSlot(score, next.cursor.staffId, next.cursor.voiceSlot, next.cursor.measureId, next.cursor.offset) : null);
-        if (!loc || loc.event.kind !== "note") return this.commit(next, effects);
+        if (!loc || loc.event.kind === "rest") return this.commit(next, effects);
         next = this.stopIfPaused(next, effects);
-        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "SetEventAccidental", measureId: loc.measureId, voiceId: loc.voiceId, eventId: loc.event.eventId, alter: action.alter } }]);
+        const cmd = loc.event.kind === "chord"
+          ? ChordVoicePolicy.buildSetChordAccidentalCommand(loc, action.alter)
+          : ({ type: "SetEventAccidental", measureId: loc.measureId, voiceId: loc.voiceId, eventId: loc.event.eventId, alter: action.alter } as const);
+        return cmd ? this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: cmd }]) : this.commit(next, effects);
       }
       case "SubmitDslStrip": {
         const { staffId, measureId, voiceId, offset } = next.cursor;
@@ -352,6 +348,26 @@ export class EditorSession {
     return this.commit(next, effects);
   }
 
+  private handleChordOrVoice(action: EditorAction, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+    const score = next.score;
+    if (!score) return this.commit(next, effects);
+    if (action.type === "SwitchVoiceSlot") {
+      const switched = next.cursor.switchToVoiceSlot(score, action.voiceSlot);
+      return switched ? this.commit({ ...next, cursor: switched }, [{ type: "RenderOverlay" }]) : this.commit(next, [{ type: "AnnouncePolite", message: `Voice V${action.voiceSlot + 1} does not exist in this measure.` }]);
+    }
+    if (action.type === "AddVoice" || action.type === "RemoveActiveVoice") {
+      const cmd = action.type === "AddVoice" ? ChordVoicePolicy.buildAddVoiceCommand(score, next.cursor) : ChordVoicePolicy.buildRemoveActiveVoiceCommand(score, next.cursor);
+      if (!cmd) return this.commit(next, [{ type: "AnnouncePolite", message: action.type === "AddVoice" ? "Maximum 4 voices per staff." : "Primary voice V1 cannot be removed." }]);
+      next = this.stopIfPaused(next, effects);
+      return this.commit(next, [...effects, { type: "DispatchCommand", origin: "voice", command: cmd }]);
+    }
+    const loc = ChordVoicePolicy.resolveTargetPitchedEvent(score, next.cursor, next.selection?.primaryEventId ?? null, next.lastEnteredEventId);
+    const res = !loc ? null : action.type === "AddChordInterval" ? ChordVoicePolicy.buildAddChordToneByInterval(loc, action.interval, getActiveKeySignature(score)) : ChordVoicePolicy.buildRemoveTopChordTone(loc);
+    if (!res) return this.commit(next, [{ type: "AnnouncePolite", message: action.type === "RemoveTopChordTone" ? "No extra chord tone to remove." : "Cannot add chord interval here." }]);
+    next = this.stopIfPaused(next, effects);
+    return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: res.midiPitches, partRole: loc!.partRole }]);
+  }
+
   private handleNoteEntry(action: Extract<EditorAction, { type: "EnterPitch" | "EnterRest" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
     const score = next.score;
     if (!score) return this.commit(next, effects);
@@ -359,6 +375,13 @@ export class EditorSession {
     const isNote = action.type === "EnterPitch";
     const mIdx = next.cursor.measureId ? Math.max(0, score.measureMap.findIndex((m) => m.measureId === next.cursor.measureId)) : 0;
     const activeTs = getTimeSignatureAt(score, mIdx);
+    const origin = isNote && next.chordInputMode ? "chord-entry" : "edit";
+
+    if (isNote && next.chordInputMode) {
+      const atCursor = next.cursor.resolveEventAt(score);
+      const res = atCursor && atCursor.event.kind !== "rest" ? ChordVoicePolicy.buildAddChordToneByStep(atCursor, action.step, getActiveKeySignature(score)) : null;
+      if (res) return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: res.midiPitches, partRole: atCursor!.partRole }]);
+    }
 
     if (next.substate === "ChordStack" && next.chordStack && isNote) {
       const staffId = next.chordStack.activeStaffId() ?? next.cursor.staffId ?? "s1";
@@ -374,14 +397,14 @@ export class EditorSession {
     }
 
     if (this.ghostEndSpec.isSatisfiedBy({ posture: next.posture, arrangeMode: next.substate, cursor: next.cursor })) {
-      effects.push({ type: "DispatchCommand", origin: "edit", command: { type: "AppendMeasureAndPutEvent", partId: next.cursor.partId ?? undefined, staffId: next.cursor.staffId ?? undefined, voiceSlot: next.cursor.voiceSlot, kind: isNote ? "note" : "rest", duration: next.duration.resolveFraction(activeTs), pitchInput: isNote ? { step: action.step } : undefined } });
+      effects.push({ type: "DispatchCommand", origin, command: { type: "AppendMeasureAndPutEvent", partId: next.cursor.partId ?? undefined, staffId: next.cursor.staffId ?? undefined, voiceSlot: next.cursor.voiceSlot, kind: isNote ? "note" : "rest", duration: next.duration.resolveFraction(activeTs), pitchInput: isNote ? { step: action.step } : undefined } });
       return this.commit(next, effects);
     }
 
     const resolved = ShadowRhythmPolicy.resolveEntryDuration(score, next.posture, next.substate, next.cursor, next.duration, activeTs, next.shadowManualOverrideOffset);
     if (resolved.clearOverride) next = { ...next, shadowManualOverrideOffset: null };
     if (next.cursor.kind === "slot" && next.cursor.measureId && next.cursor.voiceId && next.cursor.offset) {
-      effects.push({ type: "DispatchCommand", origin: "edit", command: { type: "PutEvent", partId: next.cursor.partId ?? undefined, staffId: next.cursor.staffId ?? undefined, measureId: next.cursor.measureId, voiceId: next.cursor.voiceId, offset: next.cursor.offset, kind: isNote ? "note" : "rest", duration: resolved.duration, pitchInput: isNote ? { step: action.step } : undefined, autoTie: isNote } });
+      effects.push({ type: "DispatchCommand", origin, command: { type: "PutEvent", partId: next.cursor.partId ?? undefined, staffId: next.cursor.staffId ?? undefined, measureId: next.cursor.measureId, voiceId: next.cursor.voiceId, offset: next.cursor.offset, kind: isNote ? "note" : "rest", duration: resolved.duration, pitchInput: isNote ? { step: action.step } : undefined, autoTie: isNote } });
     }
     return this.commit(next, effects);
   }
@@ -399,7 +422,7 @@ export class EditorSession {
       const curId = next.selection?.primaryEventId ?? next.cursor.resolveEventAt(score)?.event.eventId;
       const loc = curId ? (action.byMeasure ? CursorPosition.stepMeasure(score, curId, action.delta) : CursorPosition.stepEvent(score, curId, action.delta)) : null;
       if (!loc) return this.commit(next, effects);
-      return this.commit({ ...next, substate: "Navigate", cursor: CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset), selection: Selection2D.single(score, loc.event.eventId) }, [...effects, { type: "RenderOverlay" }, { type: "ScrollEventIntoView", eventId: loc.event.eventId }]);
+      return this.commit({ ...next, substate: "Navigate", chordInputMode: false, cursor: CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset), selection: Selection2D.single(score, loc.event.eventId) }, [...effects, { type: "RenderOverlay" }, { type: "ScrollEventIntoView", eventId: loc.event.eventId }]);
     }
     if (action.type === "MoveBoundary") {
       const all = CursorPosition.flattenEvents(score, next.cursor.staffId ?? undefined, next.cursor.voiceSlot);
@@ -427,29 +450,32 @@ export class EditorSession {
       const eLoc = CursorPosition.findEventById(score, action.endEventId);
       if (sLoc && eLoc) return this.commit({ ...next, substate: "Navigate", selection: Selection2D.regionBlock(score, action.staffIndices, sLoc, eLoc) }, [{ type: "RenderOverlay" }]);
     }
-    if (action.type === "CycleVoiceSlot") return this.commit({ ...next, cursor: next.cursor.toggleVoiceSlot(score) }, [{ type: "RenderOverlay" }]);
+    if (action.type === "CycleVoiceSlot") {
+      const cycled = next.cursor.toggleVoiceSlot(score);
+      return cycled.equals(next.cursor)
+        ? this.commit(next, [{ type: "AnnouncePolite", message: "Only 1 voice in this measure. Press Shift+V to add a voice." }])
+        : this.commit({ ...next, cursor: cycled }, [{ type: "RenderOverlay" }]);
+    }
     return this.commit(next, effects);
   }
 
   private handleDispatchSucceeded(action: Extract<EditorAction, { type: "DispatchSucceeded" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
-    let cursor = next.cursor;
     let substate: ArrangeSubstate = next.substate;
     let focusScope = next.focusScope;
-
-    if (action.origin === "preset") { substate = "NoteEntry"; cursor = CursorPosition.startOfScore(action.score); }
-    else if (action.origin === "load") { substate = "Navigate"; cursor = CursorPosition.startOfScore(action.score); }
+    let chordInputMode = next.chordInputMode;
+    if (action.origin === "preset") { substate = "NoteEntry"; chordInputMode = false; }
+    else if (action.origin === "load") { substate = "Navigate"; chordInputMode = false; }
     else if (action.origin === "dsl") { focusScope = action.advanceStripBar ? "MiniDslStrip" : "Canvas"; if (!action.advanceStripBar) effects.push({ type: "FocusCanvas" }); }
-    else if (action.origin === "edit" && action.createdEventId) {
-      const loc = CursorPosition.findEventById(action.score, action.createdEventId);
-      if (loc) cursor = cursor.advanceAfterInsert(action.score, loc.measureId, loc.offset, Rational.fromFraction(loc.event.duration));
-    } else if (action.origin === "chord-stack" && next.chordStack && next.chordStack.currentIndex === 0) {
+
+    let cursor = ChordVoicePolicy.reconcileAfterDispatch(action.origin, next.score, action.score, next.cursor, action.createdEventId);
+    if (action.origin === "chord-stack" && next.chordStack && next.chordStack.currentIndex === 0) {
       const cs = next.chordStack;
       cursor = cursor.advanceAfterInsert(action.score, cs.measureId, cs.offset, next.duration.resolveFraction(getTimeSignatureAt(action.score, 0)));
       if (cursor.measureId && cursor.offset) next = { ...next, chordStack: ChordStackSession.startAt(action.score, cursor.measureId, cursor.offset) };
     }
 
     next = {
-      ...next, substate, focusScope, score: action.score, history: action.history, diagnostics: action.diagnostics,
+      ...next, substate, focusScope, chordInputMode, score: action.score, history: action.history, diagnostics: action.diagnostics,
       cursor, lastEnteredEventId: action.createdEventId ?? next.lastEnteredEventId,
       overflowActive: false, errorBanner: null, dslError: null,
       warnings: action.origin === "load" || action.origin === "preset" ? (action.warnings ?? []) : next.warnings,

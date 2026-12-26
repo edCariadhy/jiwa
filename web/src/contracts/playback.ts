@@ -1,4 +1,4 @@
-import type { Fraction, PartRole } from "./score";
+import type { Fraction, PartRole, VoiceSlot } from "./score";
 
 export type InstrumentKind = "vocal" | "piano";
 
@@ -7,7 +7,7 @@ export interface TimedEvent {
   readonly tiedEventIds?: readonly string[];
   readonly partId: string;
   readonly staffId: string;
-  readonly voiceSlot: 0 | 1;
+  readonly voiceSlot: VoiceSlot;
   readonly measureId: string;
   readonly instrument: InstrumentKind;
   readonly startBeat: Fraction;

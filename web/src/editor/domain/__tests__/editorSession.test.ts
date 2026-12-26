@@ -360,4 +360,110 @@ describe("EditorSession Aggregate Root Reducer", () => {
     expect(rebooted.state.errorBanner).toBeNull();
     expect(rebooted.state.warnings).toEqual([]);
   });
+
+  it("F-12A/B/C: handles Q chord mode, Shift+interval stack, Shift+Backspace pop, 4-voice Add/Cycle/Remove, and mutual exclusion with X", () => {
+    const session = EditorSessionFactory.createBooting();
+    const score = makeScore();
+    session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+
+    // Enter Q mode -> mutual exclusion with X
+    const qOn = session.applyAction({ type: "ToggleSameStaffChordMode" });
+    expect(qOn.state.chordInputMode).toBe(true);
+    expect(qOn.state.chordStack).toBeNull();
+
+    // Entering B on existing G4 dispatches AddChordTone with origin "chord-entry" + AuditionChord
+    const addTone = session.applyAction({ type: "EnterPitch", step: "B" });
+    const addEff = addTone.effects.find((e) => e.type === "DispatchCommand");
+    expect(addEff).toMatchObject({
+      type: "DispatchCommand",
+      origin: "chord-entry",
+      command: { type: "AddChordTone", eventId: "e_s1", pitch: { step: "B", alter: 0, octave: 4 } },
+    });
+    expect(addTone.effects.some((e) => e.type === "AuditionChord")).toBe(true);
+
+    // Shift+3 adds diatonic 3rd above G4 -> B4
+    const intRes = session.applyAction({ type: "AddChordInterval", interval: 3 });
+    expect(intRes.effects.some((e) => e.type === "DispatchCommand" && e.command.type === "AddChordTone")).toBe(true);
+
+    // Shift+Backspace on single note politely refuses without mutating
+    const popSingle = session.applyAction({ type: "RemoveTopChordTone" });
+    expect(popSingle.effects.some((e) => e.type === "DispatchCommand")).toBe(false);
+    expect(popSingle.effects.some((e) => e.type === "AnnouncePolite")).toBe(true);
+
+    // Upgrade e_s1 to a 2-tone chord and verify pop + SetChordPitches accidental
+    const chordScore: ScoreDTO = {
+      ...score,
+      parts: score.parts.map((p, idx) =>
+        idx !== 0
+          ? p
+          : {
+              ...p,
+              staves: p.staves.map((st) => ({
+                ...st,
+                measures: st.measures.map((m) => ({
+                  ...m,
+                  voices: m.voices.map((v) => ({
+                    ...v,
+                    events: v.events.map((ev) =>
+                      ev.eventId === "e_s1"
+                        ? {
+                            eventId: "e_s1",
+                            kind: "chord" as const,
+                            duration: ev.duration,
+                            pitches: [
+                              { step: "C", alter: 0, octave: 4 },
+                              { step: "E", alter: 0, octave: 4 },
+                            ],
+                          }
+                        : ev,
+                    ),
+                  })),
+                })),
+              })),
+            },
+      ),
+    };
+    session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "chord-entry",
+      score: chordScore,
+      history: { ...CLEAN_HIST, revision: 2, isDirty: true },
+      diagnostics: [],
+      createdEventId: "e_s1",
+    });
+    expect(session.snapshot().cursor.offset?.equals(Rational.ZERO)).toBe(true);
+
+    const popChord = session.applyAction({ type: "RemoveTopChordTone" });
+    expect(popChord.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "chord-entry",
+      command: { type: "RemoveChordTone", eventId: "e_s1", pitch: { step: "E", alter: 0, octave: 4 } },
+    });
+
+    const accChord = session.applyAction({ type: "SetAccidental", alter: 1 });
+    expect(accChord.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      command: { type: "SetChordPitches", eventId: "e_s1" },
+    });
+
+    // Switching to X exits Q mode
+    const xOn = session.applyAction({ type: "ToggleChordStack" });
+    expect(xOn.state.substate).toBe("ChordStack");
+    expect(xOn.state.chordInputMode).toBe(false);
+
+    // AddVoice dispatches origin "voice"; RemoveActiveVoice on V1 is refused
+    const addV = session.applyAction({ type: "AddVoice" });
+    expect(addV.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "voice",
+      command: { type: "AddVoice", staffId: "s_s", measureId: "m1" },
+    });
+    const remV1 = session.applyAction({ type: "RemoveActiveVoice" });
+    expect(remV1.effects.some((e) => e.type === "DispatchCommand")).toBe(false);
+    expect(remV1.effects.some((e) => e.type === "AnnouncePolite")).toBe(true);
+
+    // Single-voice CycleVoiceSlot announces polite hint
+    const cycHint = session.applyAction({ type: "CycleVoiceSlot" });
+    expect(cycHint.effects.some((e) => e.type === "AnnouncePolite")).toBe(true);
+  });
 });

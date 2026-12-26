@@ -49,7 +49,7 @@ export class ShadowRhythmPolicy {
     const match = events.find(
       (e) =>
         e.measureId === measureId &&
-        e.event.kind === "note" &&
+        (e.event.kind === "note" || e.event.kind === "chord") &&
         e.offset.equals(offset),
     );
     if (!match) return null;
@@ -83,7 +83,7 @@ export class ShadowRhythmPolicy {
     const sopNotes = CursorPosition.flattenEvents(score, sopStaff.staffId, 0).filter(
       (e) =>
         e.measureId === cursor.measureId &&
-        e.event.kind === "note" &&
+        (e.event.kind === "note" || e.event.kind === "chord") &&
         e.offset.gte(cursor.offset!),
     );
     if (sopNotes.length === 0) return [];

@@ -35,6 +35,18 @@ const NUMPAD_SLOT: Record<string, DurationSlot> = {
   Numpad7: "7",
 };
 
+const SHIFT_INTERVAL_SYMBOLS: Record<string, 2 | 3 | 4 | 5 | 6 | 7 | 8> = {
+  "@": 2,
+  '"': 2,
+  "#": 3,
+  "£": 3,
+  "$": 4,
+  "%": 5,
+  "^": 6,
+  "&": 7,
+  "*": 8,
+};
+
 /**
  * Pure 4-scope collision-free KeyIntentPolicy Strategy (02b Decision 1, AC-6).
  * - Rejects all Alt+* shortcuts.
@@ -120,6 +132,18 @@ export class KeyIntentPolicy {
       return { type: "EnterPitch", step: upper as PitchStep };
     }
 
+    // Shift+Digit2..8 diatonic interval stacking (physical ev.code first for US/UK layout independence)
+    if (ev.shiftKey) {
+      const codeMatch = /^Digit([2-8])$/.exec(ev.code);
+      if (codeMatch) {
+        return { type: "AddChordInterval", interval: Number(codeMatch[1]) as 2 | 3 | 4 | 5 | 6 | 7 | 8 };
+      }
+      const symInterval = SHIFT_INTERVAL_SYMBOLS[ev.key];
+      if (symInterval !== undefined) {
+        return { type: "AddChordInterval", interval: symInterval };
+      }
+    }
+
     // Duration slots 1..7 & dotted .
     if (/^[1-7]$/.test(ev.key) && !ev.shiftKey) {
       return { type: "SelectDuration", slot: ev.key as DurationSlot };
@@ -171,8 +195,9 @@ export class KeyIntentPolicy {
     // Note Entry, Chord-Stack, Voice, Expression & Voicing
     if (upper === "R" && !ev.shiftKey) return { type: "EnterRest" };
     if (upper === "N" && !ev.shiftKey) return { type: "EnterNoteEntry" };
+    if (upper === "Q" && !ev.shiftKey) return { type: "ToggleSameStaffChordMode" };
     if (upper === "X" && !ev.shiftKey) return { type: "ToggleChordStack" };
-    if (upper === "V" && !ev.shiftKey) return { type: "CycleVoiceSlot" };
+    if (upper === "V") return ev.shiftKey ? { type: "AddVoice" } : { type: "CycleVoiceSlot" };
     if (upper === "T" && !ev.shiftKey) return { type: "ToggleTie" };
     if (upper === "S" && !ev.shiftKey) return { type: "ToggleSlur" };
     if (ev.key === "<") return { type: "AddHairpin", direction: "cresc" };
@@ -189,7 +214,9 @@ export class KeyIntentPolicy {
     if (ev.key === "=" || ev.key === "+") return { type: "SetAccidental", alter: 1 };
     if (ev.key === "-") return { type: "SetAccidental", alter: -1 };
     if (ev.key === "0") return { type: "SetAccidental", alter: 0 };
-    if (ev.key === "Backspace" || ev.key === "Delete") return { type: "DeleteSelection" };
+    if (ev.key === "Backspace" || ev.key === "Delete") {
+      return ev.shiftKey ? { type: "RemoveTopChordTone" } : { type: "DeleteSelection" };
+    }
 
     // Mini-DSL / Lyric Strip
     if (ev.key === "`") return { type: "OpenFocusScope", scope: "MiniDslStrip", stripMode: "note" };

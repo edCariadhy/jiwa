@@ -163,4 +163,81 @@ describe("ImmutableDeltaScoreCache", () => {
     expect(deleted.parts[0]?.staves[0]?.measures).toHaveLength(300);
     expect(deleted.parts[4]?.staves[1]?.measures).toHaveLength(300);
   });
+
+  it("applies ChordEventDTO, 4-voice measures, and TieSpanDTO.tiePitch deltas cleanly", () => {
+    const initial = makeSATBPianoScore(2);
+    const cache = new ImmutableDeltaScoreCache();
+    cache.replace(initial);
+
+    const chordDelta: ScoreDelta = {
+      nextId: 250,
+      measureOrderChanged: false,
+      spansChanged: true,
+      spans: [
+        {
+          spanId: "tie_c4",
+          kind: "tie",
+          staffId: "s_5",
+          voiceSlot: 3,
+          startEventId: "e_ch_1",
+          endEventId: "e_ch_2",
+          tiePitch: { step: "C", alter: 0, octave: 4 },
+        },
+      ],
+      updatedMeasures: [
+        {
+          measureId: "m_1",
+          meta: initial.measureMap[0]!,
+          staffMeasures: [
+            {
+              partId: "p_5",
+              staffId: "s_5",
+              measure: {
+                measureId: "m_1",
+                voices: [0, 1, 2, 3].map((slot) => ({
+                  voiceId: `v_5_1_${slot}`,
+                  events:
+                    slot === 3
+                      ? [
+                          {
+                            eventId: "e_ch_1",
+                            kind: "chord" as const,
+                            duration: { num: 1, den: 1 },
+                            pitches: [
+                              { step: "C", alter: 0, octave: 4 },
+                              { step: "E", alter: 0, octave: 4 },
+                              { step: "G", alter: 0, octave: 4 },
+                            ],
+                          },
+                        ]
+                      : [
+                          {
+                            eventId: `e_r_${slot}`,
+                            kind: "rest" as const,
+                            duration: { num: 1, den: 1 },
+                          },
+                        ],
+                })),
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const next = cache.applyDelta(chordDelta);
+    const m0 = next.parts[4]?.staves[0]?.measures[0];
+    expect(m0?.voices).toHaveLength(4);
+    const ev = m0?.voices[3]?.events[0];
+    expect(ev?.kind).toBe("chord");
+    if (ev?.kind === "chord") {
+      expect(ev.pitches).toHaveLength(3);
+    }
+    expect(next.spans).toHaveLength(1);
+    expect(next.spans[0]).toMatchObject({
+      kind: "tie",
+      voiceSlot: 3,
+      tiePitch: { step: "C", alter: 0, octave: 4 },
+    });
+  });
 });

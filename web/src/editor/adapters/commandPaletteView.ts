@@ -8,6 +8,17 @@ interface PaletteItem {
 
 const PALETTE_ITEMS: readonly PaletteItem[] = [
   { label: "Toggle Arrange / Rehearse Posture", shortcut: "\\", action: { type: "TogglePosture" } },
+  { label: "Toggle Chord Mode (Same-Staff)", shortcut: "Q", action: { type: "ToggleSameStaffChordMode" } },
+  { label: "Add Chord Tone: +3rd", shortcut: "Shift+3", action: { type: "AddChordInterval", interval: 3 } },
+  { label: "Add Chord Tone: +5th", shortcut: "Shift+5", action: { type: "AddChordInterval", interval: 5 } },
+  { label: "Add Chord Tone: +Octave", shortcut: "Shift+8", action: { type: "AddChordInterval", interval: 8 } },
+  { label: "Remove Top Chord Tone", shortcut: "Shift+Backspace", action: { type: "RemoveTopChordTone" } },
+  { label: "Add Voice to Staff (up to 4)", shortcut: "Shift+V", action: { type: "AddVoice" } },
+  { label: "Remove Active Voice (V2–V4)", shortcut: "", action: { type: "RemoveActiveVoice" } },
+  { label: "Switch to Voice 1", shortcut: "", action: { type: "SwitchVoiceSlot", voiceSlot: 0 } },
+  { label: "Switch to Voice 2", shortcut: "", action: { type: "SwitchVoiceSlot", voiceSlot: 1 } },
+  { label: "Switch to Voice 3", shortcut: "", action: { type: "SwitchVoiceSlot", voiceSlot: 2 } },
+  { label: "Switch to Voice 4", shortcut: "", action: { type: "SwitchVoiceSlot", voiceSlot: 3 } },
   { label: "Toggle Chord-Stack Entry", shortcut: "X", action: { type: "ToggleChordStack" } },
   { label: "Invert Voicing Up", shortcut: "I", action: { type: "ApplyVoicing", kind: "invert-up" } },
   { label: "Invert Voicing Down", shortcut: "Shift+I", action: { type: "ApplyVoicing", kind: "invert-down" } },

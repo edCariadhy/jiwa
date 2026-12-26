@@ -189,7 +189,7 @@ function validateEvents(events: readonly TimedEvent[], totalDurationSec: number)
     if (ev.instrument !== "vocal" && ev.instrument !== "piano") {
       throw new PlaybackDomainError("ErrInvalidPlaybackPlan", `TimedEvent[${i}] invalid instrument ${String(ev.instrument)}`);
     }
-    if (ev.voiceSlot !== 0 && ev.voiceSlot !== 1) {
+    if (!Number.isInteger(ev.voiceSlot) || ev.voiceSlot < 0 || ev.voiceSlot > 3) {
       throw new PlaybackDomainError("ErrInvalidPlaybackPlan", `TimedEvent[${i}] invalid voiceSlot ${String(ev.voiceSlot)}`);
     }
     if (!Number.isFinite(ev.startSec) || ev.startSec < 0 || !Number.isFinite(ev.durationSec) || ev.durationSec <= 0) {

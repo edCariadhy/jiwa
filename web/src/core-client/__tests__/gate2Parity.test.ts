@@ -426,12 +426,73 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       ],
     };
 
+    // Epic 3 Fixture #5: *Chord*Command + 4-voice + RemoveVoice + partial tie + Undo/Redo
+    client.newPreset("single-melody");
+    const cBase = client.getScore();
+    const cm0 = cBase.measureMap[0]!.measureId;
+    const cm1 = cBase.measureMap[1]!.measureId;
+    const cs0 = cBase.parts[0]!.staves[0]!.staffId;
+    const cv0 = cBase.parts[0]!.staves[0]!.measures[0]!.voices[0]!.voiceId;
+    const cv1 = cBase.parts[0]!.staves[0]!.measures[1]!.voices[0]!.voiceId;
+    expect(
+      client.dispatch({
+        type: "PutChord",
+        partId: cBase.parts[0]!.partId,
+        staffId: cs0,
+        measureId: cm0,
+        voiceId: cv0,
+        offset: { num: 0, den: 1 },
+        duration: { num: 1, den: 1 },
+        pitches: [
+          { step: "C", alter: 0, octave: 4 },
+          { step: "E", alter: 0, octave: 4 },
+          { step: "G", alter: 0, octave: 4 },
+        ],
+      }).ok,
+    ).toBe(true);
+    const chEv1 = client.getScore().parts[0]!.staves[0]!.measures[0]!.voices[0]!.events[0]!.eventId;
+    expect(
+      client.dispatch({
+        type: "PutChord",
+        partId: cBase.parts[0]!.partId,
+        staffId: cs0,
+        measureId: cm1,
+        voiceId: cv1,
+        offset: { num: 0, den: 1 },
+        duration: { num: 1, den: 1 },
+        pitches: [
+          { step: "C", alter: 0, octave: 4 },
+          { step: "E", alter: 0, octave: 4 },
+          { step: "A", alter: 0, octave: 4 },
+        ],
+      }).ok,
+    ).toBe(true);
+    const chEv2 = client.getScore().parts[0]!.staves[0]!.measures[1]!.voices[0]!.events[0]!.eventId;
+    expect(client.dispatch({ type: "AddVoice", staffId: cs0, measureId: cm0 }).ok).toBe(true);
+    expect(client.dispatch({ type: "AddVoice", staffId: cs0, measureId: cm0 }).ok).toBe(true);
+    expect(client.dispatch({ type: "AddVoice", staffId: cs0, measureId: cm0 }).ok).toBe(true);
+    const cv2 = client.getScore().parts[0]!.staves[0]!.measures[0]!.voices[2]!.voiceId;
+    const chordSeedScore = client.getScore();
+    const chordParityScript: ReplayScript = {
+      initialScore: chordSeedScore,
+      ops: [
+        { op: "dispatch", command: { type: "AddChordTone", measureId: cm0, voiceId: cv0, eventId: chEv1, pitch: { step: "B", alter: 0, octave: 4 } } },
+        { op: "dispatch", command: { type: "RemoveChordTone", measureId: cm0, voiceId: cv0, eventId: chEv1, pitch: { step: "B", alter: 0, octave: 4 } } },
+        { op: "dispatch", command: { type: "SetChordPitches", measureId: cm0, voiceId: cv0, eventId: chEv1, pitches: [{ step: "G", alter: 0, octave: 4 }, { step: "C", alter: 0, octave: 4 }, { step: "E", alter: 0, octave: 4 }] } },
+        { op: "dispatch", command: { type: "AddSpan", span: { kind: "tie", staffId: cs0, voiceSlot: 0, startEventId: chEv1, endEventId: chEv2, tiePitch: { step: "E", alter: 0, octave: 4 } } } },
+        { op: "dispatch", command: { type: "RemoveVoice", staffId: cs0, measureId: cm0, voiceId: cv2 } },
+        { op: "undo" },
+        { op: "redo" },
+      ],
+    };
+
     for (const [name, script] of [
       ["Epic 1 C-Major Scale", { initialScore: base, ops: ep1CMajorOps } satisfies ReplayScript],
       ["Epic 2 Fixture #1 (Abide With Me SATB)", abideScript],
       ["Epic 2 Fixture #2 (Flow Auto-Tie)", autoTieScript],
       ["Epic 2 Fixture #3 (Voicing Transforms & Lint)", voicingLintScript],
       ["Epic 2 Fixture #4 (MusicXML & Rehearsal Link)", musicXmlLinkScript],
+      ["Epic 3 Fixture #5 (Chords, 4-Voice & Partial Tie)", chordParityScript],
     ] as const) {
       const cliOut = runReplayViaCli(cliBin, script);
       const wasmOut = runReplayViaWasm(client, script);
@@ -576,7 +637,7 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
     expect(pendingTimeouts()).toBe(0);
   });
 
-  it("6. AC-7 CLI <-> WASM byte parity on bach-bwv1.6.mxl and mozart-k155-mvt1.mxl", async () => {
+  it("6. AC-7/F-11C CLI <-> WASM byte parity on bach, mozart, joplin, and weber .mxl corpus scores", async () => {
     const { client, exitPromise, pendingTimeouts } = await bootRealWasmClient();
     const core = (globalThis as Record<string, unknown>)["__jiwaCore"] as {
       compilePlayback(opts?: string): string;
@@ -588,6 +649,8 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
     for (const relPath of [
       "choral/bach-bwv1.6.mxl",
       "chamber/mozart-k155-mvt1.mxl",
+      "keyboard-vocal/joplin-maple-leaf-rag.mxl",
+      "ensemble/weber-concertino-clarinet.mxl",
     ] as const) {
       const mxlPath = path.join(CORPUS_DIR, relPath);
       const cliOut = runMxlImportViaCli(cliBin, mxlPath);
@@ -598,6 +661,10 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       if (!wasmRes.ok) continue;
 
       expect(wasmRes.warnings ?? [], `${relPath} warnings parity`).toEqual(cliOut.warnings);
+      for (const w of wasmRes.warnings ?? []) {
+        expect(w.code, `${relPath} forbidden warning`).not.toBe("WarnChordTruncated");
+        expect(w.code, `${relPath} forbidden warning`).not.toBe("WarnExtraVoiceDropped");
+      }
       const wasmJson = client.exportJson();
       expect(wasmJson, `${relPath} .jiwa.json parity`).toBe(cliOut.json);
       expect(core.compilePlayback(JSON.stringify({ humanize: true })), `${relPath} humanized playback parity`).toBe(cliOut.playbackHuman);

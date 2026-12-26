@@ -17,6 +17,7 @@ import type {
   RehearsalLinkParams,
   ScoreDTO,
   StagePosition,
+  VoiceSlot,
   VoicingTransformKind,
 } from "../../contracts";
 import type { ChordStackSession } from "./chordStack";
@@ -46,6 +47,7 @@ export interface EditorSnapshot {
   readonly duration: DurationSelection;
   readonly shadowManualOverrideOffset: CursorPosition["offset"];
   readonly chordStack: ChordStackSession | null;
+  readonly chordInputMode: boolean;
   readonly pedalLock: boolean;
   readonly rehearsal: RehearsalState;
   readonly hoveredEventId: string | null;
@@ -81,6 +83,12 @@ export type EditorAction =
   | { readonly type: "EnterPitch"; readonly step: PitchStep }
   | { readonly type: "EnterRest" }
   | { readonly type: "ToggleChordStack" }
+  | { readonly type: "ToggleSameStaffChordMode" }
+  | { readonly type: "AddChordInterval"; readonly interval: 2 | 3 | 4 | 5 | 6 | 7 | 8 }
+  | { readonly type: "RemoveTopChordTone" }
+  | { readonly type: "AddVoice" }
+  | { readonly type: "RemoveActiveVoice" }
+  | { readonly type: "SwitchVoiceSlot"; readonly voiceSlot: VoiceSlot }
   | { readonly type: "CycleVoiceSlot" }
   | { readonly type: "SetAccidental"; readonly alter: -1 | 0 | 1 }
   | { readonly type: "TransposeSelection"; readonly diatonicSteps?: number; readonly octaves?: number }
@@ -147,7 +155,7 @@ export type EditorAction =
   | { readonly type: "DispatchCommandDirect"; readonly command: Command }
   | {
       readonly type: "DispatchSucceeded";
-      readonly origin: "edit" | "chord-stack" | "dsl" | "preset" | "load";
+      readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load";
       readonly score: ScoreDTO;
       readonly history: HistoryMeta;
       readonly diagnostics: readonly LintDiagnostic[];

@@ -3,17 +3,25 @@ import type {
   KeySignature,
   MeasureDTO,
   PartRole,
+  Pitch,
   ScoreDTO,
   Tempo,
   TimeSignature,
+  VoiceSlot,
 } from "../../contracts";
 import { Rational } from "../../contracts";
+
+const CURSOR_STEP_SEMITONE: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+
+function pitchMidi(p: Pitch): number {
+  return (p.octave + 1) * 12 + (CURSOR_STEP_SEMITONE[p.step] ?? 0) + p.alter;
+}
 
 export interface LocatedEvent {
   readonly partId: string;
   readonly partRole: PartRole;
   readonly staffId: string;
-  readonly voiceSlot: 0 | 1;
+  readonly voiceSlot: VoiceSlot;
   readonly voiceId: string;
   readonly measureId: string;
   readonly measureIndex: number;
@@ -65,7 +73,7 @@ export class CursorPosition {
   public readonly kind: "slot" | "ghost-end";
   public readonly partId: string | null;
   public readonly staffId: string | null;
-  public readonly voiceSlot: 0 | 1;
+  public readonly voiceSlot: VoiceSlot;
   public readonly voiceId: string | null;
   public readonly measureId: string | null;
   public readonly offset: Rational | null;
@@ -74,7 +82,7 @@ export class CursorPosition {
     kind: "slot" | "ghost-end",
     partId: string | null,
     staffId: string | null,
-    voiceSlot: 0 | 1,
+    voiceSlot: VoiceSlot,
     voiceId: string | null,
     measureId: string | null,
     offset: Rational | null,
@@ -91,7 +99,7 @@ export class CursorPosition {
   public static slot(
     partId: string,
     staffId: string,
-    voiceSlot: 0 | 1,
+    voiceSlot: VoiceSlot,
     voiceId: string,
     measureId: string,
     offset: Rational,
@@ -102,7 +110,7 @@ export class CursorPosition {
   public static ghostEnd(
     partId: string | null = null,
     staffId: string | null = null,
-    voiceSlot: 0 | 1 = 0,
+    voiceSlot: VoiceSlot = 0,
   ): CursorPosition {
     return new CursorPosition("ghost-end", partId, staffId, voiceSlot, null, null, null);
   }
@@ -143,7 +151,7 @@ export class CursorPosition {
   public static flattenEvents(
     score: ScoreDTO,
     filterStaffId?: string,
-    filterVoiceSlot?: 0 | 1,
+    filterVoiceSlot?: VoiceSlot,
   ): readonly LocatedEvent[] {
     const out: LocatedEvent[] = [];
     for (const part of score.parts) {
@@ -153,7 +161,7 @@ export class CursorPosition {
           const measure = staff.measures[mIdx];
           if (!measure) continue;
           for (let vSlotIdx = 0; vSlotIdx < measure.voices.length; vSlotIdx++) {
-            const vSlot = (vSlotIdx === 1 ? 1 : 0) as 0 | 1;
+            const vSlot = Math.min(3, vSlotIdx) as VoiceSlot;
             if (filterVoiceSlot !== undefined && vSlot !== filterVoiceSlot) continue;
             const voice = measure.voices[vSlotIdx];
             if (!voice) continue;
@@ -190,7 +198,7 @@ export class CursorPosition {
   public static previousEventBeforeSlot(
     score: ScoreDTO,
     staffId: string | null,
-    voiceSlot: 0 | 1,
+    voiceSlot: VoiceSlot,
     measureId: string | null,
     offset: Rational | null,
   ): LocatedEvent | null {
@@ -210,10 +218,35 @@ export class CursorPosition {
   }
 
   public static findTiedContinuationIds(score: ScoreDTO): ReadonlySet<string> {
-    const tied = new Set<string>();
+    const incomingMidis = new Map<string, Set<number>>();
+    const legacyUntyped = new Set<string>();
     for (const span of score.spans) {
-      if (span.kind === "tie") {
-        tied.add(span.endEventId);
+      if (span.kind !== "tie") continue;
+      if (span.tiePitch) {
+        let set = incomingMidis.get(span.endEventId);
+        if (!set) {
+          set = new Set<number>();
+          incomingMidis.set(span.endEventId, set);
+        }
+        set.add(pitchMidi(span.tiePitch));
+      } else {
+        legacyUntyped.add(span.endEventId);
+      }
+    }
+
+    const tied = new Set<string>();
+    for (const item of CursorPosition.flattenEvents(score)) {
+      const ev = item.event;
+      if (ev.kind === "rest") continue;
+      if (ev.kind === "note") {
+        if (legacyUntyped.has(ev.eventId) || incomingMidis.get(ev.eventId)?.has(pitchMidi(ev.pitch))) {
+          tied.add(ev.eventId);
+        }
+      } else {
+        const set = incomingMidis.get(ev.eventId);
+        if (set && ev.pitches.length > 0 && ev.pitches.every((p) => set.has(pitchMidi(p)))) {
+          tied.add(ev.eventId);
+        }
       }
     }
     return tied;
@@ -272,7 +305,7 @@ export class CursorPosition {
     measureIndex: number,
     offset: Rational,
     delta: -1 | 1,
-    voiceSlot: 0 | 1 = 0,
+    voiceSlot: VoiceSlot = 0,
   ): LocatedEvent | null {
     const staves = CursorPosition.listStaves(score);
     if (staves.length === 0) return null;
@@ -343,13 +376,29 @@ export class CursorPosition {
     const staff = staves.find((s) => s.staffId === this.staffId);
     const measure = staff?.measures.find((m) => m.measureId === this.measureId);
     if (!measure || measure.voices.length < 2) return this;
-    const nextSlot: 0 | 1 = this.voiceSlot === 0 ? 1 : 0;
+    const nextSlot = ((this.voiceSlot + 1) % measure.voices.length) as VoiceSlot;
     const nextVoice = measure.voices[nextSlot];
     if (!nextVoice) return this;
     return CursorPosition.slot(
       this.partId,
       this.staffId,
       nextSlot,
+      nextVoice.voiceId,
+      this.measureId,
+      this.offset ?? Rational.ZERO,
+    );
+  }
+
+  public switchToVoiceSlot(score: ScoreDTO, targetSlot: VoiceSlot): CursorPosition | null {
+    if (this.kind !== "slot" || !this.partId || !this.staffId || !this.measureId) return null;
+    const staff = CursorPosition.listStaves(score).find((s) => s.staffId === this.staffId);
+    const measure = staff?.measures.find((m) => m.measureId === this.measureId);
+    const nextVoice = measure?.voices[targetSlot];
+    if (!nextVoice) return null;
+    return CursorPosition.slot(
+      this.partId,
+      this.staffId,
+      targetSlot,
       nextVoice.voiceId,
       this.measureId,
       this.offset ?? Rational.ZERO,

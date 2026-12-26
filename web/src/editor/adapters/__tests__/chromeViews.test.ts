@@ -5,6 +5,7 @@ import { EditorSessionFactory } from "../../domain/editorSession";
 import { ChoralLinterRailView } from "../choralLinterRailView";
 import { ChromeHeaderView } from "../chromeHeaderView";
 import { CommandPaletteView } from "../commandPaletteView";
+import { CursorMicroHudView } from "../cursorMicroHudView";
 import { EmptyPresetView } from "../emptyPresetView";
 import { ImportErrorBannerView } from "../importErrorBannerView";
 import { ImportWarningBannerView } from "../importWarningBannerView";
@@ -164,5 +165,73 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(menuImportBtn.textContent).toBe("Import .musicxml / .mxl…");
     const emptyImportBtn = empty.root.querySelector('[data-testid="empty-import-musicxml-btn"]') as HTMLButtonElement;
     expect(emptyImportBtn.textContent).toBe("Import .musicxml / .mxl");
+  });
+
+  it("F-12A/C: renders Chord Entry (Q), V2/4, Select (chord · N) in Micro-HUD and new chord/voice items in Cmd+K", () => {
+    const dispatch = vi.fn();
+    const hud = new CursorMicroHudView();
+    const palette = new CommandPaletteView(dispatch);
+    const base = makeScore();
+    const fourVoiceChord: ScoreDTO = {
+      ...base,
+      parts: [
+        {
+          ...base.parts[0]!,
+          staves: [
+            {
+              ...base.parts[0]!.staves[0]!,
+              measures: [
+                {
+                  measureId: "m1",
+                  voices: [0, 1, 2, 3].map((slot) => ({
+                    voiceId: `v${slot}`,
+                    events:
+                      slot === 0
+                        ? [
+                            {
+                              eventId: "e_ch1",
+                              kind: "chord" as const,
+                              duration: { num: 1, den: 1 },
+                              pitches: [
+                                { step: "C", alter: 0, octave: 4 },
+                                { step: "E", alter: 0, octave: 4 },
+                                { step: "G", alter: 0, octave: 4 },
+                              ],
+                            },
+                          ]
+                        : [{ eventId: `e_r${slot}`, kind: "rest" as const, duration: { num: 1, den: 1 } }],
+                  })),
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: fourVoiceChord, history: HIST, diagnostics: [] });
+    session.applyAction({ type: "CycleVoiceSlot" });
+    session.applyAction({ type: "ToggleSameStaffChordMode" });
+    hud.render(session.snapshot());
+    expect(hud.root.textContent).toContain("V2/4");
+    expect(hud.root.textContent).toContain("Chord Entry (Q)");
+
+    session.applyAction({ type: "PointerClickEvent", eventId: "e_ch1" });
+    session.applyAction({ type: "CancelOrNavigate" });
+    hud.render(session.snapshot());
+    expect(hud.root.textContent).toContain("Select (chord · 3)");
+
+    palette.focus();
+    const text = palette.root.textContent ?? "";
+    expect(text).toContain("Toggle Chord Mode (Same-Staff)");
+    expect(text).toContain("Add Chord Tone: +3rd");
+    expect(text).toContain("Add Chord Tone: +5th");
+    expect(text).toContain("Add Chord Tone: +Octave");
+    expect(text).toContain("Remove Top Chord Tone");
+    expect(text).toContain("Add Voice to Staff (up to 4)");
+    expect(text).toContain("Remove Active Voice (V2–V4)");
+    expect(text).toContain("Switch to Voice 1");
+    expect(text).toContain("Switch to Voice 4");
   });
 });

@@ -10,6 +10,7 @@ import type {
   Pitch,
   PitchStep,
   TimeSignature,
+  VoiceSlot,
 } from "./score";
 
 export interface PitchInput {
@@ -20,14 +21,15 @@ export type AddSpanPayload =
   | {
       readonly kind: "tie";
       readonly staffId: string;
-      readonly voiceSlot: 0 | 1;
+      readonly voiceSlot: VoiceSlot;
       readonly startEventId: string;
       readonly endEventId: string;
+      readonly tiePitch?: Pitch;
     }
   | {
       readonly kind: "slur";
       readonly staffId: string;
-      readonly voiceSlot: 0 | 1;
+      readonly voiceSlot: VoiceSlot;
       readonly startEventId: string;
       readonly endEventId: string;
     }
@@ -105,7 +107,7 @@ export type Command =
       readonly type: "AppendMeasureAndPutEvent";
       readonly partId?: string;
       readonly staffId?: string;
-      readonly voiceSlot?: 0 | 1;
+      readonly voiceSlot?: VoiceSlot;
       readonly kind: "note" | "rest";
       readonly duration: Fraction;
       readonly pitch?: Pitch;
@@ -149,4 +151,36 @@ export type Command =
       readonly endMeasureId?: string;
       readonly endOffset?: Fraction;
       readonly pedalLock: boolean;
+    }
+  | {
+      readonly type: "AddChordTone";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly pitch: Pitch;
+    }
+  | {
+      readonly type: "RemoveChordTone";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly pitch: Pitch;
+    }
+  | {
+      readonly type: "SetChordPitches";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly pitches: readonly Pitch[];
+    }
+  | {
+      readonly type: "PutChord";
+      readonly partId?: string;
+      readonly staffId?: string;
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly offset: Fraction;
+      readonly duration: Fraction;
+      readonly pitches: readonly Pitch[];
+      readonly autoTie?: boolean;
     };
