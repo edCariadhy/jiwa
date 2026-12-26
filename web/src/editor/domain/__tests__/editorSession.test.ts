@@ -525,4 +525,78 @@ describe("EditorSession Aggregate Root Reducer", () => {
     const blocked = session.applyAction({ type: "ToggleFermata" });
     expect(blocked.effects.some((e) => e.type === "DispatchCommand")).toBe(false);
   });
+
+  it("F-12A/F-12N3: dispatches grace/tuplet commands with origin 'grace-tuplet' and politely rejects Shift+N on non-grace", () => {
+    const session = EditorSessionFactory.createBooting();
+    const score = makeScore();
+    session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+
+    // Shift+N on non-grace note emits polite announcement, zero DispatchCommand
+    const badSlash = session.applyAction({ type: "ToggleGraceSlash" });
+    expect(badSlash.effects.some((e) => e.type === "DispatchCommand")).toBe(false);
+    expect(badSlash.effects.some((e) => e.type === "AnnouncePolite")).toBe(true);
+
+    // / inserts acciaccatura with origin "grace-tuplet"
+    const acc = session.applyAction({ type: "InsertGraceNote", kind: "acciaccatura" });
+    expect(acc.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "grace-tuplet",
+      command: { type: "InsertGraceNote", kind: "acciaccatura", targetEventId: "e_s1" },
+    });
+
+    // Y applies 3:2 triplet with origin "grace-tuplet"
+    const tup = session.applyAction({ type: "ApplyTuplet", actualNotes: 3, normalNotes: 2 });
+    expect(tup.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "grace-tuplet",
+      command: { type: "ApplyTuplet", eventId: "e_s1", actualNotes: 3, normalNotes: 2 },
+    });
+
+    // Clicking a grace note preserves cursor.eventId
+    const scoreWithGrace: ScoreDTO = {
+      ...score,
+      parts: score.parts.map((p, idx) =>
+        idx !== 0
+          ? p
+          : {
+              ...p,
+              staves: p.staves.map((st) => ({
+                ...st,
+                measures: st.measures.map((m) => ({
+                  ...m,
+                  voices: m.voices.map((v) => ({
+                    ...v,
+                    events: [
+                      {
+                        eventId: "e_g1",
+                        kind: "note" as const,
+                        duration: { num: 0, den: 1 },
+                        pitch: { step: "A" as const, alter: 0, octave: 4 },
+                        grace: { kind: "acciaccatura" as const, displayDuration: { num: 1, den: 8 } },
+                      },
+                      ...v.events,
+                    ],
+                  })),
+                })),
+              })),
+            },
+      ),
+    };
+    session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "grace-tuplet",
+      score: scoreWithGrace,
+      history: { ...CLEAN_HIST, revision: 2, isDirty: true },
+      diagnostics: [],
+      createdEventId: "e_g1",
+    });
+    expect(session.snapshot().cursor.eventId).toBe("e_g1");
+
+    const okSlash = session.applyAction({ type: "ToggleGraceSlash" });
+    expect(okSlash.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "grace-tuplet",
+      command: { type: "ToggleGraceSlash", eventId: "e_g1" },
+    });
+  });
 });

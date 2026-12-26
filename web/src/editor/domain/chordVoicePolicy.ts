@@ -290,7 +290,14 @@ export class ChordVoicePolicy {
   }
 
   public static buildChordTieCommands(fromLoc: LocatedEvent, toLoc: LocatedEvent): Command | null {
-    if (fromLoc.event.kind === "rest" || toLoc.event.kind === "rest") return null;
+    if (
+      fromLoc.event.kind === "rest" ||
+      toLoc.event.kind === "rest" ||
+      fromLoc.event.grace !== undefined ||
+      toLoc.event.grace !== undefined
+    ) {
+      return null;
+    }
     if (fromLoc.event.kind === "note" && toLoc.event.kind === "note") {
       return {
         type: "AddSpan",
@@ -405,7 +412,7 @@ export class ChordVoicePolicy {
   }
 
   public static reconcileAfterDispatch(
-    origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load",
+    origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet",
     prevScore: ScoreDTO | null,
     nextScore: ScoreDTO,
     cursor: CursorPosition,

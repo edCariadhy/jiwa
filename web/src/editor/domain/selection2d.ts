@@ -5,7 +5,7 @@ import type {
   VoiceSlot,
 } from "../../contracts";
 import { Rational } from "../../contracts";
-import { CursorPosition, type LocatedEvent } from "./cursor";
+import { CursorPosition, getMeasureCapacity, type LocatedEvent } from "./cursor";
 
 export type SelectionKind = "event" | "vertical-slice" | "voice-phrase" | "region-block";
 
@@ -31,6 +31,8 @@ export class Selection2D {
   public readonly endOffset: Rational;
   public readonly voiceSlot: VoiceSlot;
   public readonly primaryEventId: string | null;
+  public readonly startEventId: string | null;
+  public readonly endEventId: string | null;
 
   private constructor(params: {
     kind: SelectionKind;
@@ -42,6 +44,8 @@ export class Selection2D {
     endOffset: Rational;
     voiceSlot: VoiceSlot;
     primaryEventId: string | null;
+    startEventId?: string | null;
+    endEventId?: string | null;
   }) {
     this.kind = params.kind;
     this.anchorStaffIdx = params.anchorStaffIdx;
@@ -52,6 +56,8 @@ export class Selection2D {
     this.endOffset = params.endOffset;
     this.voiceSlot = params.voiceSlot;
     this.primaryEventId = params.primaryEventId;
+    this.startEventId = params.startEventId ?? null;
+    this.endEventId = params.endEventId ?? null;
   }
 
   public static single(score: ScoreDTO, eventId: string): Selection2D | null {
@@ -70,6 +76,8 @@ export class Selection2D {
       endOffset: endOff,
       voiceSlot: loc.voiceSlot,
       primaryEventId: eventId,
+      startEventId: eventId,
+      endEventId: eventId,
     });
   }
 
@@ -87,7 +95,10 @@ export class Selection2D {
     const maxS = vocalIndices[vocalIndices.length - 1] ?? 0;
     const mIdx = Math.max(0, score.measureMap.findIndex((m) => m.measureId === measureId));
     const firstEv = CursorPosition.flattenEvents(score, staves[minS]?.staffId, 0).find(
-      (e) => e.measureIndex === mIdx && e.offset.equals(offset),
+      (e) =>
+        e.measureIndex === mIdx &&
+        e.offset.equals(offset) &&
+        (e.event.kind === "rest" || e.event.grace === undefined),
     );
     const dur = firstEv ? Rational.fromFraction(firstEv.event.duration) : Rational.QUARTER;
     return new Selection2D({
@@ -129,6 +140,8 @@ export class Selection2D {
       endOffset: last.offset.add(Rational.fromFraction(last.event.duration)),
       voiceSlot,
       primaryEventId: first.event.eventId,
+      startEventId: first.event.eventId,
+      endEventId: last.event.eventId,
     });
   }
 
@@ -142,7 +155,9 @@ export class Selection2D {
     const maxS = Math.max(staffIndices[0], staffIndices[1]);
     const startBeforeEnd =
       startLoc.measureIndex < endLoc.measureIndex ||
-      (startLoc.measureIndex === endLoc.measureIndex && startLoc.offset.lte(endLoc.offset));
+      (startLoc.measureIndex === endLoc.measureIndex &&
+        (startLoc.offset.lt(endLoc.offset) ||
+          (startLoc.offset.equals(endLoc.offset) && startLoc.eventIndex <= endLoc.eventIndex)));
     const first = startBeforeEnd ? startLoc : endLoc;
     const last = startBeforeEnd ? endLoc : startLoc;
     return new Selection2D({
@@ -155,6 +170,8 @@ export class Selection2D {
       endOffset: last.offset.add(Rational.fromFraction(last.event.duration)),
       voiceSlot: first.voiceSlot,
       primaryEventId: first.event.eventId,
+      startEventId: first.event.eventId,
+      endEventId: last.event.eventId,
     });
   }
 
@@ -164,14 +181,20 @@ export class Selection2D {
     if (!anchorStaff) return this;
     const events = CursorPosition.flattenEvents(score, anchorStaff.staffId, this.voiceSlot);
     if (events.length === 0) return this;
-    const endIdx = events.findIndex(
-      (e) =>
-        e.measureIndex === this.endMeasureIdx &&
-        e.offset.add(Rational.fromFraction(e.event.duration)).equals(this.endOffset),
-    );
-    const startIdx = events.findIndex(
-      (e) => e.measureIndex === this.startMeasureIdx && e.offset.equals(this.startOffset),
-    );
+    const endIdx =
+      this.endEventId !== null
+        ? events.findIndex((e) => e.event.eventId === this.endEventId)
+        : events.findIndex(
+            (e) =>
+              e.measureIndex === this.endMeasureIdx &&
+              e.offset.add(Rational.fromFraction(e.event.duration)).equals(this.endOffset),
+          );
+    const startIdx =
+      this.startEventId !== null
+        ? events.findIndex((e) => e.event.eventId === this.startEventId)
+        : events.findIndex(
+            (e) => e.measureIndex === this.startMeasureIdx && e.offset.equals(this.startOffset),
+          );
     if (delta > 0) {
       const next = events[Math.min(events.length - 1, (endIdx >= 0 ? endIdx : 0) + 1)];
       if (!next) return this;
@@ -180,6 +203,7 @@ export class Selection2D {
         kind: this.anchorStaffIdx === this.extentStaffIdx ? "voice-phrase" : "region-block",
         endMeasureIdx: next.measureIndex,
         endOffset: next.offset.add(Rational.fromFraction(next.event.duration)),
+        endEventId: next.event.eventId,
       });
     }
     const prev = events[Math.max(0, (startIdx >= 0 ? startIdx : 0) - 1)];
@@ -189,6 +213,7 @@ export class Selection2D {
       kind: this.anchorStaffIdx === this.extentStaffIdx ? "voice-phrase" : "region-block",
       startMeasureIdx: prev.measureIndex,
       startOffset: prev.offset,
+      startEventId: prev.event.eventId,
     });
   }
 
@@ -206,9 +231,24 @@ export class Selection2D {
   }
 
   public resolveLocatedEvents(score: ScoreDTO): readonly LocatedEvent[] {
+    if (this.kind === "event" && this.primaryEventId !== null) {
+      const loc = CursorPosition.findEventById(score, this.primaryEventId);
+      return loc ? [loc] : [];
+    }
     const staves = CursorPosition.listStaves(score);
     const minS = Math.min(this.anchorStaffIdx, this.extentStaffIdx);
     const maxS = Math.max(this.anchorStaffIdx, this.extentStaffIdx);
+    if (minS === maxS && this.startEventId !== null && this.endEventId !== null) {
+      const st = staves[minS];
+      if (st) {
+        const evs = CursorPosition.flattenEvents(score, st.staffId, this.voiceSlot);
+        const i0 = evs.findIndex((e) => e.event.eventId === this.startEventId);
+        const i1 = evs.findIndex((e) => e.event.eventId === this.endEventId);
+        if (i0 >= 0 && i1 >= 0) {
+          return evs.slice(Math.min(i0, i1), Math.max(i0, i1) + 1);
+        }
+      }
+    }
     const out: LocatedEvent[] = [];
     for (let s = minS; s <= maxS; s++) {
       const st = staves[s];
@@ -216,6 +256,18 @@ export class Selection2D {
       const evs = CursorPosition.flattenEvents(score, st.staffId, this.voiceSlot);
       for (const item of evs) {
         if (item.measureIndex < this.startMeasureIdx || item.measureIndex > this.endMeasureIdx) {
+          continue;
+        }
+        if (item.event.duration.num === 0) {
+          if (this.kind === "vertical-slice") continue;
+          const afterStart =
+            item.measureIndex > this.startMeasureIdx || item.offset.gte(this.startOffset);
+          const beforeEnd =
+            item.measureIndex < this.endMeasureIdx ||
+            item.offset.lt(this.endOffset) ||
+            (item.offset.equals(this.endOffset) &&
+              item.offset.equals(getMeasureCapacity(score, item.measureIndex)));
+          if (afterStart && beforeEnd) out.push(item);
           continue;
         }
         const evEnd = item.offset.add(Rational.fromFraction(item.event.duration));
@@ -237,6 +289,7 @@ export class Selection2D {
       (e) =>
         VOCAL_ROLES.has(e.partRole) &&
         e.event.kind === "note" &&
+        e.event.grace === undefined &&
         !tiedIds.has(e.event.eventId),
     );
     const first = events[0];

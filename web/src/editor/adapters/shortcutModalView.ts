@@ -12,6 +12,8 @@ const SHORTCUTS: readonly [string, string][] = [
   ["Shift+S / U / Shift+U / Shift+T", "Staccato / Accent / Marcato / Tenuto"],
   ["H", "Toggle Fermata (note, chord, or rest)"],
   ["Shift+R / O / Shift+O", "Trill / Turn / Mordent"],
+  ["/ / P / Shift+N", "Insert Acciaccatura / Appoggiatura / Toggle Grace Slash"],
+  ["Y / Shift+Y", "Apply Triplet (3:2) / Remove Tuplet"],
   ["I / Shift+I", "Invert voicing up / down (Soprano locked)"],
   ["[ / ]", "Close / Open Drop-2 spread"],
   ["Shift+P", "Toggle Bass Pedal Lock"],

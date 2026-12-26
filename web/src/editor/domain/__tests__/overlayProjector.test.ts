@@ -237,4 +237,69 @@ describe("OverlayProjector & SpatialHitTestIndex", () => {
     expect(index.hitTestStaff(0, 120, 140)?.staffId).toBe("s_a");
     expect(index.selectEventsInRect(0, { x: 95, y: 35, width: 30, height: 40 }).map((e) => e.eventId)).toEqual(["e_s1"]);
   });
+
+  it("F-12B/F-12N1: skips soprano grace notes in OverlayProjector.projectShadowRhythm (no duplicate stems)", () => {
+    const base = makeScore();
+    const scoreWithGrace: ScoreDTO = {
+      ...base,
+      parts: base.parts.map((p) =>
+        p.role !== "soprano"
+          ? p
+          : {
+              ...p,
+              staves: p.staves.map((st) => ({
+                ...st,
+                measures: st.measures.map((m) => ({
+                  ...m,
+                  voices: m.voices.map((v) => ({
+                    ...v,
+                    events: [
+                      {
+                        eventId: "e_g1",
+                        kind: "note" as const,
+                        duration: { num: 0, den: 1 },
+                        pitch: { step: "D" as const, alter: 0, octave: 5 },
+                        grace: { kind: "acciaccatura" as const, displayDuration: { num: 1, den: 8 } },
+                      },
+                      ...v.events,
+                    ],
+                  })),
+                })),
+              })),
+            },
+      ),
+    };
+    const baseRendered = makeRendered();
+    const renderedWithGrace: RenderedScore = {
+      ...baseRendered,
+      events: new Map([
+        ...baseRendered.events,
+        [
+          "e_g1",
+          {
+            eventId: "e_g1",
+            partId: "p_s",
+            staffId: "s_s",
+            voiceId: "v_s1",
+            measureId: "m1",
+            staffN: 1,
+            layerN: 1,
+            pageIndex: 0,
+            systemIndex: 0,
+            bbox: { x: 82, y: 40, width: 14, height: 24 },
+            anchorX: 89,
+            noteheadCenterY: 50,
+            staffTop: 40,
+            staffBottom: 80,
+          },
+        ],
+      ]),
+    };
+
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: scoreWithGrace, history: HIST, diagnostics: [] });
+    session.applyAction({ type: "StepStaff", delta: 1 });
+    const model = OverlayProjector.project(session.snapshot(), renderedWithGrace, null)[0]!;
+    expect(model.shadowStems.map((s) => s.x)).toEqual([110, 90]);
+  });
 });

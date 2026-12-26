@@ -211,4 +211,22 @@ describe("EditorShell Integration (EUI-8)", () => {
 
     shell.dispose();
   });
+
+  it("F-12A/F-12N3: forwards grace/tuplet commands through EditorShell with origin 'grace-tuplet'", async () => {
+    const root = document.createElement("div");
+    const { shell, core } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    shell.dispatch({ type: "InsertGraceNote", kind: "acciaccatura" });
+    shell.dispatch({ type: "ApplyTuplet", actualNotes: 3, normalNotes: 2 });
+    // Shift+N on non-grace rest politely rejects without dispatching
+    shell.dispatch({ type: "ToggleGraceSlash" });
+
+    expect(core.dispatched.some((c) => c.type === "InsertGraceNote")).toBe(true);
+    expect(core.dispatched.some((c) => c.type === "ApplyTuplet")).toBe(true);
+    expect(core.dispatched.some((c) => c.type === "ToggleGraceSlash")).toBe(false);
+
+    shell.dispose();
+  });
 });

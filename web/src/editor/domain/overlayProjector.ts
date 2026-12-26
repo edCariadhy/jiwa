@@ -280,6 +280,7 @@ export class OverlayProjector {
 
     let offset = Rational.ZERO;
     for (const ev of sopEvents) {
+      if (ev.kind !== "rest" && ev.grace !== undefined) continue;
       const stem = stems.find((s) => s.offset.equals(offset));
       if (stem) {
         const sopHit = rendered.events.get(ev.eventId);

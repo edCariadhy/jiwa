@@ -220,6 +220,16 @@ export class KeyIntentPolicy {
     if (upper === "P" && ev.shiftKey) return { type: "TogglePedalLock" };
     if (upper === "M" && ev.shiftKey) return { type: "ToggleArrangeStaffMute" };
 
+    // Grace Notes & Tuplets (collision-free Arrange shortcuts: /, P, Shift+N, Y, Shift+Y)
+    if (ev.key === "/" && !ev.shiftKey) return { type: "InsertGraceNote", kind: "acciaccatura" };
+    if (upper === "P" && !ev.shiftKey) return { type: "InsertGraceNote", kind: "appoggiatura" };
+    if (upper === "N" && ev.shiftKey) return { type: "ToggleGraceSlash" };
+    if (upper === "Y") {
+      return ev.shiftKey
+        ? { type: "RemoveTuplet" }
+        : { type: "ApplyTuplet", actualNotes: 3, normalNotes: 2 };
+    }
+
     // Accidentals & Delete
     if (ev.key === "=" || ev.key === "+") return { type: "SetAccidental", alter: 1 };
     if (ev.key === "-") return { type: "SetAccidental", alter: -1 };

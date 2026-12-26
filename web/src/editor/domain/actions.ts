@@ -9,6 +9,7 @@ import type {
   EnsemblePreset,
   FermataKind,
   Fraction,
+  GraceKind,
   HistoryMeta,
   LintDiagnostic,
   LoopBracket,
@@ -101,6 +102,10 @@ export type EditorAction =
   | { readonly type: "ToggleArticulation"; readonly articulation: ArticulationKind }
   | { readonly type: "ToggleFermata"; readonly fermata?: FermataKind }
   | { readonly type: "ToggleOrnament"; readonly ornament: OrnamentKind }
+  | { readonly type: "InsertGraceNote"; readonly kind: GraceKind }
+  | { readonly type: "ToggleGraceSlash" }
+  | { readonly type: "ApplyTuplet"; readonly actualNotes: number; readonly normalNotes: number }
+  | { readonly type: "RemoveTuplet" }
   | { readonly type: "AddDynamic"; readonly level: DynamicLevel }
   | { readonly type: "AddHairpin"; readonly direction: "cresc" | "dim" }
   | { readonly type: "ApplyVoicing"; readonly kind: VoicingTransformKind }
@@ -161,7 +166,7 @@ export type EditorAction =
   | { readonly type: "DispatchCommandDirect"; readonly command: Command }
   | {
       readonly type: "DispatchSucceeded";
-      readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load";
+      readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet";
       readonly score: ScoreDTO;
       readonly history: HistoryMeta;
       readonly diagnostics: readonly LintDiagnostic[];

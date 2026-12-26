@@ -77,6 +77,7 @@ export class CursorPosition {
   public readonly voiceId: string | null;
   public readonly measureId: string | null;
   public readonly offset: Rational | null;
+  public readonly eventId: string | null;
 
   private constructor(
     kind: "slot" | "ghost-end",
@@ -86,6 +87,7 @@ export class CursorPosition {
     voiceId: string | null,
     measureId: string | null,
     offset: Rational | null,
+    eventId: string | null = null,
   ) {
     this.kind = kind;
     this.partId = partId;
@@ -94,6 +96,7 @@ export class CursorPosition {
     this.voiceId = voiceId;
     this.measureId = measureId;
     this.offset = offset;
+    this.eventId = eventId;
   }
 
   public static slot(
@@ -103,8 +106,9 @@ export class CursorPosition {
     voiceId: string,
     measureId: string,
     offset: Rational,
+    eventId: string | null = null,
   ): CursorPosition {
-    return new CursorPosition("slot", partId, staffId, voiceSlot, voiceId, measureId, offset);
+    return new CursorPosition("slot", partId, staffId, voiceSlot, voiceId, measureId, offset, eventId);
   }
 
   public static ghostEnd(
@@ -112,7 +116,7 @@ export class CursorPosition {
     staffId: string | null = null,
     voiceSlot: VoiceSlot = 0,
   ): CursorPosition {
-    return new CursorPosition("ghost-end", partId, staffId, voiceSlot, null, null, null);
+    return new CursorPosition("ghost-end", partId, staffId, voiceSlot, null, null, null, null);
   }
 
   public static listStaves(score: ScoreDTO): readonly StaffDescriptor[] {
@@ -365,9 +369,12 @@ export class CursorPosition {
   public resolveEventAt(score: ScoreDTO): LocatedEvent | null {
     if (this.kind !== "slot" || !this.measureId || !this.staffId || !this.offset) return null;
     const all = CursorPosition.flattenEvents(score, this.staffId, this.voiceSlot);
-    return (
-      all.find((e) => e.measureId === this.measureId && e.offset.equals(this.offset!)) ?? null
-    );
+    if (this.eventId !== null) {
+      const exact = all.find((e) => e.event.eventId === this.eventId);
+      if (exact) return exact;
+    }
+    const atOffset = all.filter((e) => e.measureId === this.measureId && e.offset.equals(this.offset!));
+    return atOffset.find((e) => e.event.kind === "rest" || e.event.grace === undefined) ?? atOffset[0] ?? null;
   }
 
   public toggleVoiceSlot(score: ScoreDTO): CursorPosition {
@@ -419,6 +426,14 @@ export class CursorPosition {
     let mIdx = targetStaff.measures.findIndex((m) => m.measureId === measureId);
     if (mIdx < 0) return CursorPosition.ghostEnd(targetStaff.partId, targetStaff.staffId, this.voiceSlot);
 
+    if (duration.isZero()) {
+      const measure = targetStaff.measures[mIdx]!;
+      const useSlot = measure.voices[this.voiceSlot] ? this.voiceSlot : 0;
+      const voice = measure.voices[useSlot];
+      if (!voice) return CursorPosition.ghostEnd(targetStaff.partId, targetStaff.staffId, this.voiceSlot);
+      return CursorPosition.slot(targetStaff.partId, targetStaff.staffId, useSlot, voice.voiceId, measure.measureId, offset);
+    }
+
     let remainingOffset = offset.add(duration);
     while (mIdx < targetStaff.measures.length) {
       const cap = getMeasureCapacity(score, mIdx);
@@ -452,6 +467,7 @@ export class CursorPosition {
       this.voiceSlot === other.voiceSlot &&
       this.measureId === other.measureId &&
       this.voiceId === other.voiceId &&
+      this.eventId === other.eventId &&
       this.offset !== null &&
       other.offset !== null &&
       this.offset.equals(other.offset)

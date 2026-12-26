@@ -558,6 +558,80 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       ],
     };
 
+    // Slice 4 Fixture #7: Grace notes (acciaccatura, appoggiatura, Nachschlag), ToggleGraceSlash, ApplyTuplet (3:2), DeleteEvent inside tuplet, RemoveTuplet & Undo/Redo
+    client.newPreset("single-melody");
+    const gBase = client.getScore();
+    const gm0 = gBase.measureMap[0]!.measureId;
+    const gs0 = gBase.parts[0]!.staves[0]!.staffId;
+    const gp0 = gBase.parts[0]!.partId;
+    const gv0 = gBase.parts[0]!.staves[0]!.measures[0]!.voices[0]!.voiceId;
+    expect(
+      client.dispatch({
+        type: "PutEvent",
+        partId: gp0,
+        staffId: gs0,
+        measureId: gm0,
+        voiceId: gv0,
+        offset: { num: 0, den: 1 },
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+      }).ok,
+    ).toBe(true);
+    expect(
+      client.dispatch({
+        type: "PutEvent",
+        partId: gp0,
+        staffId: gs0,
+        measureId: gm0,
+        voiceId: gv0,
+        offset: { num: 1, den: 4 },
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "E", alter: 0, octave: 4 },
+      }).ok,
+    ).toBe(true);
+    const graceSeedNote0 = client.getScore().parts[0]!.staves[0]!.measures[0]!.voices[0]!.events[0]!.eventId;
+    const graceSeedNote1 = client.getScore().parts[0]!.staves[0]!.measures[0]!.voices[0]!.events[1]!.eventId;
+    const accRes = client.dispatch({
+      type: "InsertGraceNote",
+      partId: gp0,
+      staffId: gs0,
+      measureId: gm0,
+      voiceId: gv0,
+      targetEventId: graceSeedNote0,
+      kind: "acciaccatura",
+      displayDuration: { num: 1, den: 8 },
+      pitch: { step: "D", alter: 0, octave: 4 },
+    });
+    expect(accRes.ok).toBe(true);
+    const accEvId = accRes.ok ? (accRes.createdEventId ?? "") : "";
+    const tupRes = client.dispatch({
+      type: "ApplyTuplet",
+      measureId: gm0,
+      voiceId: gv0,
+      eventId: graceSeedNote1,
+      actualNotes: 3,
+      normalNotes: 2,
+    });
+    expect(tupRes.ok).toBe(true);
+    const tupScore = client.getScore();
+    const tupEvents = tupScore.parts[0]!.staves[0]!.measures[0]!.voices[0]!.events;
+    const firstTupletEv = tupEvents.find((e) => e.tuplet !== undefined)!;
+    const tupletGroupId = firstTupletEv.tuplet!.groupId;
+    const graceParityScript: ReplayScript = {
+      initialScore: tupScore,
+      ops: [
+        { op: "dispatch", command: { type: "ToggleGraceSlash", measureId: gm0, voiceId: gv0, eventId: accEvId } },
+        { op: "dispatch", command: { type: "InsertGraceNote", partId: gp0, staffId: gs0, measureId: gm0, voiceId: gv0, targetEventId: graceSeedNote0, kind: "appoggiatura", displayDuration: { num: 1, den: 8 }, pitch: { step: "B", alter: 0, octave: 3 } } },
+        { op: "dispatch", command: { type: "InsertGraceNote", partId: gp0, staffId: gs0, measureId: gm0, voiceId: gv0, kind: "acciaccatura", displayDuration: { num: 1, den: 8 }, pitch: { step: "G", alter: 0, octave: 4 } } },
+        { op: "dispatch", command: { type: "DeleteEvent", measureId: gm0, voiceId: gv0, eventId: firstTupletEv.eventId } },
+        { op: "dispatch", command: { type: "RemoveTuplet", measureId: gm0, voiceId: gv0, groupId: tupletGroupId } },
+        { op: "undo" },
+        { op: "redo" },
+      ],
+    };
+
     for (const [name, script] of [
       ["Epic 1 C-Major Scale", { initialScore: base, ops: ep1CMajorOps } satisfies ReplayScript],
       ["Epic 2 Fixture #1 (Abide With Me SATB)", abideScript],
@@ -566,6 +640,7 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       ["Epic 2 Fixture #4 (MusicXML & Rehearsal Link)", musicXmlLinkScript],
       ["Epic 3 Fixture #5 (Chords, 4-Voice & Partial Tie)", chordParityScript],
       ["Slice 3 Fixture #6 (Articulations, Fermatas & Ornaments)", exprParityScript],
+      ["Slice 4 Fixture #7 (Grace Notes & Tuplets)", graceParityScript],
     ] as const) {
       const cliOut = runReplayViaCli(cliBin, script);
       const wasmOut = runReplayViaWasm(client, script);
@@ -725,6 +800,9 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       "chamber/mozart-k155-mvt1.mxl",
       "keyboard-vocal/joplin-maple-leaf-rag.mxl",
       "ensemble/weber-concertino-clarinet.mxl",
+      "ensemble/handel-lascia-chio-pianga.mxl",
+      "keyboard-vocal/schumann-dichterliebe-no2.xml",
+      "chamber/haydn-op74no1-mvt3.mxl",
     ] as const) {
       const mxlPath = path.join(CORPUS_DIR, relPath);
       const cliOut = runMxlImportViaCli(cliBin, mxlPath);
@@ -738,6 +816,8 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       for (const w of wasmRes.warnings ?? []) {
         expect(w.code, `${relPath} forbidden warning`).not.toBe("WarnChordTruncated");
         expect(w.code, `${relPath} forbidden warning`).not.toBe("WarnExtraVoiceDropped");
+        const wText = `${w.code} ${w.element} ${w.message}`;
+        expect(wText, `${relPath} forbidden grace/tuplet warning`).not.toMatch(/grace|tuplet|time-modification/i);
         if (relPath === "choral/bach-bwv10.7.mxl" || relPath === "ensemble/weber-concertino-clarinet.mxl") {
           expect(w.element, `${relPath} forbidden expression warning`).not.toMatch(/articulation|fermata|ornament/i);
         }

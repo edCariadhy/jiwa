@@ -22,7 +22,7 @@ export type EditorEffect =
   | { readonly type: "SaveJson" }
   | { readonly type: "ExportMusicXml" }
   | { readonly type: "EncodeAndCopyRehearsalLink"; readonly params: RehearsalLinkParams }
-  | { readonly type: "DispatchCommand"; readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "preset"; readonly command: Command }
+  | { readonly type: "DispatchCommand"; readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "preset" | "grace-tuplet"; readonly command: Command }
   | { readonly type: "DispatchDslStrip"; readonly request: DslStripRequest; readonly advanceBar: boolean }
   | { readonly type: "UndoCommand" }
   | { readonly type: "RedoCommand" }

@@ -191,4 +191,44 @@ describe("KeyIntentPolicy (4-scope collision-free keymap)", () => {
     expect(KeyIntentPolicy.resolve(key("u"), dslCtx)).toBeNull();
     expect(KeyIntentPolicy.resolve(key("h"), REHEARSE_CANVAS)).toMatchObject({ type: "RejectedInRehearse" });
   });
+
+  it("F-12A/F-12N4: maps collision-free grace/tuplet shortcuts (/, P, Shift+N, Y, Shift+Y)", () => {
+    expect(KeyIntentPolicy.resolve(key("/"), ARRANGE_CANVAS)).toEqual({
+      type: "InsertGraceNote",
+      kind: "acciaccatura",
+    });
+    expect(KeyIntentPolicy.resolve(key("p"), ARRANGE_CANVAS)).toEqual({
+      type: "InsertGraceNote",
+      kind: "appoggiatura",
+    });
+    expect(KeyIntentPolicy.resolve(key("N", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleGraceSlash",
+    });
+    expect(KeyIntentPolicy.resolve(key("y"), ARRANGE_CANVAS)).toEqual({
+      type: "ApplyTuplet",
+      actualNotes: 3,
+      normalNotes: 2,
+    });
+    expect(KeyIntentPolicy.resolve(key("Y", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "RemoveTuplet",
+    });
+
+    // Preserved bindings: ?, Shift+P, N, Cmd/Ctrl+Y, Alt+*
+    expect(KeyIntentPolicy.resolve(key("?", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleShortcutModal",
+    });
+    expect(KeyIntentPolicy.resolve(key("P", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "TogglePedalLock",
+    });
+    expect(KeyIntentPolicy.resolve(key("n"), ARRANGE_CANVAS)).toEqual({ type: "EnterNoteEntry" });
+    expect(KeyIntentPolicy.resolve(key("y", { ctrlKey: true }), ARRANGE_CANVAS)).toEqual({ type: "Redo" });
+    expect(KeyIntentPolicy.resolve(key("/", { altKey: true }), ARRANGE_CANVAS)).toBeNull();
+
+    // Non-Canvas isolation & Rehearse rejection
+    const dslCtx: KeyIntentContext = { ...ARRANGE_CANVAS, focusScope: "MiniDslStrip" };
+    expect(KeyIntentPolicy.resolve(key("/"), dslCtx)).toBeNull();
+    expect(KeyIntentPolicy.resolve(key("y"), dslCtx)).toBeNull();
+    expect(KeyIntentPolicy.resolve(key("/"), REHEARSE_CANVAS)).toMatchObject({ type: "RejectedInRehearse" });
+    expect(KeyIntentPolicy.resolve(key("y"), REHEARSE_CANVAS)).toMatchObject({ type: "RejectedInRehearse" });
+  });
 });

@@ -136,6 +136,10 @@ function acceptsEvent(ev: EventDTO, allowRest: boolean): boolean {
   return allowRest || pitchedSpec.isSatisfiedBy(ev);
 }
 
+function acceptsFermata(ev: EventDTO): boolean {
+  return ev.kind === "rest" || ev.grace === undefined;
+}
+
 /**
  * Pure Deep Module Strategy governing expression target resolution,
  * single-vs-batch command synthesis, HUD event selection, and polite rejections.
@@ -153,6 +157,13 @@ export class ExpressionPolicy {
         .resolveLocatedEvents(score)
         .filter((loc) => acceptsEvent(loc.event, allowRest));
       return ExpressionTargetSet.of(matched);
+    }
+
+    if (cursor.eventId !== null) {
+      const exact = CursorPosition.findEventById(score, cursor.eventId);
+      if (exact && acceptsEvent(exact.event, allowRest)) {
+        return ExpressionTargetSet.of([exact]);
+      }
     }
 
     if (lastEnteredEventId !== null) {
@@ -280,12 +291,15 @@ export class ExpressionPolicy {
     selection: Selection2D | null,
     lastEnteredEventId: string | null,
   ): Command | null {
-    const targets = ExpressionPolicy.resolveTargets(
+    const rawTargets = ExpressionPolicy.resolveTargets(
       score,
       cursor,
       selection,
       lastEnteredEventId,
       true,
+    );
+    const targets = ExpressionTargetSet.of(
+      rawTargets.events().filter((loc) => acceptsFermata(loc.event)),
     );
     if (targets.isEmpty()) return null;
 

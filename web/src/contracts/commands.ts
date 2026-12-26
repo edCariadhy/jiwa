@@ -5,6 +5,7 @@ import type {
   EnsemblePreset,
   FermataKind,
   Fraction,
+  GraceKind,
   HairpinDirection,
   KeySignature,
   LyricDTO,
@@ -13,6 +14,7 @@ import type {
   Pitch,
   PitchStep,
   TimeSignature,
+  TupletShowNumber,
   VoiceSlot,
 } from "./score";
 
@@ -207,4 +209,39 @@ export type Command =
       readonly voiceId: string;
       readonly eventId: string;
       readonly ornament: OrnamentKind;
+    }
+  | {
+      readonly type: "InsertGraceNote";
+      readonly partId?: string;
+      readonly staffId?: string;
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly targetEventId?: string;
+      readonly kind: GraceKind;
+      readonly displayDuration?: Fraction;
+      readonly pitch?: Pitch;
+      readonly pitchInput?: PitchInput;
+    }
+  | {
+      readonly type: "ToggleGraceSlash";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+    }
+  | {
+      readonly type: "ApplyTuplet";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId?: string;
+      readonly eventIds?: readonly string[];
+      readonly actualNotes: number;
+      readonly normalNotes: number;
+      readonly bracket?: boolean;
+      readonly showNumber?: TupletShowNumber;
+    }
+  | {
+      readonly type: "RemoveTuplet";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly groupId: string;
     };

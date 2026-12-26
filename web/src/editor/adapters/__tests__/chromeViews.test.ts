@@ -323,4 +323,95 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(hud.root.textContent).not.toContain("stacc");
     expect(hud.root.textContent).not.toContain("fermata");
   });
+
+  it("F-12A/F-12C: exposes all 5 grace/tuplet palette & shortcut entries and renders grace/tuplet Micro-HUD badges", () => {
+    const dispatch = vi.fn();
+    const header = new ChromeHeaderView({ dispatch, focusCanvas: vi.fn() });
+    expect(header.root.querySelectorAll(".jiwa-header-control").length).toBeLessThanOrEqual(6);
+
+    const palette = new CommandPaletteView(dispatch);
+    palette.focus();
+    const expectedLabels = [
+      "Insert Acciaccatura (Slashed Grace)",
+      "Insert Appoggiatura (Unslashed Grace)",
+      "Toggle Grace Slash",
+      "Apply Triplet (3:2)",
+      "Remove Tuplet",
+    ];
+    for (const label of expectedLabels) {
+      expect(palette.root.textContent).toContain(label);
+    }
+    const tripletBtn = Array.from(palette.root.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Apply Triplet (3:2)"),
+    ) as HTMLButtonElement;
+    tripletBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "ApplyTuplet", actualNotes: 3, normalNotes: 2 });
+
+    const shortcuts = new ShortcutModalView(dispatch);
+    expect(shortcuts.root.textContent).toContain("/ / P / Shift+N");
+    expect(shortcuts.root.textContent).toContain("Y / Shift+Y");
+
+    const hud = new CursorMicroHudView();
+    const score: ScoreDTO = {
+      ...makeScore(),
+      parts: [
+        {
+          ...makeScore().parts[0]!,
+          staves: [
+            {
+              staffId: "s_s",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m1",
+                  voices: [
+                    {
+                      voiceId: "v_s1",
+                      events: [
+                        {
+                          eventId: "e_acc",
+                          kind: "note",
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "D", alter: 0, octave: 4 },
+                          grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+                        },
+                        {
+                          eventId: "e_app",
+                          kind: "note",
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "E", alter: 0, octave: 4 },
+                          grace: { kind: "appoggiatura", displayDuration: { num: 1, den: 8 } },
+                        },
+                        {
+                          eventId: "e_tup",
+                          kind: "note",
+                          duration: { num: 1, den: 12 },
+                          pitch: { step: "C", alter: 0, octave: 4 },
+                          tuplet: { groupId: "t1", actualNotes: 3, normalNotes: 2, writtenDuration: { num: 1, den: 8 } },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score, history: HIST, diagnostics: [] });
+
+    session.applyAction({ type: "PointerClickEvent", eventId: "e_acc" });
+    hud.render(session.snapshot());
+    expect(hud.root.textContent).toContain("grace:acc");
+
+    session.applyAction({ type: "PointerClickEvent", eventId: "e_app" });
+    hud.render(session.snapshot());
+    expect(hud.root.textContent).toContain("grace:unacc");
+
+    session.applyAction({ type: "PointerClickEvent", eventId: "e_tup" });
+    hud.render(session.snapshot());
+    expect(hud.root.textContent).toContain("tuplet 3:2");
+  });
 });
