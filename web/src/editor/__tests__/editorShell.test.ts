@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 import { EditorShell } from "../adapters/editorShell";
+import { ImportFileRejectedError, MUSICXML_FILE_ACCEPT } from "../domain/importFilePolicy";
 import { FakeEngraver, FakeFiles, FakePlayback, FakeScoreCore, FakeUi } from "./fakes";
 
 function createShell(opts: { initialHash?: string; initialPreset?: "satb-choir" } = {}) {
@@ -107,6 +108,72 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(shell.snapshot().score?.parts).toHaveLength(4);
     const sopranoEvents = shell.snapshot().score?.parts[0]?.staves[0]?.measures[0]?.voices[0]?.events ?? [];
     expect(sopranoEvents.some((ev) => ev.kind === "note")).toBe(true);
+
+    shell.dispose();
+  });
+
+  it("wires raw binary .mxl import to core and separates warning banner from error banner", async () => {
+    const root = document.createElement("div");
+    const { shell, core, files } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    const mxlBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00]);
+    core.importWarnings = [{ code: "WarnUnclosedSpan", measureNumber: 1, element: "dynamic", message: "Deferred dynamic" }];
+    files.nextPick = { name: "mozart.mxl", size: mxlBytes.byteLength, bytes: mxlBytes };
+
+    shell.dispatch({ type: "ImportMusicXmlRequested" });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(files.lastPickAccept).toBe(MUSICXML_FILE_ACCEPT);
+    expect(core.lastImportInput).toBeInstanceOf(Uint8Array);
+    expect(Array.from(core.lastImportInput as Uint8Array)).toEqual([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00]);
+
+    const errBanner = root.querySelector('[data-testid="import-error-banner"]') as HTMLElement;
+    const warnBanner = root.querySelector('[data-testid="import-warning-banner"]') as HTMLElement;
+    expect(errBanner.hidden).toBe(true);
+    expect(warnBanner.hidden).toBe(false);
+    expect(warnBanner.textContent).toContain("Deferred dynamic");
+
+    shell.dispose();
+  });
+
+  it("routes picker rejection, invalid UTF-8 JSON (FX-8.7), and engraver errors (FX-9.8) into errorBanner without score loss", async () => {
+    const root = document.createElement("div");
+    const { shell, engraver, files } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    const initialScore = shell.snapshot().score;
+
+    // Picker rejection
+    files.nextPickError = new ImportFileRejectedError({
+      code: "ErrUnsupportedMusicXML",
+      message: "Cannot import empty file.",
+    });
+    shell.dispatch({ type: "ImportMusicXmlRequested" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(shell.snapshot().errorBanner).toBe("Cannot import empty file.");
+    expect(shell.snapshot().score).toBe(initialScore);
+
+    // Invalid UTF-8 bytes in PickAndLoadJson (FX-8.7)
+    files.nextPick = { name: "bad.jiwa.json", size: 2, bytes: new Uint8Array([0xff, 0xfe]) };
+    shell.dispatch({ type: "OpenJsonRequested" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(shell.snapshot().errorBanner).toBeTruthy();
+    expect(shell.snapshot().score).toBe(initialScore);
+
+    // Engraver throw caught in executeRender (FX-9.8)
+    engraver.throwOnRender = new Error("Verovio boom");
+    shell.dispatch({ type: "SetLayoutMode", layoutMode: "paginated" });
+    shell.flushPendingRender();
+    const errBanner = root.querySelector('[data-testid="import-error-banner"]') as HTMLElement;
+    expect(errBanner.hidden).toBe(false);
+    expect(errBanner.textContent).toContain("Verovio boom");
+    expect(shell.snapshot().score).toBe(initialScore);
 
     shell.dispose();
   });

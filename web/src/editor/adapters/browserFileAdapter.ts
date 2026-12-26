@@ -1,4 +1,5 @@
-import type { BrowserFilePort } from "../domain/ports";
+import { ImportFilePolicy, ImportFileRejectedError } from "../domain/importFilePolicy";
+import type { BrowserFilePort, PickedBinaryFile } from "../domain/ports";
 
 export class BrowserFileAdapter implements BrowserFilePort {
   private dirtyGuardActive = false;
@@ -26,20 +27,65 @@ export class BrowserFileAdapter implements BrowserFilePort {
     URL.revokeObjectURL(url);
   }
 
-  public pickTextFile(accept: string): Promise<{ readonly name: string; readonly content: string } | null> {
-    return new Promise((resolve) => {
+  public pickBinaryFile(accept: string): Promise<PickedBinaryFile | null> {
+    return new Promise((resolve, reject) => {
       const input = document.createElement("input");
       input.type = "file";
       input.accept = accept;
-      input.addEventListener("change", async () => {
+
+      let settled = false;
+      let focusTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const onWindowFocus = (): void => {
+        if (settled || focusTimer !== null) return;
+        focusTimer = setTimeout(() => {
+          if (settled) return;
+          if (input.files && input.files.length > 0) return;
+          settle(() => resolve(null));
+        }, 300);
+      };
+
+      const onCancel = (): void => {
+        settle(() => resolve(null));
+      };
+
+      const onChange = (): void => {
         const file = input.files?.[0];
         if (!file) {
-          resolve(null);
+          settle(() => resolve(null));
           return;
         }
-        const content = await file.text();
-        resolve({ name: file.name, content });
-      });
+        const verdict = ImportFilePolicy.validateMetadata({ name: file.name, size: file.size });
+        if (!verdict.ok) {
+          settle(() => reject(new ImportFileRejectedError(verdict.error)));
+          return;
+        }
+        void file.arrayBuffer().then(
+          (buf) => settle(() => resolve({ name: file.name, size: file.size, bytes: new Uint8Array(buf) })),
+          (err: unknown) => settle(() => reject(err)),
+        );
+      };
+
+      const settle = (action: () => void): void => {
+        if (settled) return;
+        settled = true;
+        if (focusTimer !== null) {
+          clearTimeout(focusTimer);
+          focusTimer = null;
+        }
+        input.removeEventListener("change", onChange);
+        input.removeEventListener("cancel", onCancel);
+        if (typeof window !== "undefined") {
+          window.removeEventListener("focus", onWindowFocus);
+        }
+        action();
+      };
+
+      input.addEventListener("change", onChange);
+      input.addEventListener("cancel", onCancel);
+      if (typeof window !== "undefined") {
+        window.addEventListener("focus", onWindowFocus);
+      }
       input.click();
     });
   }

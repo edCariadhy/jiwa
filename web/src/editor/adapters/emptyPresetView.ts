@@ -24,7 +24,7 @@ export class EmptyPresetView {
       ["New SATB + Piano", { type: "SelectPreset", preset: "satb-piano" }],
       ["Single Melody", { type: "SelectPreset", preset: "single-melody" }],
       ["Import .jiwa.json", { type: "OpenJsonRequested" }],
-      ["Import .musicxml", { type: "ImportMusicXmlRequested" }],
+      ["Import .musicxml / .mxl", { type: "ImportMusicXmlRequested" }],
       ["Abide With Me (Demo)", { type: "LoadDemoRequested" }],
     ];
     for (const [label, act] of buttons) {
@@ -32,6 +32,7 @@ export class EmptyPresetView {
       b.type = "button";
       b.className = "jiwa-btn";
       b.textContent = label;
+      if (act.type === "ImportMusicXmlRequested") b.dataset.testid = "empty-import-musicxml-btn";
       b.addEventListener("click", () => dispatch(act));
       actions.appendChild(b);
     }

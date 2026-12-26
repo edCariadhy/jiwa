@@ -120,6 +120,7 @@ export type EditorAction =
   | { readonly type: "SubmitDslStrip"; readonly input: string; readonly mode: "auto" | "note" | "lyric"; readonly advanceBar?: boolean }
   | { readonly type: "ToggleShortcutModal" }
   | { readonly type: "DismissError" }
+  | { readonly type: "DismissWarnings" }
   | { readonly type: "TogglePosture" }
   | { readonly type: "SetPosture"; readonly posture: EditorPosture }
   | { readonly type: "ForkToArrange" }

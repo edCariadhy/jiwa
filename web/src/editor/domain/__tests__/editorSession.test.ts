@@ -281,4 +281,83 @@ describe("EditorSession Aggregate Root Reducer", () => {
     expect(saved.state.history.isDirty).toBe(false);
     expect(saved.effects.some((e) => e.type === "SyncUnloadGuard" && !e.isDirty)).toBe(true);
   });
+
+  it("keeps errorBanner and warnings independent across DismissError, DismissWarnings, load, preset, edit, and boot (FX-9.4–FX-9.7)", () => {
+    const session = EditorSessionFactory.createBooting();
+    const score = makeScore();
+    const w1 = { code: "WarnUnclosedSpan" as const, measureNumber: 1, element: "dynamic", message: "Deferred dynamic" };
+    const w2 = { code: "WarnUnclosedSpan" as const, measureNumber: 2, element: "wedge", message: "Unclosed wedge" };
+
+    session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+
+    // Load with warnings clears any prior errorBanner and sets warnings (FX-9.6)
+    session.applyAction({ type: "DispatchFailed", error: { code: "ErrUnsupportedMusicXML", message: "Old error" } });
+    const loaded = session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "load",
+      score,
+      history: CLEAN_HIST,
+      diagnostics: [],
+      warnings: [w1, w2],
+    });
+    expect(loaded.state.errorBanner).toBeNull();
+    expect(loaded.state.warnings).toEqual([w1, w2]);
+
+    // Edit preserves unread import warnings
+    const edited = session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "edit",
+      score,
+      history: { ...CLEAN_HIST, revision: 2, isDirty: true },
+      diagnostics: [],
+      createdEventId: "e_s1",
+    });
+    expect(edited.state.warnings).toEqual([w1, w2]);
+
+    // Both active -> DismissError clears errorBanner & overflowActive while preserving warnings (FX-9.4)
+    session.applyAction({ type: "DispatchFailed", error: { code: "ErrBarOverflow", message: "Bar full" } });
+    expect(session.snapshot().overflowActive).toBe(true);
+    const dismissErr = session.applyAction({ type: "DismissError" });
+    expect(dismissErr.state.errorBanner).toBeNull();
+    expect(dismissErr.state.overflowActive).toBe(false);
+    expect(dismissErr.state.warnings).toEqual([w1, w2]);
+
+    // Both active -> DismissWarnings clears warnings while preserving errorBanner & overflowActive (FX-9.5)
+    session.applyAction({ type: "DispatchFailed", error: { code: "ErrBarOverflow", message: "Bar full again" } });
+    const dismissWarn = session.applyAction({ type: "DismissWarnings" });
+    expect(dismissWarn.state.warnings).toEqual([]);
+    expect(dismissWarn.state.errorBanner).toBe("Bar full again");
+    expect(dismissWarn.state.overflowActive).toBe(true);
+
+    // Preset resets warnings
+    session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "load",
+      score,
+      history: CLEAN_HIST,
+      diagnostics: [],
+      warnings: [w1],
+    });
+    const presetRes = session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "preset",
+      score,
+      history: CLEAN_HIST,
+      diagnostics: [],
+    });
+    expect(presetRes.state.warnings).toEqual([]);
+
+    // BootSucceeded clears stale warnings (FX-9.7)
+    session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "load",
+      score,
+      history: CLEAN_HIST,
+      diagnostics: [],
+      warnings: [w1],
+    });
+    const rebooted = session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+    expect(rebooted.state.errorBanner).toBeNull();
+    expect(rebooted.state.warnings).toEqual([]);
+  });
 });

@@ -1,5 +1,6 @@
 import type { HistoryMeta } from "../../contracts";
 import type { CursorPosition } from "./cursor";
+import { ImportFileDescriptor, type ImportFileMetadata } from "./importFilePolicy";
 import type { Selection2D } from "./selection2d";
 import type { ScoreDTO } from "../../contracts";
 
@@ -135,5 +136,12 @@ export class IsValidCustomMeterSpec extends BaseSpec<{
 export class RequiresDirtyDiscardConfirmSpec extends BaseSpec<HistoryMeta> {
   public isSatisfiedBy(history: HistoryMeta): boolean {
     return history.revision !== history.cleanRevision;
+  }
+}
+
+export class IsValidImportFileSpec extends BaseSpec<ImportFileMetadata> {
+  public isSatisfiedBy(meta: ImportFileMetadata): boolean {
+    if (!Number.isFinite(meta.size) || meta.size <= 0) return false;
+    return meta.size <= ImportFileDescriptor.fromMetadata(meta).maxBytes();
   }
 }

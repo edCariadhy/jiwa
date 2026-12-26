@@ -1,6 +1,6 @@
 {
   "goal_id": "corpus-mxl-ensemble-support",
-  "status": "draft",
+  "status": "active",
   "charter": {
     "goal_id": "corpus-mxl-ensemble-support",
     "title": "Full-stack musical feature \u0026 .mxl/MusicXML corpus support in jiwa (AST, editing commands, engraving, playback, CLI, WASM, Web UI)",
@@ -19,6 +19,10 @@
     ],
     "oracle_cmd": "./scripts/goal-corpus-oracle.sh",
     "verify_cmd": "./scripts/goal-verify.sh",
+    "oracle_scripts": [
+      "scripts/goal-corpus-oracle.sh",
+      "scripts/goal-verify.sh"
+    ],
     "metric_direction": "higher",
     "max_epics": 10,
     "max_no_progress": 2,
@@ -34,15 +38,30 @@
       "max_probe_errors": 3
     }
   },
+  "charter_sha256": "e0c2403e4e747b2e675a105d9f3f24259d94ae60f941f5eead9b6c46f7b8b9c6",
+  "sidecar_pinned": true,
+  "start_commit_sha": "0babba618ada4581e1d4c08a42ddeefe37704ee9",
+  "active_epic_id": "mxl-container-web-import",
   "completed_epics": 0,
   "improved_epics": 0,
   "consecutive_no_progress": 0,
   "consecutive_planner_failures": 0,
   "consecutive_probe_errors": 0,
   "resume_at": "0001-01-01T00:00:00Z",
-  "previous_five_hour_reset_at": "0001-01-01T00:00:00Z",
+  "previous_five_hour_reset_at": "2026-12-26T04:47:43Z",
   "resume_attempts": 0,
+  "last_quota_decision": {
+    "action": "allow",
+    "target_status": "active",
+    "floor_5h": 0.16736196604118891,
+    "time_remaining_ratio": 0.5868098302059445,
+    "reap_policy": "none",
+    "resume_at": "0001-01-01T00:00:00Z",
+    "consecutive_probe_errors": 0,
+    "resume_attempts": 0
+  },
   "reap_policy": "none",
+  "approved_by": "human",
   "created_at": "2026-12-25T19:26:04.619151118Z",
-  "updated_at": "2026-12-25T19:26:04.619151118Z"
+  "updated_at": "2026-12-26T01:51:43.540363132Z"
 }

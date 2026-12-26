@@ -28,12 +28,7 @@ export class ImportErrorBannerView {
   }
 
   public render(snap: EditorSnapshot): void {
-    const msgs: string[] = [];
-    if (snap.errorBanner) msgs.push(snap.errorBanner);
-    if (snap.warnings.length > 0) {
-      msgs.push(`MusicXML warnings (${snap.warnings.length}): ${snap.warnings[0]?.message ?? ""}`);
-    }
-    this.root.hidden = msgs.length === 0;
-    this.textEl.textContent = msgs.join(" | ");
+    this.root.hidden = !snap.errorBanner;
+    this.textEl.textContent = snap.errorBanner ?? "";
   }
 }

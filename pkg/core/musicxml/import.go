@@ -13,34 +13,35 @@ import (
 )
 
 func importMusicXML(raw []byte) (ImportResult, error) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return ImportResult{}, score.NewDomainError(score.ErrUnsupportedMusicXML, "empty MusicXML payload")
-	}
-	if bytes.HasPrefix(raw, []byte("PK\x03\x04")) {
-		return ImportResult{}, score.NewDomainError(score.ErrUnsupportedMusicXML, "compressed .mxl ZIP container is not supported")
+	normalized, err := extractOrNormalizeXML(raw)
+	if err != nil {
+		return ImportResult{}, err
 	}
 
-	dec := xml.NewDecoder(bytes.NewReader(raw))
-	var rootName string
+	dec := newSafeXMLDecoder(bytes.NewReader(normalized))
+	var rootSE xml.StartElement
 	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return ImportResult{}, score.NewDomainError(score.ErrUnsupportedMusicXML, fmt.Sprintf("malformed MusicXML: %v", err))
+		tok, tokErr := dec.Token()
+		if tokErr != nil {
+			return ImportResult{}, score.NewDomainError(score.ErrUnsupportedMusicXML, fmt.Sprintf("malformed MusicXML: %v", tokErr))
+		}
+		if dir, ok := tok.(xml.Directive); ok && hasEntityDirective(dir) {
+			return ImportResult{}, score.NewDomainError(score.ErrUnsupportedMusicXML, "DTD ENTITY declarations are forbidden in MusicXML")
 		}
 		if se, ok := tok.(xml.StartElement); ok {
-			rootName = se.Name.Local
+			rootSE = se
 			break
 		}
 	}
-	if rootName == "score-timewise" {
+	if rootSE.Name.Local == "score-timewise" {
 		return ImportResult{}, score.NewDomainError(score.ErrUnsupportedMusicXML, "score-timewise format is not supported; use score-partwise")
 	}
-	if rootName != "score-partwise" {
-		return ImportResult{}, score.NewDomainError(score.ErrUnsupportedMusicXML, fmt.Sprintf("unsupported MusicXML root <%s>", rootName))
+	if rootSE.Name.Local != "score-partwise" {
+		return ImportResult{}, score.NewDomainError(score.ErrUnsupportedMusicXML, fmt.Sprintf("unsupported MusicXML root <%s>", rootSE.Name.Local))
 	}
 
 	var doc xmlScorePartwise
-	if err := xml.Unmarshal(raw, &doc); err != nil && err != io.EOF {
+	if err := dec.DecodeElement(&doc, &rootSE); err != nil && err != io.EOF {
 		return ImportResult{}, score.NewDomainError(score.ErrUnsupportedMusicXML, fmt.Sprintf("failed to decode score-partwise XML: %v", err))
 	}
 	if len(doc.Parts) == 0 || len(doc.Parts[0].Measures) == 0 {
@@ -86,6 +87,7 @@ func importMusicXML(raw []byte) (ImportResult, error) {
 		s.Parts = append(s.Parts, part)
 	}
 
+	warnings = append(warnings, reconcileImportedSpans(s)...)
 	if err := s.Validate(); err != nil {
 		return ImportResult{}, err
 	}
@@ -149,7 +151,7 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 
 	openTies := make(map[[2]int]score.NodeID)
 	openSlurs := make(map[[3]int]score.NodeID)
-	openWedge := make(map[int]openWedgeEntry)
+	partSpans := newStaffPendingSpans(staffCount)
 
 	for mIdx := 0; mIdx < barCount; mIdx++ {
 		mNum := mIdx + 1
@@ -162,21 +164,20 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 		}
 
 		st := &measureParseState{
-			s:                    s,
-			p:                    &p,
-			pName:                pName,
-			mIdx:                 mIdx,
-			mNum:                 mNum,
-			divisions:            divisions,
-			staffCount:           staffCount,
-			transposeChromatic:   transposeChromatic,
-			cursor:               measure.Fraction{Num: 0, Den: 1},
-			voicesByStaff:        make([][2][]pendingNote, staffCount),
-			lastEmittedIDByStaff: make([]score.NodeID, staffCount),
-			openTies:             openTies,
-			openSlurs:            openSlurs,
-			openWedge:            openWedge,
-			warnings:             &warnings,
+			s:                  s,
+			p:                  &p,
+			pName:              pName,
+			mIdx:               mIdx,
+			mNum:               mNum,
+			divisions:          divisions,
+			staffCount:         staffCount,
+			transposeChromatic: transposeChromatic,
+			cursor:             measure.Fraction{Num: 0, Den: 1},
+			voicesByStaff:      make([][2][]pendingNote, staffCount),
+			spans:              partSpans,
+			openTies:           openTies,
+			openSlurs:          openSlurs,
+			warnings:           &warnings,
 		}
 
 		for _, item := range xm.Items {
@@ -240,7 +241,7 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 				for _, dt := range dir.DirectionTypes {
 					if dt.Dynamics != nil && len(dt.Dynamics.Children) > 0 {
 						lvl, coerced := mapXMLDynamic(dt.Dynamics.Children[0].XMLName.Local)
-						st.pendingDyn = &lvl
+						partSpans.setDynamic(dirStaffIdx, lvl)
 						if coerced {
 							warnings = append(warnings, Warning{
 								Code: WarnDynamicCoerced, MeasureNumber: mNum, PartName: pName, Element: dt.Dynamics.Children[0].XMLName.Local,
@@ -251,25 +252,11 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 					if dt.Wedge != nil {
 						switch dt.Wedge.Type {
 						case "crescendo":
-							d := score.HairpinCresc
-							st.pendingWedgeStart = &d
+							partSpans.setWedgeStart(dirStaffIdx, score.HairpinCresc)
 						case "diminuendo":
-							d := score.HairpinDim
-							st.pendingWedgeStart = &d
+							partSpans.setWedgeStart(dirStaffIdx, score.HairpinDim)
 						case "stop":
-							if w, ok := openWedge[dirStaffIdx]; ok {
-								if endID := st.lastEmittedIDByStaff[dirStaffIdx]; endID != "" && endID != w.startID {
-									s.Spans = append(s.Spans, score.Span{
-										SpanID: s.MintID(score.PrefixHairpin), Kind: score.SpanHairpin,
-										StaffID: p.Staves[dirStaffIdx].StaffID, StartEventID: w.startID, EndEventID: endID, Direction: w.dir,
-									})
-									delete(openWedge, dirStaffIdx)
-								} else {
-									st.pendingWedgeStop = true
-								}
-							} else {
-								st.pendingWedgeStop = true
-							}
+							partSpans.recordWedgeStop(st, dirStaffIdx)
 						}
 					}
 				}
@@ -314,8 +301,6 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 	for range openSlurs {
 		warnings = append(warnings, Warning{Code: WarnUnclosedSpan, PartName: pName, Element: "slur", Message: "ignored unclosed slur span"})
 	}
-	for range openWedge {
-		warnings = append(warnings, Warning{Code: WarnUnclosedSpan, PartName: pName, Element: "wedge", Message: "ignored unclosed hairpin wedge"})
-	}
+	partSpans.flushPart(&warnings, pName)
 	return p, warnings, nil
 }

@@ -72,7 +72,9 @@ export interface ScoreCorePort {
   compilePlayback(options?: { readonly humanize?: boolean }): PlaybackPlan;
   exportJson(): string;
   loadJson(rawJson: string): DispatchResult;
-  importMusicXml(rawXml: string): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] };
+  importMusicXml(
+    rawXml: string | Uint8Array,
+  ): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] };
   exportMusicXml(): string;
   encodeRehearsalLink(params: RehearsalLinkParams): RehearsalLinkEncodeResult;
   decodeRehearsalLink(hash: string): RehearsalLinkDecodeResult & {

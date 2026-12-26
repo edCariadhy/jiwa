@@ -97,7 +97,9 @@ export class EditorSession {
         return this.commit({ ...next, shortcutModalOpen: open }, open ? [] : [{ type: "FocusCanvas" }]);
       }
       case "DismissError":
-        return this.commit({ ...next, errorBanner: null, warnings: [], overflowActive: false }, effects);
+        return this.commit({ ...next, errorBanner: null, overflowActive: false }, effects);
+      case "DismissWarnings":
+        return this.commit({ ...next, warnings: [] }, effects);
       case "TogglePosture": return this.handleTogglePosture(next, effects);
       case "SetPosture":
         if (action.posture === next.posture) return this.commit(next, effects);
@@ -137,7 +139,7 @@ export class EditorSession {
     next = {
       ...next, posture, substate: isHash ? "Navigate" : "NoteEntry",
       score: action.score, history: action.history, diagnostics: action.diagnostics,
-      cursor: CursorPosition.startOfScore(action.score), selection: null, rehearsal, errorBanner: null,
+      cursor: CursorPosition.startOfScore(action.score), selection: null, rehearsal, errorBanner: null, warnings: [],
     };
     effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode }, { type: "SyncUnloadGuard", isDirty: action.history.isDirty }, { type: "FocusCanvas" });
     if (isHash) {
@@ -449,7 +451,8 @@ export class EditorSession {
     next = {
       ...next, substate, focusScope, score: action.score, history: action.history, diagnostics: action.diagnostics,
       cursor, lastEnteredEventId: action.createdEventId ?? next.lastEnteredEventId,
-      overflowActive: false, errorBanner: null, dslError: null, warnings: action.warnings ?? [],
+      overflowActive: false, errorBanner: null, dslError: null,
+      warnings: action.origin === "load" || action.origin === "preset" ? (action.warnings ?? []) : next.warnings,
     };
     if (this.hotEditSpec.isSatisfiedBy({ posture: next.posture, transport: next.transport })) effects.push({ type: "CompileAndHotSwapPlan" });
     effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode }, { type: "SyncUnloadGuard", isDirty: action.history.isDirty });

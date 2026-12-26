@@ -3,6 +3,7 @@ export { BrowserWasmLoader } from "./wasmLoader";
 export { WasmScoreCoreClient } from "./wasmClient";
 export type {
   DeltaScoreCache,
+  WasmCallArg,
   WasmCommandBridge,
   WasmMethod,
   WasmRuntimeConfig,

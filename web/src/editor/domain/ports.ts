@@ -48,9 +48,18 @@ export interface ScorePersistencePort {
   markClean(): HistoryMeta;
 }
 
+/** Binary file payload returned by BrowserFilePort.pickBinaryFile */
+export type PickedBinaryFile = {
+  readonly name: string;
+  readonly size: number;
+  readonly bytes: Uint8Array;
+};
+
 /** 4. MusicXML & JW1 Rehearsal Link interop slice of ScoreCorePort (4 methods) */
 export interface ScoreInteropPort {
-  importMusicXml(rawXml: string): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] };
+  importMusicXml(
+    rawXml: string | Uint8Array,
+  ): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] };
   exportMusicXml(): string;
   encodeRehearsalLink(params: RehearsalLinkParams): RehearsalLinkEncodeResult;
   decodeRehearsalLink(hash: string): RehearsalLinkDecodeResult & {
@@ -125,7 +134,7 @@ export interface ViewportScrollPort {
 /** 14. Local file I/O, clipboard & dirty unload guard contract (4 methods) */
 export interface BrowserFilePort {
   downloadTextFile(filename: string, content: string, mimeType: string): void;
-  pickTextFile(accept: string): Promise<{ readonly name: string; readonly content: string } | null>;
+  pickBinaryFile(accept: string): Promise<PickedBinaryFile | null>;
   copyToClipboard(text: string): Promise<boolean>;
   setDirtyUnloadGuard(isDirty: boolean): void;
 }

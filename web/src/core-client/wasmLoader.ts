@@ -1,4 +1,4 @@
-import type { WasmCommandBridge, WasmMethod, WasmRuntimeConfig, WasmRuntimeLoader } from "./types";
+import type { WasmCallArg, WasmCommandBridge, WasmMethod, WasmRuntimeConfig, WasmRuntimeLoader } from "./types";
 
 declare const __JIWA_WASM_HASH__: string | undefined;
 declare const __JIWA_WASM_EXEC_HASH__: string | undefined;
@@ -30,7 +30,7 @@ interface GoConstructor {
   new (): GoRuntimeInstance;
 }
 
-type RawGlobalBridge = Record<WasmMethod, (arg?: string) => string>;
+type RawGlobalBridge = Record<WasmMethod, (arg?: WasmCallArg) => string>;
 
 function getGlobalScope(): Record<string, unknown> {
   return globalThis as unknown as Record<string, unknown>;
@@ -44,7 +44,7 @@ class GlobalWasmCommandBridge implements WasmCommandBridge {
     return Boolean(getGlobalScope()["__jiwaCore"]);
   }
 
-  public call(method: WasmMethod, arg?: string): string {
+  public call(method: WasmMethod, arg?: WasmCallArg): string {
     if (this.disposed) {
       throw new Error("WasmCommandBridge has been disposed");
     }

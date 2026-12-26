@@ -1,0 +1,28 @@
+{
+  "schema": "goal-learnings/v1",
+  "goal_id": "corpus-mxl-ensemble-support",
+  "status": "paused_needs_human",
+  "generated_at": "2026-12-26T01:09:46.465526309Z",
+  "completed_epics": 0,
+  "improved_epics": 0,
+  "total_quota_weekly": 0,
+  "waste_quota_weekly": 0,
+  "waste_ratio": 0,
+  "epics_per_10pct_weekly": null,
+  "oracle_improvements_per_10pct_weekly": null,
+  "fast_track_stats": {
+    "epics": 0,
+    "improved": 0,
+    "wasted": 0,
+    "total_quota_weekly": 0,
+    "avg_delta_5h": null
+  },
+  "swe_track_stats": {
+    "epics": 0,
+    "improved": 0,
+    "wasted": 0,
+    "total_quota_weekly": 0,
+    "avg_delta_5h": null
+  },
+  "rollover_excluded_epics": 0
+}

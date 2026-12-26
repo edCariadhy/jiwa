@@ -14,26 +14,169 @@ type openWedgeEntry struct {
 	startID score.NodeID
 }
 
+// staffPendingSpans tracks per-staff dynamic and hairpin deferral so rests never
+// anchor spans and directions never leak across staves on grand-staff parts.
+type staffPendingSpans struct {
+	pendingDyn        []*score.DynamicLevel
+	pendingWedgeStart []*score.HairpinDirection
+	pendingWedgeStop  []bool
+	lastPitchedID     []score.NodeID
+	openWedge         map[int]openWedgeEntry
+}
+
+func newStaffPendingSpans(staffCount int) *staffPendingSpans {
+	return &staffPendingSpans{
+		pendingDyn:        make([]*score.DynamicLevel, staffCount),
+		pendingWedgeStart: make([]*score.HairpinDirection, staffCount),
+		pendingWedgeStop:  make([]bool, staffCount),
+		lastPitchedID:     make([]score.NodeID, staffCount),
+		openWedge:         make(map[int]openWedgeEntry),
+	}
+}
+
+func (sp *staffPendingSpans) setDynamic(staffIdx int, lvl score.DynamicLevel) {
+	v := lvl
+	sp.pendingDyn[staffIdx] = &v
+}
+
+func (sp *staffPendingSpans) setWedgeStart(staffIdx int, dir score.HairpinDirection) {
+	v := dir
+	sp.pendingWedgeStart[staffIdx] = &v
+}
+
+func (sp *staffPendingSpans) recordWedgeStop(st *measureParseState, staffIdx int) {
+	w, ok := sp.openWedge[staffIdx]
+	if !ok {
+		sp.pendingWedgeStop[staffIdx] = true
+		return
+	}
+	endID := sp.lastPitchedID[staffIdx]
+	if endID != "" && endID != w.startID {
+		st.s.Spans = append(st.s.Spans, score.Span{
+			SpanID:       st.s.MintID(score.PrefixHairpin),
+			Kind:         score.SpanHairpin,
+			StaffID:      st.p.Staves[staffIdx].StaffID,
+			StartEventID: w.startID,
+			EndEventID:   endID,
+			Direction:    w.dir,
+		})
+		delete(sp.openWedge, staffIdx)
+		return
+	}
+	sp.pendingWedgeStop[staffIdx] = true
+}
+
+func (sp *staffPendingSpans) attachToPitchedNote(st *measureParseState, staffIdx int, eventID score.NodeID) {
+	stID := st.p.Staves[staffIdx].StaffID
+	if dyn := sp.pendingDyn[staffIdx]; dyn != nil {
+		st.s.Spans = append(st.s.Spans, score.Span{
+			SpanID:       st.s.MintID(score.PrefixDynamic),
+			Kind:         score.SpanDynamic,
+			StaffID:      stID,
+			StartEventID: eventID,
+			Level:        *dyn,
+		})
+		sp.pendingDyn[staffIdx] = nil
+	}
+	if dir := sp.pendingWedgeStart[staffIdx]; dir != nil {
+		if _, alreadyOpen := sp.openWedge[staffIdx]; alreadyOpen {
+			*st.warnings = append(*st.warnings, Warning{
+				Code: WarnUnclosedSpan, MeasureNumber: st.mNum, PartName: st.pName, Element: "wedge",
+				Message: "ignored unclosed hairpin wedge replaced by new wedge start",
+			})
+		}
+		sp.openWedge[staffIdx] = openWedgeEntry{dir: *dir, startID: eventID}
+		sp.pendingWedgeStart[staffIdx] = nil
+	}
+	sp.lastPitchedID[staffIdx] = eventID
+	if !sp.pendingWedgeStop[staffIdx] {
+		return
+	}
+	if w, ok := sp.openWedge[staffIdx]; ok && w.startID != eventID {
+		st.s.Spans = append(st.s.Spans, score.Span{
+			SpanID:       st.s.MintID(score.PrefixHairpin),
+			Kind:         score.SpanHairpin,
+			StaffID:      stID,
+			StartEventID: w.startID,
+			EndEventID:   eventID,
+			Direction:    w.dir,
+		})
+		delete(sp.openWedge, staffIdx)
+	}
+	sp.pendingWedgeStop[staffIdx] = false
+}
+
+func (sp *staffPendingSpans) flushMeasure(st *measureParseState) {
+	for sIdx := 0; sIdx < len(sp.pendingDyn); sIdx++ {
+		if sp.pendingWedgeStop[sIdx] {
+			sp.closePendingWedge(st, sIdx)
+		}
+		if sp.pendingDyn[sIdx] != nil {
+			*st.warnings = append(*st.warnings, Warning{
+				Code: WarnUnclosedSpan, MeasureNumber: st.mNum, PartName: st.pName, Element: "dynamic",
+				Message: "ignored dynamic with no following pitched note in measure",
+			})
+			sp.pendingDyn[sIdx] = nil
+		}
+	}
+}
+
+func (sp *staffPendingSpans) closePendingWedge(st *measureParseState, sIdx int) {
+	sp.pendingWedgeStop[sIdx] = false
+	w, ok := sp.openWedge[sIdx]
+	if !ok {
+		return
+	}
+	endID := sp.lastPitchedID[sIdx]
+	if endID == "" || endID == w.startID {
+		return
+	}
+	st.s.Spans = append(st.s.Spans, score.Span{
+		SpanID:       st.s.MintID(score.PrefixHairpin),
+		Kind:         score.SpanHairpin,
+		StaffID:      st.p.Staves[sIdx].StaffID,
+		StartEventID: w.startID,
+		EndEventID:   endID,
+		Direction:    w.dir,
+	})
+	delete(sp.openWedge, sIdx)
+}
+
+func (sp *staffPendingSpans) flushPart(warnings *[]Warning, pName string) {
+	for sIdx := 0; sIdx < len(sp.pendingWedgeStart); sIdx++ {
+		if sp.pendingWedgeStart[sIdx] != nil {
+			*warnings = append(*warnings, Warning{
+				Code: WarnUnclosedSpan, PartName: pName, Element: "wedge",
+				Message: "ignored unanchored hairpin wedge start",
+			})
+			sp.pendingWedgeStart[sIdx] = nil
+		}
+		if _, ok := sp.openWedge[sIdx]; ok {
+			*warnings = append(*warnings, Warning{
+				Code: WarnUnclosedSpan, PartName: pName, Element: "wedge",
+				Message: "ignored unclosed hairpin wedge",
+			})
+			delete(sp.openWedge, sIdx)
+		}
+	}
+}
+
 type measureParseState struct {
-	s                    *score.Score
-	p                    *score.Part
-	pName                string
-	mIdx                 int
-	mNum                 int
-	divisions            int64
-	staffCount           int
-	transposeChromatic   int
-	cursor               measure.Fraction
-	lastNoteOffset       measure.Fraction
-	voicesByStaff        [][2][]pendingNote
-	pendingDyn           *score.DynamicLevel
-	pendingWedgeStart    *score.HairpinDirection
-	pendingWedgeStop     bool
-	lastEmittedIDByStaff []score.NodeID
-	openTies             map[[2]int]score.NodeID
-	openSlurs            map[[3]int]score.NodeID
-	openWedge            map[int]openWedgeEntry
-	warnings             *[]Warning
+	s                  *score.Score
+	p                  *score.Part
+	pName              string
+	mIdx               int
+	mNum               int
+	divisions          int64
+	staffCount         int
+	transposeChromatic int
+	cursor             measure.Fraction
+	lastNoteOffset     measure.Fraction
+	voicesByStaff      [][2][]pendingNote
+	spans              *staffPendingSpans
+	openTies           map[[2]int]score.NodeID
+	openSlurs          map[[3]int]score.NodeID
+	warnings           *[]Warning
 }
 
 func handleImportedNote(st *measureParseState, xn xmlNote) {
@@ -100,28 +243,8 @@ func handleImportedNote(st *measureParseState, xn xmlNote) {
 	evID := string(st.s.MintID(score.PrefixEvent))
 	ev := buildImportedEvent(st, evID, dur, xn, tStop)
 
-	stID := st.p.Staves[sIdx].StaffID
-	if st.pendingDyn != nil {
-		st.s.Spans = append(st.s.Spans, score.Span{
-			SpanID: st.s.MintID(score.PrefixDynamic), Kind: score.SpanDynamic,
-			StaffID: stID, StartEventID: score.NodeID(evID), Level: *st.pendingDyn,
-		})
-		st.pendingDyn = nil
-	}
-	if st.pendingWedgeStart != nil {
-		st.openWedge[sIdx] = openWedgeEntry{dir: *st.pendingWedgeStart, startID: score.NodeID(evID)}
-		st.pendingWedgeStart = nil
-	}
-	st.lastEmittedIDByStaff[sIdx] = score.NodeID(evID)
-	if st.pendingWedgeStop {
-		if w, ok := st.openWedge[sIdx]; ok {
-			st.s.Spans = append(st.s.Spans, score.Span{
-				SpanID: st.s.MintID(score.PrefixHairpin), Kind: score.SpanHairpin,
-				StaffID: stID, StartEventID: w.startID, EndEventID: score.NodeID(evID), Direction: w.dir,
-			})
-			delete(st.openWedge, sIdx)
-		}
-		st.pendingWedgeStop = false
+	if ev.IsNote() {
+		st.spans.attachToPitchedNote(st, sIdx, score.NodeID(evID))
 	}
 
 	st.voicesByStaff[sIdx][vSlot] = append(st.voicesByStaff[sIdx][vSlot], pendingNote{
@@ -206,17 +329,7 @@ func buildImportedEvent(st *measureParseState, evID string, dur measure.Fraction
 }
 
 func finalizeImportedMeasure(st *measureParseState, xm xmlMeasure) error {
-	if st.pendingWedgeStop {
-		for sIdx, w := range st.openWedge {
-			if endID := st.lastEmittedIDByStaff[sIdx]; endID != "" && endID != w.startID {
-				st.s.Spans = append(st.s.Spans, score.Span{
-					SpanID: st.s.MintID(score.PrefixHairpin), Kind: score.SpanHairpin,
-					StaffID: st.p.Staves[sIdx].StaffID, StartEventID: w.startID, EndEventID: endID, Direction: w.dir,
-				})
-				delete(st.openWedge, sIdx)
-			}
-		}
-	}
+	st.spans.flushMeasure(st)
 
 	if st.mIdx == 0 {
 		if st.s.MeasureMap[0].TimeSignature == nil {

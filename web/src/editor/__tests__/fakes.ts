@@ -25,7 +25,7 @@ import type {
   TempoTrainerConfig,
   TransportState,
 } from "../../contracts";
-import type { BrowserFilePort, UiInteractionPort } from "../domain/ports";
+import type { BrowserFilePort, PickedBinaryFile, UiInteractionPort } from "../domain/ports";
 
 export function makeSatbScore(): ScoreDTO {
   return {
@@ -55,6 +55,8 @@ export class FakeScoreCore implements ScoreCorePort {
   public diagnostics: LintDiagnostic[] = [];
   public dispatched: Command[] = [];
   public encodeTooLarge = false;
+  public lastImportInput: string | Uint8Array | null = null;
+  public importWarnings: readonly MusicXMLWarning[] = [];
 
   public async init(): Promise<void> {}
   public newPreset(_preset: EnsemblePreset): DispatchResult {
@@ -97,8 +99,16 @@ export class FakeScoreCore implements ScoreCorePort {
     }
     return { ok: true, history: this.history, affectedMeasureIds: this.score.measureMap.map((m) => m.measureId), fullScore: this.score, diagnostics: this.diagnostics };
   }
-  public importMusicXml(_raw: string): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] } {
-    return { ok: true, history: this.history, affectedMeasureIds: ["m1"], fullScore: this.score, diagnostics: this.diagnostics, warnings: [] };
+  public importMusicXml(raw: string | Uint8Array): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] } {
+    this.lastImportInput = raw;
+    return {
+      ok: true,
+      history: this.history,
+      affectedMeasureIds: ["m1"],
+      fullScore: this.score,
+      diagnostics: this.diagnostics,
+      warnings: this.importWarnings,
+    };
   }
   public exportMusicXml(): string { return "<score-partwise/>"; }
   public encodeRehearsalLink(_params: RehearsalLinkParams): RehearsalLinkEncodeResult {
@@ -122,9 +132,11 @@ export class FakeScoreCore implements ScoreCorePort {
 
 export class FakeEngraver implements EngraverPort {
   public renderCount = 0;
+  public throwOnRender: Error | null = null;
   public async init(): Promise<void> {}
   public render(_score: ScoreDTO, _options: EngraverOptions): RenderedScore {
     this.renderCount += 1;
+    if (this.throwOnRender) throw this.throwOnRender;
     return {
       pages: [{ pageIndex: 0, viewBox: "0 0 1000 400", width: 1000, height: 400, svgMarkup: "<svg></svg>" }],
       events: new Map([
@@ -178,8 +190,21 @@ export class FakeFiles implements BrowserFilePort {
   public downloaded: { name: string; content: string }[] = [];
   public copied: string[] = [];
   public dirty = false;
+  public lastPickAccept: string | null = null;
+  public nextPick: PickedBinaryFile | null = null;
+  public nextPickError: unknown = null;
   public downloadTextFile(name: string, content: string): void { this.downloaded.push({ name, content }); }
-  public async pickTextFile(): Promise<null> { return null; }
+  public async pickBinaryFile(accept: string): Promise<PickedBinaryFile | null> {
+    this.lastPickAccept = accept;
+    if (this.nextPickError !== null) {
+      const err = this.nextPickError;
+      this.nextPickError = null;
+      throw err;
+    }
+    const picked = this.nextPick;
+    this.nextPick = null;
+    return picked;
+  }
   public async copyToClipboard(text: string): Promise<boolean> { this.copied.push(text); return true; }
   public setDirtyUnloadGuard(isDirty: boolean): void { this.dirty = isDirty; }
 }
