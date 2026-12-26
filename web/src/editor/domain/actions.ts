@@ -3,6 +3,7 @@ import type {
   BarlineStyle,
   ClefKind,
   Command,
+  CustomTimbrePreset,
   DomainError,
   DslSyntaxError,
   DynamicLevel,
@@ -23,6 +24,8 @@ import type {
   RehearsalLinkParams,
   ScoreDTO,
   StagePosition,
+  TimbrePresetID,
+  TimbreShape,
   VoiceSlot,
   VoicingTransformKind,
 } from "../../contracts";
@@ -64,6 +67,10 @@ export interface EditorSnapshot {
   readonly errorBanner: string | null;
   readonly dslError: DslSyntaxError | null;
   readonly warnings: readonly MusicXMLWarning[];
+  readonly timbrePanelOpen: boolean;
+  readonly timbreTargetPartId: string | null;
+  readonly storedCustomTimbres: readonly CustomTimbrePreset[];
+  readonly hydratedCustomTimbreIds: readonly string[];
 }
 
 export type EditorAction =
@@ -187,10 +194,19 @@ export type EditorAction =
   | { readonly type: "PlaybackEnded" }
   | { readonly type: "StopRequested" }
   | { readonly type: "RateChanged"; readonly rateBps: number }
+  | { readonly type: "HydrateStoredCustomTimbres"; readonly presets: readonly CustomTimbrePreset[] }
+  | { readonly type: "ToggleTimbrePanel"; readonly open?: boolean }
+  | { readonly type: "CloseTimbrePanel" }
+  | { readonly type: "SelectTimbrePart"; readonly partId: string }
+  | { readonly type: "SetPartTimbrePreset"; readonly partId?: string; readonly presetId: TimbrePresetID }
+  | { readonly type: "UpdatePartTimbreShape"; readonly partId?: string; readonly patch: TimbreShape }
+  | { readonly type: "ResetPartTimbre"; readonly partId?: string }
+  | { readonly type: "SaveCustomTimbre"; readonly partId?: string; readonly name: string }
+  | { readonly type: "DeleteCustomTimbre"; readonly id: string }
   | { readonly type: "DispatchCommandDirect"; readonly command: Command }
   | {
       readonly type: "DispatchSucceeded";
-      readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet";
+      readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet" | "timbre";
       readonly score: ScoreDTO;
       readonly history: HistoryMeta;
       readonly diagnostics: readonly LintDiagnostic[];

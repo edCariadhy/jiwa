@@ -263,6 +263,20 @@ describe("EnsemblePartPolicy, EnsemblePartBadgeSpec & TranspositionSelectModel",
       type: "AuditionChord",
       pitches: [58, 62],
       partRole: "clarinet",
+      timbre: {
+        partId: "p1",
+        presetId: "clarinet",
+        basePresetId: "clarinet",
+        instrument: "woodwind",
+        midiProgram: 72,
+        brightnessPct: 48,
+        attackMs: 22,
+        releaseMs: 130,
+        vibratoDepthCents: 5,
+        vibratoRateTenthsHz: 48,
+        warmthPct: 68,
+        vowelMorphPct: 0,
+      },
     });
   });
 });

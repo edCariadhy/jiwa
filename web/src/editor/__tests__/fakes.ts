@@ -1,6 +1,7 @@
 import type {
   AudioBackendMode,
   Command,
+  CustomTimbrePreset,
   DispatchResult,
   DslStripRequest,
   EngraverOptions,
@@ -12,6 +13,7 @@ import type {
   MixState,
   MusicXMLWarning,
   PartRole,
+  PartTimbrePlan,
   PlaybackPlan,
   PlaybackPort,
   PlayheadFrame,
@@ -25,7 +27,7 @@ import type {
   TempoTrainerConfig,
   TransportState,
 } from "../../contracts";
-import type { BrowserFilePort, PickedBinaryFile, UiInteractionPort } from "../domain/ports";
+import type { BrowserFilePort, PickedBinaryFile, TimbreStoragePort, UiInteractionPort } from "../domain/ports";
 
 export function makeSatbScore(): ScoreDTO {
   return {
@@ -163,6 +165,7 @@ export class FakePlayback implements PlaybackPort {
   public stopCount = 0;
   public state: TransportState = "stopped";
   public mix: MixState | null = null;
+  public lastAuditionTimbre: PartTimbrePlan | undefined = undefined;
   private playheadCbs = new Set<(f: PlayheadFrame) => void>();
 
   public unlock(): void { this.unlocked = true; }
@@ -175,7 +178,9 @@ export class FakePlayback implements PlaybackPort {
   public setStagePosition(_partId: string, _pos: StagePosition): void {}
   public setLoopBracket(_loop: LoopBracket | null): void {}
   public setTempoTrainer(_config: TempoTrainerConfig): void {}
-  public auditionChord(_pitches: readonly number[], _partRole?: PartRole): void {}
+  public auditionChord(_pitches: readonly number[], _partRole?: PartRole, timbre?: PartTimbrePlan): void {
+    this.lastAuditionTimbre = timbre;
+  }
   public getBackendMode(): AudioBackendMode { return "synth-fallback"; }
   public getTransportState(): TransportState { return this.state; }
   public onPlayhead(cb: (f: PlayheadFrame) => void): () => void { this.playheadCbs.add(cb); return () => this.playheadCbs.delete(cb); }
@@ -215,4 +220,22 @@ export class FakeUi implements UiInteractionPort {
   public isEditingTextInput(): boolean { return false; }
   public confirmDiscardUnsaved(): boolean { return true; }
   public clearLocationHash(): void { this.clearedHash = true; }
+}
+
+export class FakeTimbreStorage implements TimbreStoragePort {
+  public presets: readonly CustomTimbrePreset[] = [];
+  public saveCount = 0;
+
+  public constructor(initial: readonly CustomTimbrePreset[] = []) {
+    this.presets = [...initial];
+  }
+
+  public loadCustomTimbres(): readonly CustomTimbrePreset[] {
+    return this.presets;
+  }
+
+  public saveCustomTimbres(presets: readonly CustomTimbrePreset[]): void {
+    this.presets = [...presets];
+    this.saveCount += 1;
+  }
 }
