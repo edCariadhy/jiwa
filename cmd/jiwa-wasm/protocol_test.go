@@ -890,3 +890,245 @@ func TestWasmProtocolEnsembleInstrumentsTranspositionAndMxlCorpus(t *testing.T) 
 		t.Fatalf("mozart plan expected strings instrument")
 	}
 }
+
+func TestWasmProtocolTimbreCommandsAndPlayback(t *testing.T) {
+	t.Run("lifecycle_undo_redo_and_atomic_delete", func(t *testing.T) {
+		h := NewBridgeHandler()
+
+		// AddPart with initial timbre attaches grand-piano and returns fullScore.
+		addRaw := h.Dispatch(`{"type":"AddPart","role":"piano","name":"Piano","shortName":"Pno","clefs":["treble","bass"],"timbre":{"presetId":"grand-piano"}}`)
+		var addResp DispatchResponse
+		if err := json.Unmarshal([]byte(addRaw), &addResp); err != nil || !addResp.Ok || addResp.FullScore == nil {
+			t.Fatalf("AddPart with timbre failed: %s (%v)", addRaw, err)
+		}
+		added := addResp.FullScore.Parts[len(addResp.FullScore.Parts)-1]
+		if added.Timbre == nil || added.Timbre.PresetID != "grand-piano" {
+			t.Fatalf("expected added part timbre grand-piano, got %+v", added.Timbre)
+		}
+		addedID := string(added.PartID)
+
+		// SaveCustomTimbre with bare slug id and explicit zero vibratoDepthCents.
+		saveRaw := h.Dispatch(`{"type":"SaveCustomTimbre","preset":{"id":"warm-horn","name":"Warm Horn","basePresetId":"french-horn","shape":{"brightnessPct":40,"warmthPct":80,"vibratoDepthCents":0}}}`)
+		var saveResp DispatchResponse
+		if err := json.Unmarshal([]byte(saveRaw), &saveResp); err != nil || !saveResp.Ok || saveResp.FullScore == nil {
+			t.Fatalf("SaveCustomTimbre failed: %s (%v)", saveRaw, err)
+		}
+		if len(saveResp.FullScore.CustomTimbres) != 1 || saveResp.FullScore.CustomTimbres[0].ID != "warm-horn" {
+			t.Fatalf("expected customTimbres=[warm-horn], got %+v", saveResp.FullScore.CustomTimbres)
+		}
+
+		// SetPartTimbre to custom:warm-horn, Undo -> grand-piano, Redo -> custom:warm-horn byte-identically.
+		setRaw := h.Dispatch(`{"type":"SetPartTimbre","partId":"` + addedID + `","timbre":{"presetId":"custom:warm-horn"}}`)
+		var setResp DispatchResponse
+		if err := json.Unmarshal([]byte(setRaw), &setResp); err != nil || !setResp.Ok || setResp.FullScore == nil {
+			t.Fatalf("SetPartTimbre(custom:warm-horn) failed: %s (%v)", setRaw, err)
+		}
+		afterSetJSON := h.ExportJSON()
+		if got := setResp.FullScore.Parts[len(setResp.FullScore.Parts)-1].Timbre; got == nil || got.PresetID != "custom:warm-horn" {
+			t.Fatalf("expected part timbre custom:warm-horn, got %+v", got)
+		}
+		if undoRaw := h.Undo(); !strings.Contains(undoRaw, `"ok":true`) {
+			t.Fatalf("Undo SetPartTimbre failed: %s", undoRaw)
+		}
+		if got := h.session.Snapshot().Parts[len(h.session.Snapshot().Parts)-1].Timbre; got == nil || got.PresetID != "grand-piano" {
+			t.Fatalf("expected Undo to restore grand-piano, got %+v", got)
+		}
+		if redoRaw := h.Redo(); !strings.Contains(redoRaw, `"ok":true`) {
+			t.Fatalf("Redo SetPartTimbre failed: %s", redoRaw)
+		}
+		if got := h.ExportJSON(); got != afterSetJSON {
+			t.Fatalf("expected byte-identical JSON after Redo SetPartTimbre")
+		}
+
+		// SetPartTimbre explicit null clears override; Undo restores custom:warm-horn; Redo clears again.
+		clearRaw := h.Dispatch(`{"type":"SetPartTimbre","partId":"` + addedID + `","timbre":null}`)
+		var clearResp DispatchResponse
+		if err := json.Unmarshal([]byte(clearRaw), &clearResp); err != nil || !clearResp.Ok || clearResp.FullScore == nil {
+			t.Fatalf("SetPartTimbre(null) failed: %s (%v)", clearRaw, err)
+		}
+		afterClearJSON := h.ExportJSON()
+		if got := clearResp.FullScore.Parts[len(clearResp.FullScore.Parts)-1].Timbre; got != nil {
+			t.Fatalf("expected nil timbre after null clear, got %+v", got)
+		}
+		if undoRaw := h.Undo(); !strings.Contains(undoRaw, `"ok":true`) || h.ExportJSON() != afterSetJSON {
+			t.Fatalf("Undo SetPartTimbre(null) did not restore custom:warm-horn byte-identically: %s", undoRaw)
+		}
+		if redoRaw := h.Redo(); !strings.Contains(redoRaw, `"ok":true`) || h.ExportJSON() != afterClearJSON {
+			t.Fatalf("Redo SetPartTimbre(null) did not re-clear timbre byte-identically: %s", redoRaw)
+		}
+
+		// Re-assign custom:warm-horn, then DeleteCustomTimbre atomically detaches to french-horn with merged shape.
+		reAssignRaw := h.Dispatch(`{"type":"SetPartTimbre","partId":"` + addedID + `","timbre":{"presetId":"custom:warm-horn"}}`)
+		if !strings.Contains(reAssignRaw, `"ok":true`) {
+			t.Fatalf("re-assign custom:warm-horn failed: %s", reAssignRaw)
+		}
+		beforeDeleteJSON := h.ExportJSON()
+
+		delRaw := h.Dispatch(`{"type":"DeleteCustomTimbre","id":"warm-horn"}`)
+		var delResp DispatchResponse
+		if err := json.Unmarshal([]byte(delRaw), &delResp); err != nil || !delResp.Ok || delResp.FullScore == nil {
+			t.Fatalf("DeleteCustomTimbre failed: %s (%v)", delRaw, err)
+		}
+		if len(delResp.FullScore.CustomTimbres) != 0 {
+			t.Fatalf("expected customTimbres empty after delete, got %+v", delResp.FullScore.CustomTimbres)
+		}
+		detached := delResp.FullScore.Parts[len(delResp.FullScore.Parts)-1].Timbre
+		if detached == nil || detached.PresetID != "french-horn" || detached.Shape == nil {
+			t.Fatalf("expected detached french-horn with merged shape, got %+v", detached)
+		}
+		if detached.Shape.BrightnessPct == nil || *detached.Shape.BrightnessPct != 40 ||
+			detached.Shape.WarmthPct == nil || *detached.Shape.WarmthPct != 80 ||
+			detached.Shape.VibratoDepthCents == nil || *detached.Shape.VibratoDepthCents != 0 {
+			t.Fatalf("unexpected detached shape: %+v", detached.Shape)
+		}
+		if undoRaw := h.Undo(); !strings.Contains(undoRaw, `"ok":true`) || h.ExportJSON() != beforeDeleteJSON {
+			t.Fatalf("1-step Undo DeleteCustomTimbre did not restore custom preset and part ref byte-identically: %s", undoRaw)
+		}
+	})
+
+	t.Run("compile_playback_12_keys_and_explicit_zeros", func(t *testing.T) {
+		h := NewBridgeHandler()
+		presetRaw := h.NewPreset(`"satb-piano"`)
+		var presetResp DispatchResponse
+		if err := json.Unmarshal([]byte(presetRaw), &presetResp); err != nil || !presetResp.Ok || presetResp.FullScore == nil {
+			t.Fatalf("NewPreset(satb-piano) failed: %s (%v)", presetRaw, err)
+		}
+		sopranoID := string(presetResp.FullScore.Parts[0].PartID)
+		pianoID := string(presetResp.FullScore.Parts[len(presetResp.FullScore.Parts)-1].PartID)
+
+		if raw := h.Dispatch(`{"type":"SetPartTimbre","partId":"` + sopranoID + `","timbre":{"presetId":"choir-aah","shape":{"vowelMorphPct":0,"vibratoDepthCents":0}}}`); !strings.Contains(raw, `"ok":true`) {
+			t.Fatalf("SetPartTimbre soprano failed: %s", raw)
+		}
+		if raw := h.Dispatch(`{"type":"SetPartTimbre","partId":"` + pianoID + `","timbre":{"presetId":"felt-piano"}}`); !strings.Contains(raw, `"ok":true`) {
+			t.Fatalf("SetPartTimbre piano failed: %s", raw)
+		}
+
+		pbRaw := h.CompilePlayback(`{"humanize":false}`)
+		var plan playback.Plan
+		if err := json.Unmarshal([]byte(pbRaw), &plan); err != nil {
+			t.Fatalf("unmarshal CompilePlayback: %v (raw=%s)", err, pbRaw)
+		}
+		var rawObj map[string]any
+		if err := json.Unmarshal([]byte(pbRaw), &rawObj); err != nil {
+			t.Fatalf("unmarshal raw playback map: %v", err)
+		}
+
+		snap := h.session.Snapshot()
+		if len(plan.PartTimbres) != len(snap.Parts) {
+			t.Fatalf("partTimbres len=%d, want %d", len(plan.PartTimbres), len(snap.Parts))
+		}
+		rawTimbres, ok := rawObj["partTimbres"].([]any)
+		if !ok || len(rawTimbres) != len(snap.Parts) {
+			t.Fatalf("raw partTimbres missing or wrong length: %T %+v", rawObj["partTimbres"], rawObj["partTimbres"])
+		}
+		requiredKeys := []string{
+			"partId", "presetId", "basePresetId", "instrument", "midiProgram",
+			"brightnessPct", "attackMs", "releaseMs", "vibratoDepthCents",
+			"vibratoRateTenthsHz", "warmthPct", "vowelMorphPct",
+		}
+		for i, p := range snap.Parts {
+			if plan.PartTimbres[i].PartID != string(p.PartID) {
+				t.Fatalf("partTimbres[%d].partId=%q, want %q", i, plan.PartTimbres[i].PartID, p.PartID)
+			}
+			entryMap, ok := rawTimbres[i].(map[string]any)
+			if !ok {
+				t.Fatalf("partTimbres[%d] not object: %T", i, rawTimbres[i])
+			}
+			if len(entryMap) != len(requiredKeys) {
+				t.Fatalf("partTimbres[%d] key count=%d, want %d (%v)", i, len(entryMap), len(requiredKeys), entryMap)
+			}
+			for _, k := range requiredKeys {
+				if _, exists := entryMap[k]; !exists {
+					t.Fatalf("partTimbres[%d] missing required key %q", i, k)
+				}
+			}
+		}
+		if plan.PartTimbres[0].PresetID != "choir-aah" || plan.PartTimbres[0].VowelMorphPct != 0 || plan.PartTimbres[0].VibratoDepthCents != 0 {
+			t.Fatalf("expected soprano explicit zeros preserved, got %+v", plan.PartTimbres[0])
+		}
+		if plan.PartTimbres[len(plan.PartTimbres)-1].PresetID != "felt-piano" {
+			t.Fatalf("expected piano preset felt-piano, got %+v", plan.PartTimbres[len(plan.PartTimbres)-1])
+		}
+		if !strings.Contains(pbRaw, `"vowelMorphPct":0`) || !strings.Contains(pbRaw, `"vibratoDepthCents":0`) {
+			t.Fatalf("expected explicit zeros serialized verbatim in CompilePlayback JSON, got %s", pbRaw)
+		}
+	})
+
+	t.Run("save_custom_timbre_then_put_event_compact_delta_preserves_timbres", func(t *testing.T) {
+		h := NewBridgeHandler()
+		presetRaw := h.NewPreset(`"satb-choir"`)
+		var presetResp DispatchResponse
+		if err := json.Unmarshal([]byte(presetRaw), &presetResp); err != nil || !presetResp.Ok || presetResp.FullScore == nil {
+			t.Fatalf("NewPreset(satb-choir) failed: %s (%v)", presetRaw, err)
+		}
+		sopranoID := string(presetResp.FullScore.Parts[0].PartID)
+		m0 := string(presetResp.FullScore.MeasureMap[0].MeasureID)
+		v0 := presetResp.FullScore.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+
+		if raw := h.Dispatch(`{"type":"SaveCustomTimbre","preset":{"id":"velvet-choir","name":"Velvet Choir","basePresetId":"choir-aah","shape":{"brightnessPct":35,"warmthPct":90}}}`); !strings.Contains(raw, `"ok":true`) {
+			t.Fatalf("SaveCustomTimbre failed: %s", raw)
+		}
+		if raw := h.Dispatch(`{"type":"SetPartTimbre","partId":"` + sopranoID + `","timbre":{"presetId":"custom:velvet-choir"}}`); !strings.Contains(raw, `"ok":true`) {
+			t.Fatalf("SetPartTimbre failed: %s", raw)
+		}
+
+		putRaw := h.Dispatch(`{"type":"PutEvent","measureId":"` + m0 + `","voiceId":"` + v0 + `","offset":{"num":0,"den":1},"kind":"note","duration":{"num":1,"den":4},"pitch":{"step":"G","alter":0,"octave":4}}`)
+		var putResp DispatchResponse
+		if err := json.Unmarshal([]byte(putRaw), &putResp); err != nil {
+			t.Fatalf("unmarshal PutEvent: %v (raw=%s)", err, putRaw)
+		}
+		if !putResp.Ok || putResp.Delta == nil || putResp.FullScore != nil || len(putResp.Delta.UpdatedMeasures) != 1 {
+			t.Fatalf("expected compact 1-measure delta on PutEvent, got %s", putRaw)
+		}
+		snap := h.session.Snapshot()
+		if len(snap.CustomTimbres) != 1 || snap.CustomTimbres[0].ID != "velvet-choir" {
+			t.Fatalf("expected velvet-choir retained after delta PutEvent, got %+v", snap.CustomTimbres)
+		}
+		var plan playback.Plan
+		if err := json.Unmarshal([]byte(h.CompilePlayback(`{"humanize":false}`)), &plan); err != nil {
+			t.Fatalf("unmarshal CompilePlayback after delta: %v", err)
+		}
+		if len(plan.PartTimbres) == 0 || plan.PartTimbres[0].PresetID != "custom:velvet-choir" || plan.PartTimbres[0].BasePresetID != "choir-aah" {
+			t.Fatalf("expected soprano resolved to custom:velvet-choir/choir-aah, got %+v", plan.PartTimbres)
+		}
+	})
+
+	t.Run("valid_presets_and_rejection_isolation", func(t *testing.T) {
+		h := NewBridgeHandler()
+		partID := string(h.session.Snapshot().Parts[0].PartID)
+
+		for _, cmd := range []string{
+			`{"type":"SetPartTimbre","partId":"` + partID + `","timbre":{"presetId":"oboe"}}`,
+			`{"type":"SetPartTimbre","partId":"` + partID + `","timbre":{"presetId":"pipe-organ"}}`,
+			`{"type":"SaveCustomTimbre","preset":{"id":"amber-reed","name":"Amber Reed","basePresetId":"oboe","shape":{"warmthPct":70}}}`,
+			`{"type":"SetPartTimbre","partId":"` + partID + `","timbre":{"presetId":"custom:amber-reed"}}`,
+			`{"type":"SetPartTimbre","partId":"` + partID + `","timbre":null}`,
+		} {
+			raw := h.Dispatch(cmd)
+			var resp DispatchResponse
+			if err := json.Unmarshal([]byte(raw), &resp); err != nil || !resp.Ok {
+				t.Fatalf("expected valid timbre cmd %s to succeed, got %s (%v)", cmd, raw, err)
+			}
+		}
+
+		beforeJSON := h.ExportJSON()
+		for _, badCmd := range []string{
+			`{"type":"SetPartTimbre","partId":"` + partID + `","timbre":{"presetId":"laser-harp"}}`,
+			`{"type":"SetPartTimbre","partId":"` + partID + `","timbre":{"presetId":"custom:missing-id"}}`,
+			`{"type":"SaveCustomTimbre","preset":{"id":"custom:bad","name":"Bad Slug","basePresetId":"oboe"}}`,
+			`{"type":"SetPartTimbre","partId":"` + partID + `","timbre":{"presetId":"oboe","shape":{"brightnessPct":150}}}`,
+		} {
+			raw := h.Dispatch(badCmd)
+			var resp DispatchResponse
+			if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+				t.Fatalf("unmarshal rejected cmd %s: %v (raw=%s)", badCmd, err, raw)
+			}
+			if resp.Ok || resp.Error == nil {
+				t.Fatalf("expected rejection for %s, got %s", badCmd, raw)
+			}
+			if got := h.ExportJSON(); got != beforeJSON {
+				t.Fatalf("session state mutated after rejected cmd %s", badCmd)
+			}
+		}
+	})
+}

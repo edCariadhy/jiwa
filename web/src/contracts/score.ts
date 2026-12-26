@@ -38,6 +38,46 @@ export interface PartTranspositionDTO {
   readonly chromatic?: number;
   readonly octaveChange?: number;
 }
+
+export type BuiltinTimbrePresetID =
+  | "choir-aah"
+  | "choir-ooh"
+  | "choir-eeh"
+  | "choir-hum"
+  | "grand-piano"
+  | "felt-piano"
+  | "electric-piano"
+  | "bowed-strings"
+  | "pizzicato-strings"
+  | "clarinet"
+  | "flute"
+  | "oboe"
+  | "french-horn"
+  | "pipe-organ";
+
+export type TimbrePresetID = BuiltinTimbrePresetID | (string & {});
+
+export interface TimbreShape {
+  readonly brightnessPct?: number;
+  readonly attackMs?: number;
+  readonly releaseMs?: number;
+  readonly vibratoDepthCents?: number;
+  readonly vibratoRateTenthsHz?: number;
+  readonly warmthPct?: number;
+  readonly vowelMorphPct?: number;
+}
+
+export interface PartTimbre {
+  readonly presetId: TimbrePresetID;
+  readonly shape?: TimbreShape;
+}
+
+export interface CustomTimbrePreset {
+  readonly id: string;
+  readonly name: string;
+  readonly basePresetId: TimbrePresetID;
+  readonly shape?: TimbreShape;
+}
 export type SyllabicKind = "single" | "begin" | "middle" | "end";
 export type DynamicLevel = "pp" | "p" | "mp" | "mf" | "f" | "ff";
 export type HairpinDirection = "cresc" | "dim";
@@ -168,6 +208,7 @@ export interface PartDTO {
   readonly shortName: string;
   readonly role: PartRole;
   readonly transpose?: PartTranspositionDTO;
+  readonly timbre?: PartTimbre;
   readonly staves: readonly StaffDTO[];
 }
 
@@ -214,4 +255,5 @@ export interface ScoreDTO {
   readonly measureMap: readonly MeasureMetaDTO[];
   readonly parts: readonly PartDTO[];
   readonly spans: readonly SpanDTO[];
+  readonly customTimbres?: readonly CustomTimbrePreset[];
 }

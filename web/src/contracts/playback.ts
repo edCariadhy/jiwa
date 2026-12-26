@@ -1,4 +1,4 @@
-import type { Fraction, PartRole, VoiceSlot } from "./score";
+import type { Fraction, PartRole, TimbrePresetID, VoiceSlot } from "./score";
 
 export type InstrumentKind =
   | "vocal"
@@ -49,11 +49,27 @@ export interface MeasureSpan {
   readonly beatDurationSec: number;
 }
 
+export interface PartTimbrePlan {
+  readonly partId: string;
+  readonly presetId: TimbrePresetID;
+  readonly basePresetId: TimbrePresetID;
+  readonly instrument: InstrumentKind;
+  readonly midiProgram: number;
+  readonly brightnessPct: number;
+  readonly attackMs: number;
+  readonly releaseMs: number;
+  readonly vibratoDepthCents: number;
+  readonly vibratoRateTenthsHz: number;
+  readonly warmthPct: number;
+  readonly vowelMorphPct: number;
+}
+
 export interface PlaybackPlan {
   readonly scoreRevision: number;
   readonly tempoBpm: number;
   readonly totalDurationBeat: Fraction;
   readonly totalDurationSec: number;
+  readonly partTimbres?: readonly PartTimbrePlan[];
   readonly events: readonly TimedEvent[];
   readonly playheadSpans: readonly PlayheadSpan[];
   readonly measureSpans: readonly MeasureSpan[];
@@ -105,7 +121,7 @@ export interface PlaybackPort {
   setStagePosition(partId: string, pos: StagePosition): void;
   setLoopBracket(loop: LoopBracket | null): void;
   setTempoTrainer(config: TempoTrainerConfig): void;
-  auditionChord(pitches: readonly number[], partRole?: PartRole): void;
+  auditionChord(pitches: readonly number[], partRole?: PartRole, timbre?: PartTimbrePlan): void;
   getBackendMode(): AudioBackendMode;
   getTransportState(): TransportState;
   onPlayhead(cb: (frame: PlayheadFrame) => void): () => void;
