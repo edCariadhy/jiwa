@@ -141,4 +141,75 @@ describe("BarAccidentalState (AC-6)", () => {
     expect(fSharpInGMaj.accidGes).toBe("s");
     expect(fSharpInGMaj.isCautionary).toBe(false);
   });
+
+  it("resolves chord per-tone accidentals with octave isolation, same-octave split alters, and 4-layer propagation (F-09B)", () => {
+    const cMaj = KeySignatureSpec.fromDTO({ fifths: 0, mode: "major" });
+    const state = BarAccidentalState.initial(cMaj);
+
+    // [F#4, F♮5] in C major -> F#4 gets accid="s", F5 stays natural with no bleed
+    const { resolvedByEventId, resolvedChordByEventId, nextState } = state.resolveMeasureVoices([
+      {
+        voiceId: "v_1",
+        events: [
+          {
+            eventId: "e_ch1",
+            kind: "chord",
+            duration: { num: 1, den: 2 },
+            pitches: [
+              { step: "F", alter: 1, octave: 4 },
+              { step: "F", alter: 0, octave: 5 },
+            ],
+          },
+          { eventId: "e_r1", kind: "rest", duration: { num: 1, den: 2 } },
+        ],
+      },
+      {
+        voiceId: "v_2",
+        events: [{ eventId: "e_r2", kind: "rest", duration: { num: 1, den: 1 } }],
+      },
+      {
+        voiceId: "v_3",
+        events: [
+          { eventId: "e_r3", kind: "rest", duration: { num: 1, den: 4 } },
+          { eventId: "e_l3", kind: "note", duration: { num: 3, den: 4 }, pitch: { step: "F", alter: 1, octave: 4 } },
+        ],
+      },
+      {
+        voiceId: "v_4",
+        events: [
+          { eventId: "e_r4", kind: "rest", duration: { num: 1, den: 2 } },
+          {
+            eventId: "e_split",
+            kind: "chord",
+            duration: { num: 1, den: 2 },
+            pitches: [
+              { step: "F", alter: 0, octave: 4 },
+              { step: "F", alter: 1, octave: 4 },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    const ch1Tones = resolvedChordByEventId.get("e_ch1")!;
+    expect(ch1Tones).toHaveLength(2);
+    expect(ch1Tones[0]!.accid).toBe("s");
+    expect(ch1Tones[1]!.accid).toBeNull();
+    expect(ch1Tones[1]!.accidGes).toBeNull();
+
+    // Layer 3 F#4 observes Layer 1 chord F#4
+    expect(resolvedByEventId.get("e_l3")?.accid).toBeNull();
+    expect(resolvedByEventId.get("e_l3")?.accidGes).toBe("s");
+
+    // Same-octave split alter [F♮4, F#4] emits explicit @accid on both tones
+    const splitTones = resolvedChordByEventId.get("e_split")!;
+    expect(splitTones).toHaveLength(2);
+    expect(splitTones[0]!.accid).toBe("n");
+    expect(splitTones[1]!.accid).toBe("s");
+
+    // Next bar F♮4 carries cautionary natural because final alter of F:4 was F# (+1 != 0)
+    const nextBar = nextState.advanceBar().resolveNote({ step: "F", alter: 0, octave: 4 });
+    expect(nextBar.accid).toBe("n");
+    expect(nextBar.isCautionary).toBe(true);
+  });
 });

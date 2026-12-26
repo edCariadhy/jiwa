@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
-import type { EventDTO, NoteEventDTO, RestEventDTO } from "../../contracts/score";
+import type { ChordEventDTO, EventDTO, NoteEventDTO, RestEventDTO } from "../../contracts/score";
 import { MetricContext } from "../core/metricContext";
 import { Rational } from "../../contracts/rational";
 import { MetricBeamPolicy } from "../core/beaming";
+
+function chord(id: string, num: number, den: number): ChordEventDTO {
+  return {
+    eventId: id,
+    kind: "chord",
+    duration: { num, den },
+    pitches: [
+      { step: "C", alter: 0, octave: 4 },
+      { step: "E", alter: 0, octave: 4 },
+    ],
+  };
+}
 
 function note(id: string, num: number, den: number): NoteEventDTO {
   return {
@@ -144,5 +156,35 @@ describe("MetricBeamPolicy", () => {
     if (items44[2]?.kind === "beam") {
       expect(items44[2].events.map((e) => e.eventId)).toEqual(["e_4", "e_5", "e_6"]);
     }
+  });
+
+  it("beams mixed <chord> and <note> flagged runs and preserves rest/dotted-quarter/tuplet breaks (F-09C)", () => {
+    const ctx44 = new MetricContext({ measureId: "m_1", index: 0 }, { beats: 4, beatType: 4 }, false);
+    const items = policy.partitionVoiceEvents(
+      [
+        chord("e_c1", 1, 8),
+        note("e_n1", 1, 8),
+        chord("e_c2", 1, 8),
+        note("e_n2", 1, 8),
+        chord("e_dq", 3, 8),
+        chord("e_s1", 1, 8),
+      ],
+      ctx44
+    );
+
+    expect(items).toHaveLength(3);
+    expect(items[0]?.kind).toBe("beam");
+    if (items[0]?.kind === "beam") {
+      expect(items[0].events.map((e) => e.eventId)).toEqual(["e_c1", "e_n1", "e_c2", "e_n2"]);
+    }
+    expect(items[1]).toMatchObject({ kind: "single", event: { eventId: "e_dq" } });
+    expect(items[2]).toMatchObject({ kind: "single", event: { eventId: "e_s1" } });
+
+    const ctx510 = new MetricContext({ measureId: "m_1", index: 0 }, { beats: 5, beatType: 10 }, false);
+    const tupletItems = policy.partitionVoiceEvents(
+      [chord("e_t1", 1, 10), note("e_t2", 1, 10), chord("e_t3", 3, 10)],
+      ctx510
+    );
+    expect(tupletItems.every((i) => i.kind === "single")).toBe(true);
   });
 });

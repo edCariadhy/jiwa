@@ -187,7 +187,7 @@ func measureEqual(a, b Measure) bool {
 			if ea.EventID != eb.EventID || ea.Kind != eb.Kind || !ea.Duration.Equal(eb.Duration) {
 				return false
 			}
-			if (ea.Pitch == nil) != (eb.Pitch == nil) || (ea.Pitch != nil && *ea.Pitch != *eb.Pitch) {
+			if !ea.EqualPitches(eb) {
 				return false
 			}
 			if len(ea.Lyrics) != len(eb.Lyrics) {

@@ -356,6 +356,119 @@ function buildAll5ClefsAndNonDyadicPickupScore(): ScoreDTO {
   };
 }
 
+function buildFourVoiceChordPartialTieScore(): ScoreDTO {
+  const c4: Pitch = { step: "C", alter: 0, octave: 4 };
+  const e4: Pitch = { step: "E", alter: 0, octave: 4 };
+  const g4: Pitch = { step: "G", alter: 0, octave: 4 };
+  const b4: Pitch = { step: "B", alter: 0, octave: 4 };
+  const a4: Pitch = { step: "A", alter: 0, octave: 4 };
+  const c5: Pitch = { step: "C", alter: 0, octave: 5 };
+  const fSharp4: Pitch = { step: "F", alter: 1, octave: 4 };
+  const fNat5: Pitch = { step: "F", alter: 0, octave: 5 };
+
+  return {
+    schemaVersion: "2.0",
+    nextId: 100,
+    metadata: { title: "4-Voice Chord + Partial Tie", composer: "Gate1" },
+    measureMap: [
+      {
+        measureId: "m_ch_1",
+        index: 0,
+        timeSignature: { beats: 4, beatType: 4 },
+        keySignature: { fifths: 0, mode: "major" },
+        tempo: { beatUnit: { num: 1, den: 4 }, bpm: 100 },
+      },
+      { measureId: "m_ch_2", index: 1 },
+    ],
+    parts: [
+      {
+        partId: "p_ch",
+        name: "Ensemble",
+        shortName: "Ens",
+        role: "melody",
+        staves: [
+          {
+            staffId: "s_ch",
+            clef: "treble",
+            measures: [
+              {
+                measureId: "m_ch_1",
+                voices: [
+                  {
+                    voiceId: "v_ch_1_1",
+                    events: [
+                      {
+                        eventId: "e_12",
+                        kind: "chord",
+                        duration: { num: 1, den: 2 },
+                        pitches: [c4, e4, g4, b4],
+                        lyrics: [{ verse: 1, text: "Hal", syllabic: "single" }],
+                      },
+                      { eventId: "e_b1", kind: "chord", duration: { num: 1, den: 8 }, pitches: [c4, e4] },
+                      { eventId: "e_b2", kind: "note", duration: { num: 1, den: 8 }, pitch: g4 },
+                      { eventId: "e_r1", kind: "rest", duration: { num: 1, den: 4 } },
+                    ],
+                  },
+                  {
+                    voiceId: "v_ch_1_2",
+                    events: [
+                      { eventId: "e_acc_ch", kind: "chord", duration: { num: 1, den: 2 }, pitches: [fSharp4, fNat5] },
+                      { eventId: "e_r2", kind: "rest", duration: { num: 1, den: 2 } },
+                    ],
+                  },
+                  {
+                    voiceId: "v_ch_1_3",
+                    events: [{ eventId: "e_l3", kind: "note", duration: { num: 1, den: 1 }, pitch: c5 }],
+                  },
+                  {
+                    voiceId: "v_ch_1_4",
+                    events: [{ eventId: "e_l4", kind: "rest", duration: { num: 1, den: 1 } }],
+                  },
+                ],
+              },
+              {
+                measureId: "m_ch_2",
+                voices: [
+                  {
+                    voiceId: "v_ch_2_1",
+                    events: [
+                      {
+                        eventId: "e_13",
+                        kind: "chord",
+                        duration: { num: 1, den: 2 },
+                        pitches: [c4, e4, a4, c5],
+                        lyrics: [{ verse: 1, text: "le", syllabic: "single" }],
+                      },
+                      { eventId: "e_m2_r1", kind: "rest", duration: { num: 1, den: 2 } },
+                    ],
+                  },
+                  {
+                    voiceId: "v_ch_2_2",
+                    events: [{ eventId: "e_m2_r2", kind: "rest", duration: { num: 1, den: 1 } }],
+                  },
+                  {
+                    voiceId: "v_ch_2_3",
+                    events: [{ eventId: "e_m2_r3", kind: "rest", duration: { num: 1, den: 1 } }],
+                  },
+                  {
+                    voiceId: "v_ch_2_4",
+                    events: [{ eventId: "e_m2_l4", kind: "note", duration: { num: 1, den: 1 }, pitch: c4 }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    spans: [
+      { spanId: "t_c4", kind: "tie", staffId: "s_ch", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13", tiePitch: c4 },
+      { spanId: "t_e4", kind: "tie", staffId: "s_ch", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13", tiePitch: e4 },
+      { spanId: "sl_ch", kind: "slur", staffId: "s_ch", voiceSlot: 0, startEventId: "e_12", endEventId: "e_13" },
+    ],
+  };
+}
+
 function p95(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
@@ -477,9 +590,10 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   const satbPianoScore = buildSatbPlusPianoScore();
   const stress32Score = build32BarSatbStressScore();
   const fiveClefScore = buildAll5ClefsAndNonDyadicPickupScore();
+  const fourVoiceChordScore = buildFourVoiceChordPartialTieScore();
 
   const report = await page.evaluate(
-    async ({ abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore }) => {
+    async ({ abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore }) => {
       const factory = (window as unknown as {
         __createVerovioEngraver: () => {
           init(): Promise<void>;
@@ -497,7 +611,7 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
                 voiceId: string;
                 measureId: string;
                 staffN: number;
-                layerN: 1 | 2;
+                layerN: 1 | 2 | 3 | 4;
                 pageIndex: number;
                 systemIndex: number;
                 bbox: { x: number; y: number; width: number; height: number };
@@ -618,6 +732,26 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
       const fiveClefRes = verifyRendered(fiveClefScore, "continuous");
       const pickupMNumBBox = fiveClefRes.measures.get("m_p0")?.mNumBBox ?? null;
 
+      // Fixture 5: 4-voice + 4-tone chord + partial ties + [F#4, F♮5] + lyrics + beamed chord
+      const chordRes = verifyRendered(fourVoiceChordScore, "continuous");
+      const chordSvg = chordRes.pages.map((p) => p.svgMarkup).join("\n");
+      const parser = new DOMParser();
+      const chordDoc = parser.parseFromString(chordSvg, "image/svg+xml");
+      const chordEls = Array.from(chordDoc.querySelectorAll("g.chord"));
+      const nestedChordNotes = chordDoc.querySelectorAll("g.chord g.note").length;
+      const tieEls = Array.from(chordDoc.querySelectorAll("g.tie"));
+      const tiePathsCount = tieEls.filter((el) => el.querySelector("path") !== null).length;
+      const chordLayers = Array.from(new Set(Array.from(chordRes.events.values()).map((e) => e.layerN))).sort();
+      const leakedChildIds = Array.from(chordRes.events.keys()).filter((id) => id.includes("__p"));
+      const chordBox = chordRes.events.get("e_12");
+      const chordBoxValid =
+        chordBox !== undefined &&
+        chordBox.bbox.width > 0 &&
+        chordBox.bbox.height > 0 &&
+        Number.isFinite(chordBox.anchorX) &&
+        Number.isFinite(chordBox.noteheadCenterY);
+      const beamCountInChord = chordDoc.querySelectorAll("g.beam").length;
+
       engraver.dispose();
 
       // Lifecycle check: 10 sequential init -> render -> dispose cycles
@@ -643,10 +777,19 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         stress32Timings,
         fiveClefEvents: fiveClefRes.events.size,
         pickupMNumBBox,
+        chordEventsCount: chordRes.events.size,
+        chordDomCount: chordEls.length,
+        nestedChordNotes,
+        tieCount: tieEls.length,
+        tiePathsCount,
+        chordLayers,
+        leakedChildIds,
+        chordBoxValid,
+        beamCountInChord,
         leakedHosts,
       };
     },
-    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore }
+    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore }
   );
 
   expect(externalUrls).toEqual([]);
@@ -675,5 +818,14 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
 
   expect(report.fiveClefEvents).toBe(15);
   expect(report.pickupMNumBBox).toBeNull();
+  expect(report.chordEventsCount).toBe(13);
+  expect(report.chordDomCount).toBe(4);
+  expect(report.nestedChordNotes).toBe(12);
+  expect(report.tieCount).toBe(2);
+  expect(report.tiePathsCount).toBe(2);
+  expect(report.chordLayers).toEqual([1, 2, 3, 4]);
+  expect(report.leakedChildIds).toEqual([]);
+  expect(report.chordBoxValid).toBe(true);
+  expect(report.beamCountInChord).toBeGreaterThanOrEqual(1);
   expect(report.leakedHosts).toBe(0);
 });

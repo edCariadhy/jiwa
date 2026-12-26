@@ -1,14 +1,16 @@
 import { Rational } from "../../contracts/rational";
-import type { EventDTO, NoteEventDTO, TimeSignature } from "../../contracts/score";
+import type { ChordEventDTO, EventDTO, NoteEventDTO, TimeSignature } from "../../contracts/score";
 import { DurationSpec } from "./duration";
 import type { MetricContext } from "./metricContext";
 import type { BeamBucketPolicy } from "./ports";
 
+export type PitchedEventDTO = NoteEventDTO | ChordEventDTO;
+
 export type VoiceBeamItem =
   | { readonly kind: "single"; readonly event: EventDTO }
-  | { readonly kind: "beam"; readonly events: readonly NoteEventDTO[] };
+  | { readonly kind: "beam"; readonly events: readonly PitchedEventDTO[] };
 
-function flushRun(run: NoteEventDTO[], output: VoiceBeamItem[]): void {
+function flushRun(run: PitchedEventDTO[], output: VoiceBeamItem[]): void {
   if (run.length >= 2) {
     output.push({ kind: "beam", events: [...run] });
   } else if (run.length === 1) {
@@ -42,7 +44,7 @@ export class MetricBeamPolicy implements BeamBucketPolicy {
     const bucket = this.bucketSize(metricCtx.timeSignature());
     const origin = metricCtx.metricOrigin();
     const output: VoiceBeamItem[] = [];
-    const activeRun: NoteEventDTO[] = [];
+    const activeRun: PitchedEventDTO[] = [];
     let activeBucket = -1;
     let offset = Rational.ZERO;
 
@@ -56,7 +58,7 @@ export class MetricBeamPolicy implements BeamBucketPolicy {
       const b = metricStart.bucketIndex(bucket);
       const bucketEnd = bucket.mul(Rational.of(b + 1, 1));
       const isBeamable =
-        ev.kind === "note" &&
+        (ev.kind === "note" || ev.kind === "chord") &&
         durSpec.isFlagged() &&
         dur.lt(Rational.QUARTER) &&
         metricEnd.compare(bucketEnd) <= 0;

@@ -206,11 +206,13 @@ func (SpanIntegritySpec) IsSatisfiedBy(s *Score) error {
 		return nil
 	}
 	tl := buildEventTimelineIndex(s)
-	tieOut := make(map[NodeID]bool)
-	tieIn := make(map[NodeID]bool)
+	tieOut := make(map[tieMIDIKey]bool)
+	tieIn := make(map[tieMIDIKey]bool)
+	tieInByEvent := make(map[NodeID]map[int]bool)
 	seenDyn := make(map[dynKey]bool)
 	hairpinsByStaff := make(map[NodeID][]hairpinInterval)
 
+	// Pass 1: validate span references, pitch resolution, contiguity, and (eventID, midi) branching.
 	for _, sp := range s.Spans {
 		if err := sp.Validate(); err != nil {
 			return err
@@ -231,23 +233,23 @@ func (SpanIntegritySpec) IsSatisfiedBy(s *Score) error {
 			if startSlot.voiceSlot != sp.VoiceSlot || endSlot.voiceSlot != sp.VoiceSlot {
 				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s voiceSlot mismatch", sp.SpanID))
 			}
-			if !startSlot.event.IsNote() || !endSlot.event.IsNote() || startSlot.event.Pitch == nil || endSlot.event.Pitch == nil {
-				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s endpoints must be pitched notes", sp.SpanID))
-			}
-			if startSlot.event.Pitch.MIDI() != endSlot.event.Pitch.MIDI() {
-				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s pitch mismatch (%d != %d)", sp.SpanID, startSlot.event.Pitch.MIDI(), endSlot.event.Pitch.MIDI()))
+			midi, err := sp.ResolveTieMIDI(startSlot.event, endSlot.event)
+			if err != nil {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s invalid: %v", sp.SpanID, err))
 			}
 			if !startSlot.endBeat.Equal(endSlot.onsetBeat) {
 				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s endpoints not contiguous (%s != %s)", sp.SpanID, startSlot.endBeat, endSlot.onsetBeat))
 			}
-			if tieOut[sp.StartEventID] || tieIn[sp.EndEventID] {
-				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s branches on already-tied endpoint", sp.SpanID))
+			outKey := tieMIDIKey{eventID: sp.StartEventID, midi: midi}
+			inKey := tieMIDIKey{eventID: sp.EndEventID, midi: midi}
+			if tieOut[outKey] || tieIn[inKey] {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tie %s branches on already-tied (event, midi) (%s, %d)", sp.SpanID, sp.EndEventID, midi))
 			}
-			if len(endSlot.event.Lyrics) > 0 {
-				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tied continuation event %s cannot carry lyrics", sp.EndEventID))
+			tieOut[outKey], tieIn[inKey] = true, true
+			if tieInByEvent[sp.EndEventID] == nil {
+				tieInByEvent[sp.EndEventID] = make(map[int]bool)
 			}
-			tieOut[sp.StartEventID] = true
-			tieIn[sp.EndEventID] = true
+			tieInByEvent[sp.EndEventID][midi] = true
 
 		case SpanSlur:
 			endSlot, okEnd := tl[sp.EndEventID]
@@ -257,8 +259,8 @@ func (SpanIntegritySpec) IsSatisfiedBy(s *Score) error {
 			if startSlot.voiceSlot != sp.VoiceSlot || endSlot.voiceSlot != sp.VoiceSlot {
 				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s voiceSlot mismatch", sp.SpanID))
 			}
-			if !startSlot.event.IsNote() || !endSlot.event.IsNote() {
-				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s endpoints must be pitched notes", sp.SpanID))
+			if !startSlot.event.IsPitched() || !endSlot.event.IsPitched() {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s endpoints must be pitched events", sp.SpanID))
 			}
 			if startSlot.onsetBeat.Cmp(endSlot.onsetBeat) >= 0 {
 				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s start must precede end", sp.SpanID))
@@ -286,6 +288,17 @@ func (SpanIntegritySpec) IsSatisfiedBy(s *Score) error {
 				}
 			}
 			hairpinsByStaff[sp.StaffID] = append(hairpinsByStaff[sp.StaffID], cand)
+		}
+	}
+
+	// Pass 2: reject lyrics only on fully-tied continuation events (order-independent).
+	for id, tiedMIDIs := range tieInByEvent {
+		slot, ok := tl[id]
+		if !ok {
+			continue
+		}
+		if isFullyTied(slot.event, tiedMIDIs) && len(slot.event.Lyrics) > 0 {
+			return NewDomainError(ErrInvalidSpan, fmt.Sprintf("fully tied continuation event %s cannot carry lyrics", id))
 		}
 	}
 	return nil

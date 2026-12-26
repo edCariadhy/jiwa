@@ -325,7 +325,9 @@ func cloneSpans(src []Span) []Span {
 		return []Span{}
 	}
 	out := make([]Span, len(src))
-	copy(out, src)
+	for i, sp := range src {
+		out[i] = sp.Clone()
+	}
 	return out
 }
 
@@ -342,7 +344,7 @@ func spansEqual(a, b []Span) bool {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		if !a[i].Equal(b[i]) {
 			return false
 		}
 	}

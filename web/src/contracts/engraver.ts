@@ -8,6 +8,7 @@ export interface Rect {
 }
 
 export type EngraverLayoutMode = "continuous" | "paginated";
+export type LayerN = 1 | 2 | 3 | 4;
 
 export interface EventHitBox {
   readonly eventId: string;
@@ -16,7 +17,7 @@ export interface EventHitBox {
   readonly voiceId: string;
   readonly measureId: string;
   readonly staffN: number;
-  readonly layerN: 1 | 2;
+  readonly layerN: LayerN;
   readonly pageIndex: number;
   readonly systemIndex: number;
   readonly bbox: Rect;

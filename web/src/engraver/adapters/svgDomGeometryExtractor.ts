@@ -1,4 +1,4 @@
-import type { Rect } from "../../contracts/engraver";
+import type { LayerN, Rect } from "../../contracts/engraver";
 import {
   EngraverError,
   type RawEventGeometry,
@@ -92,6 +92,22 @@ function projectElement(el: SVGGraphicsElement, cache: PageProjectionCache): Rec
     width: maxX - minX,
     height: maxY - minY,
   };
+}
+
+function resolveLayerN(layerEl: Element, lIdx: number): LayerN {
+  const rawAttr = layerEl.getAttribute("data-n");
+  if (rawAttr !== null && rawAttr.trim() !== "") {
+    const parsed = Number(rawAttr);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 4) {
+      throw new EngraverError("ErrVerovioRender", `Invalid layer data-n: "${rawAttr}"`);
+    }
+    return parsed as LayerN;
+  }
+  const derived = lIdx + 1;
+  if (derived < 1 || derived > 4) {
+    throw new EngraverError("ErrVerovioRender", `Layer index out of 1..4 range: ${derived}`);
+  }
+  return derived as LayerN;
 }
 
 function parseViewBox(rootSvg: SVGSVGElement): { viewBox: string; width: number; height: number } {
@@ -194,9 +210,10 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
 
             for (let lIdx = 0; lIdx < layerContainers.length; lIdx++) {
               const layerEl = layerContainers[lIdx]!;
-              const attrLayerN = Number(layerEl.getAttribute("data-n"));
-              const layerN: 1 | 2 = attrLayerN === 2 || (attrLayerN !== 1 && lIdx === 1) ? 2 : 1;
-              const eventEls = Array.from(layerEl.querySelectorAll("[id].note, [id].rest, [id].mRest"));
+              const layerN = resolveLayerN(layerEl, lIdx);
+              const eventEls = Array.from(
+                layerEl.querySelectorAll("[id].chord, [id].note, [id].rest, [id].mRest")
+              ).filter((el) => !(el.classList.contains("note") && el.closest("g.chord") !== null));
 
               for (const evEl of eventEls) {
                 const eventId = evEl.getAttribute("id");
@@ -395,6 +412,28 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
     fallbackBBox: Rect,
     cache: PageProjectionCache
   ): { anchorX: number; noteheadCenterY: number } {
+    if (evEl.classList.contains("chord")) {
+      const noteheads = Array.from(evEl.querySelectorAll(".notehead"));
+      let minLeft = Infinity;
+      let maxRight = -Infinity;
+      let minCenterY = Infinity;
+      let maxCenterY = -Infinity;
+      for (const nh of noteheads) {
+        const nhRect = projectElement(nh as unknown as SVGGraphicsElement, cache);
+        if (nhRect.width <= 0 || nhRect.height <= 0) continue;
+        const centerY = nhRect.y + nhRect.height / 2;
+        if (nhRect.x < minLeft) minLeft = nhRect.x;
+        if (nhRect.x + nhRect.width > maxRight) maxRight = nhRect.x + nhRect.width;
+        if (centerY < minCenterY) minCenterY = centerY;
+        if (centerY > maxCenterY) maxCenterY = centerY;
+      }
+      if (Number.isFinite(minLeft) && Number.isFinite(maxRight)) {
+        return {
+          anchorX: (minLeft + maxRight) / 2,
+          noteheadCenterY: (minCenterY + maxCenterY) / 2,
+        };
+      }
+    }
     if (evEl.classList.contains("note")) {
       const notehead = evEl.querySelector(".notehead");
       if (notehead) {

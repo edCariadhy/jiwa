@@ -14,14 +14,23 @@ export { ClefSpec, type MeiClefShape } from "./core/clef";
 export { MetricContext } from "./core/metricContext";
 export { DurationSpec, type MeiDur, type TupletRatio } from "./core/duration";
 export { KeySignatureSpec } from "./core/keySignature";
-export { SpanIndex, type EventLocation } from "./core/spanIndex";
+export {
+  SpanIndex,
+  chordNoteXmlId,
+  computeMidiPitch,
+  type EventLocation,
+} from "./core/spanIndex";
 export {
   BarAccidentalState,
   type MeasureVoiceAccidentalResult,
   type MeiAccid,
   type ResolvedAccidental,
 } from "./core/accidentals";
-export { MetricBeamPolicy, type VoiceBeamItem } from "./core/beaming";
+export {
+  MetricBeamPolicy,
+  type PitchedEventDTO,
+  type VoiceBeamItem,
+} from "./core/beaming";
 export { MeiSerializer } from "./core/meiSerializer";
 export { RenderConfig, type VerovioRenderOptions } from "./core/renderConfig";
 export { buildRenderedScore } from "./core/hitMapNormalizer";
