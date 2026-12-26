@@ -223,26 +223,31 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantB
     rampSec: number
   ): void {
     const prevTel = this.telemetry.get(partId);
+    const ctx = this.session.getAudioContext();
+    const nodes = this.buses.get(partId);
     const isVocal = timbre?.instrument === "vocal";
+    const wasVocal = nodes
+      ? nodes.formantBands.length === 3
+      : (prevTel?.activeFormantCount ?? (prevTel ? (isVocalRole(prevTel.role) ? 3 : 0) : 0)) === 3;
+    const modeChanged = timbre !== undefined && isVocal !== wasVocal;
+
     if (prevTel) {
       this.telemetry.set(partId, {
         ...prevTel,
-        vocalSendGain: timbre ? (isVocal ? 1.0 : 0.0) : prevTel.vocalSendGain,
-        pianoSendGain: timbre ? (isVocal ? 0.0 : 1.0) : prevTel.pianoSendGain,
+        vocalSendGain: modeChanged ? (isVocal ? 1.0 : 0.0) : prevTel.vocalSendGain,
+        pianoSendGain: modeChanged ? (isVocal ? 0.0 : 1.0) : prevTel.pianoSendGain,
         activeFormantCount: isVocal ? 3 : timbre ? 0 : prevTel.activeFormantCount,
         vowelMorphPct: isVocal ? timbre.vowelMorphPct : undefined,
       });
     }
 
-    const ctx = this.session.getAudioContext();
-    const nodes = this.buses.get(partId);
     if (!nodes || !ctx || ctx.state === "closed" || !timbre) return;
 
     const now = ctx.currentTime;
     if (isVocal) {
       const targetBands = interpolateVowelFormants(timbre.vowelMorphPct);
       if (nodes.formantBands.length === 3) {
-        // Zero-realloc morphing: ramp existing 3 bandpass filters in place.
+        // Zero-realloc morphing: ramp existing 3 bandpass filters in place, preserving mix send gains.
         for (let i = 0; i < 3; i++) {
           const bandNodes = nodes.formantBands[i]!;
           const target = targetBands[i]!;
@@ -250,31 +255,33 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantB
           rampParam(bandNodes.filter.Q, target.q, now, rampSec);
           rampParam(bandNodes.gain.gain, target.gainLinear, now, rampSec);
         }
-      } else {
-        this.clearFormantBands(nodes);
-        const created: FormantBandNodes[] = [];
-        for (const target of targetBands) {
-          const bp = ctx.createBiquadFilter();
-          bp.type = "bandpass";
-          bp.frequency.setValueAtTime(target.frequencyHz, now);
-          bp.Q.setValueAtTime(target.q, now);
-          const bandGain = ctx.createGain();
-          bandGain.gain.setValueAtTime(target.gainLinear, now);
-          nodes.vocalInput.connect(bp);
-          bp.connect(bandGain);
-          bandGain.connect(nodes.partMixGain);
-          created.push({ filter: bp, gain: bandGain });
-        }
-        nodes.formantBands = created;
+        return;
       }
+      this.clearFormantBands(nodes);
+      const created: FormantBandNodes[] = [];
+      for (const target of targetBands) {
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime(target.frequencyHz, now);
+        bp.Q.setValueAtTime(target.q, now);
+        const bandGain = ctx.createGain();
+        bandGain.gain.setValueAtTime(target.gainLinear, now);
+        nodes.vocalInput.connect(bp);
+        bp.connect(bandGain);
+        bandGain.connect(nodes.partMixGain);
+        created.push({ filter: bp, gain: bandGain });
+      }
+      nodes.formantBands = created;
       rampParam(nodes.vocalInput.gain, 1.0, now, rampSec);
       rampParam(nodes.pianoInput.gain, 0.0, now, rampSec);
       return;
     }
 
     this.clearFormantBands(nodes);
-    rampParam(nodes.vocalInput.gain, 0.0, now, rampSec);
-    rampParam(nodes.pianoInput.gain, 1.0, now, rampSec);
+    if (modeChanged) {
+      rampParam(nodes.vocalInput.gain, 0.0, now, rampSec);
+      rampParam(nodes.pianoInput.gain, 1.0, now, rampSec);
+    }
   }
 
   private clearFormantBands(nodes: PartBusNodes): void {

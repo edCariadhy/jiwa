@@ -32,15 +32,16 @@ export function buildBusAndMixEffects(
     const vo = stagePositions.get(p.partId) ?? StageVO.defaultForRole(p.role);
     return { partId: p.partId, params: vo.toAcousticParams() };
   });
-  const effects: PlaybackEffect[] = [
-    { type: "EnsurePartBuses", profiles },
-    { type: "ApplyMix", targets, rampSec: releaseFadeSec },
-    { type: "ApplyStageAll", positions, rampSec: releaseFadeSec },
-  ];
+  const effects: PlaybackEffect[] = [{ type: "EnsurePartBuses", profiles }];
   const timbreUpdates = plan.partTimbreEntries().map((t) => ({ partId: t.partId, timbre: t }));
   if (timbreUpdates.length > 0) {
+    // Run formant allocation before ApplyMix so Spotlight/Solo/Mute owns final send gains.
     effects.push({ type: "ApplyTimbreFormants", updates: timbreUpdates, rampSec: releaseFadeSec });
   }
+  effects.push(
+    { type: "ApplyMix", targets, rampSec: releaseFadeSec },
+    { type: "ApplyStageAll", positions, rampSec: releaseFadeSec }
+  );
   return effects;
 }
 

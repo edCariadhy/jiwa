@@ -23,15 +23,15 @@ Only files under `web/src/playback/**` declared in `05b-tasks.md` were added or 
 | `WPD-03` | [effects.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/core/effects.ts) | 73 | Added `ApplyTimbreFormants` effect variant |
 | `WPD-03` | [policies.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/core/policies.ts) | 294 | Threaded `timbre` onto `ScheduledNoteCommand` and `timbreSignature` onto `ScheduledVoiceRecord` |
 | `WPD-03` | [hotSwap.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/core/hotSwap.ts) | 231 | Added `timbreSignature?` to `ScheduledVoiceRecord` and required signature equality in `HotSwapReconciler.reconcile` |
-| `WPD-03` | [sessionHelpers.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/core/sessionHelpers.ts) | 365 | Emitted `ApplyTimbreFormants` in `buildBusAndMixEffects` and `commitSwapAudioPhase`; forwarded optional `timbre` in `buildAuditionCommands` |
+| `WPD-03` | [sessionHelpers.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/core/sessionHelpers.ts) | 366 | Emitted `ApplyTimbreFormants` before `ApplyMix` in `buildBusAndMixEffects` and in `commitSwapAudioPhase`; forwarded optional `timbre` in `buildAuditionCommands` |
 | `WPD-03` | [session.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/core/session.ts) | 493 | Forwarded `cmd.timbre` in `handleAuditionChord` (`<= 500` LOC) |
 | `WPD-03` | [webAudioPlayer.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/webAudioPlayer.ts) | 481 | Typed `mixBus` as `PartMixBusPort & Partial<TimbreFormantBusPort>`, forwarded optional `timbre` on `auditionChord`, interpreted `ApplyTimbreFormants` (`<= 500` LOC) |
 | `WPD-03` | [harness.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/__tests__/harness.ts) | 367 | Recorded `appliedTimbreFormants` calls on fake `mixBus` |
 | `WPD-04` | [synthFallbackVoice.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/adapters/synthFallbackVoice.ts) | 298 | Preserved `SYNTH_TIMBRES` and legacy 2-osc path when `timbre === undefined`; added full dual-osc + brightness LPF + ADSR + warmth + gated LFO with envelope-last `GainNode` and clean LFO teardown |
 | `WPD-04` | [hybridVoiceRenderer.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/adapters/hybridVoiceRenderer.ts) | 374 | Preserved legacy path; routed `felt-piano`/`electric-piano`/non-samples to synth; shaped `grand-piano`/`choir-*` samples through LPF, ADSR, guarded `source.detune` LFO; fell back to synth when buffer missing |
 | `WPD-04` | [auditionVoice.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/adapters/auditionVoice.ts) | 259 | Preserved legacy 1-osc/sample preview; added timbre-aware dual-osc + LPF + ADSR + warmth + gated LFO (+ optional vocal 3-band formants) preview with full node cleanup |
-| `WPD-05` | [partMixBus.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/adapters/partMixBus.ts) | 363 | Implemented `TimbreFormantBusPort.applyTimbreFormants` with zero-realloc vocal morphing, dynamic `3 <-> 0` bandpass switching preserving `partMixGain` & stage coords, and headless `null` `AudioContext` safety |
-| `WPD-06` | [timbre.test.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/timbre.test.ts) | 817 | 17 tests covering `FIX-AC4-01..03`, `FIX-AC5-01..04`, `FIX-AC6-01..03`, `FIX-AC7-01..03`, `FIX-AC8-01..02`, and `FIX-AC9-02` (`globalThis.fetch` zero-call spy) |
+| `WPD-05` | [partMixBus.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/adapters/partMixBus.ts) | 370 | Implemented `TimbreFormantBusPort.applyTimbreFormants` with zero-realloc vocal morphing (preserving Spotlight send gains on `3 -> 3`), dynamic `3 <-> 0` bandpass switching preserving `partMixGain` & stage coords, and headless `null` `AudioContext` safety |
+| `WPD-06` | [timbre.test.ts](file:///home/edcariadhy/projects/jiwa/web/src/playback/timbre.test.ts) | 870 | 18 tests covering `FIX-AC4-01..03`, `FIX-AC5-01..04`, `FIX-AC6-01..03` (incl. `FIX-AC6-01b` Spotlight Lead Blend preservation & effect order), `FIX-AC7-01..03`, `FIX-AC8-01..02`, and `FIX-AC9-02` (`globalThis.fetch` zero-call spy) |
 
 ---
 
@@ -41,6 +41,7 @@ Only files under `web/src/playback/**` declared in `05b-tasks.md` were added or 
 - **`WPD-02` Red -> Green:** Added `FIX-AC7-01..02` (incl. all 12 mutant cases `V1..V12`) -> failed **3/6** (`timbreForPart is not a function`, invalid plans not rejected). Implemented `planValidation.ts`, `validatedPlan.ts`, and `mixAndStage.ts` -> **20/20** passed.
 - **`WPD-03` Red -> Green:** Added `FIX-AC7-03` (A/B/C), hot-swap player test, and `FIX-AC8-01` -> failed **3/9**. Wired segregated `TimbreFormantBusPort`, `ApplyTimbreFormants`, `timbreSignature` diffing, `session.ts`, `webAudioPlayer.ts`, and `harness.ts` -> **48/48** passed.
 - **`WPD-04` & `WPD-05` Red -> Green:** Added `FIX-AC5-01..04`, `FIX-AC8-02`, and `FIX-AC6-01..03` -> failed **7/17**. Upgraded all 4 adapters while preserving legacy invariants (`createdGains.at(-1)`, `SYNTH_TIMBRES`, `voices.test.ts`, `loaderAndMixBus.test.ts`) -> **25/25** passed.
+- **PR #69 Rework Red -> Green:** Added `FIX-AC6-01b` regression test -> reproduced `vocalSendGain` clobber (`expected 1 to be 0.794`). Updated `partMixBus.ts` (`modeChanged` guard preserving Spotlight send gains on `3 -> 3` in both Web Audio and headless paths) and `sessionHelpers.ts` (`ApplyTimbreFormants` ordered before `ApplyMix` in `buildBusAndMixEffects`) -> **18/18** passed (`timbre.test.ts`).
 
 ---
 
@@ -49,9 +50,9 @@ Only files under `web/src/playback/**` declared in `05b-tasks.md` were added or 
 | Gate / Command | Result |
 | :--- | :--- |
 | `npm --prefix web run typecheck` | **PASS** (`tsc --noEmit` exit `0`, zero errors after narrowing `ok: true as const` in `timbre.test.ts` mock loader) |
-| `npm --prefix web run test` | **PASS** (`36/36` files, `250/250` tests; incl. `timbre.test.ts` 17/17, `purity.test.ts`, `voices.test.ts`, `loaderAndMixBus.test.ts`, `gate3.hotswap.test.ts`, `webAudioPlayer.contract.test.ts`, and unmodified `web/src/editor/**`) |
-| Pure core & player LOC ceilings (`<= 500` LOC) | **PASS** (`session.ts` 493, `webAudioPlayer.ts` 481, `timbrePresets.ts` 357, all `core/*.ts <= 500`) |
-| Adapter LOC budgets | **PASS** (`synthFallbackVoice.ts` 298 <= 350, `hybridVoiceRenderer.ts` 374 <= 380, `auditionVoice.ts` 259 <= 280, `partMixBus.ts` 363 <= 390) |
+| `npm --prefix web run test` | **PASS** (`36/36` files, `251/251` tests; incl. `timbre.test.ts` 18/18, `purity.test.ts`, `voices.test.ts`, `loaderAndMixBus.test.ts`, `gate3.hotswap.test.ts`, `webAudioPlayer.contract.test.ts`, and unmodified `web/src/editor/**`) |
+| Pure core & player LOC ceilings (`<= 500` LOC) | **PASS** (`session.ts` 493, `webAudioPlayer.ts` 481, `timbrePresets.ts` 357, `sessionHelpers.ts` 366, all `core/*.ts <= 500`) |
+| Adapter LOC budgets | **PASS** (`synthFallbackVoice.ts` 298 <= 350, `hybridVoiceRenderer.ts` 374 <= 380, `auditionVoice.ts` 259 <= 280, `partMixBus.ts` 370 <= 390) |
 | `bizwf ontology check` | **PASS** (`OK ontology check passed (174 files checked)`) |
 | Protected-path `git diff --name-only` check | **PASS** (empty output; `pkg/core`, `cmd`, `web/src/contracts`, `web/src/core-client`, `web/src/editor`, `web/e2e`, `docs/ontology.cue`, scripts, etc. untouched) |
 | `./scripts/goal-timbre-oracle.sh` | **8/12 PASS** (`BIZWF_ORACLE_METRIC=66.67`; Checks 1–7 + Check 9 `check:web-playback-timbre-dsp` PASS, zero regressions) |

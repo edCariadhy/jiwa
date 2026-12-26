@@ -9,6 +9,8 @@ import { WebAudioSessionAdapter } from "./adapters/webAudioSession";
 import type { DecodedAudioAsset, SampleLoaderPort, ScheduledNoteCommand } from "./ports";
 import { PlaybackDomainError } from "./core/errors";
 import { HotSwapReconciler, SustainingVoiceLedger } from "./core/hotSwap";
+import { DEFAULT_PART_MIX_POLICY } from "./core/mixAndStage";
+import { buildBusAndMixEffects } from "./core/sessionHelpers";
 import {
   BUILTIN_TIMBRE_PRESETS,
   TimbreProfileVO,
@@ -768,6 +770,57 @@ describe("WPD-05: live multi-vowel formant morphing & dynamic mix-bus switching"
     expect(bpsAfter[2]!.frequency.linearRampToValueAtTime).toHaveBeenCalledWith(3010, 5.02);
     expect(bus.getPartTelemetry("p_s")?.vowelMorphPct).toBe(100);
     bus.dispose();
+  });
+
+  it("FIX-AC6-01b: preserves Spotlight Lead Blend send gains (0.794 / 0.562) during in-place vocal morph and emits ApplyTimbreFormants before ApplyMix", () => {
+    const env = createFakeAudioEnv();
+    const bus = new WebAudioPartMixBusAdapter(env.session);
+    bus.ensurePartBus("p_s", "soprano");
+    bus.applyMixTargets(
+      [{ partId: "p_s", partMixGain: 1.0, vocalSendGain: 0.794, pianoSendGain: 0.562 }],
+      0.015
+    );
+    const inputs = bus.getPartInputs("p_s")!;
+    const vocalRampCalls = (inputs.vocalInput.gain.linearRampToValueAtTime as ReturnType<typeof vi.fn>).mock.calls.length;
+    const pianoRampCalls = (inputs.pianoInput.gain.linearRampToValueAtTime as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    // Vocal -> vocal morph (3 -> 3) must preserve Spotlight send gains and not ramp sends back to 1.0 / 0.0.
+    bus.applyTimbreFormants("p_s", makeTimbrePlan("choir-ooh", { partId: "p_s", vowelMorphPct: 33 }), 0.02);
+    expect(bus.getPartTelemetry("p_s")?.vocalSendGain).toBe(0.794);
+    expect(bus.getPartTelemetry("p_s")?.pianoSendGain).toBe(0.562);
+    expect(bus.getPartTelemetry("p_s")?.vowelMorphPct).toBe(33);
+    expect((inputs.vocalInput.gain.linearRampToValueAtTime as ReturnType<typeof vi.fn>).mock.calls.length).toBe(vocalRampCalls);
+    expect((inputs.pianoInput.gain.linearRampToValueAtTime as ReturnType<typeof vi.fn>).mock.calls.length).toBe(pianoRampCalls);
+    bus.dispose();
+
+    // Headless vocal -> vocal morph preserves Spotlight send gains in telemetry as well.
+    const headlessBus = new WebAudioPartMixBusAdapter(new WebAudioSessionAdapter(() => null));
+    headlessBus.ensurePartBus("p_s", "soprano");
+    headlessBus.applyMixTargets(
+      [{ partId: "p_s", partMixGain: 1.0, vocalSendGain: 0.794, pianoSendGain: 0.562 }],
+      0.015
+    );
+    headlessBus.applyTimbreFormants("p_s", makeTimbrePlan("choir-eeh", { partId: "p_s", vowelMorphPct: 100 }), 0.02);
+    expect(headlessBus.getPartTelemetry("p_s")?.vocalSendGain).toBe(0.794);
+    expect(headlessBus.getPartTelemetry("p_s")?.pianoSendGain).toBe(0.562);
+    headlessBus.dispose();
+
+    // buildBusAndMixEffects emits ApplyTimbreFormants before ApplyMix so ApplyMix owns final send gains.
+    const base = buildAbideWithMeEightBarPlan(1, 96);
+    const plan = ValidatedPlaybackPlan.fromDTO({
+      ...base,
+      partTimbres: [makeTimbrePlan("choir-aah", { partId: "p_s" })],
+    });
+    const effects = buildBusAndMixEffects(
+      plan,
+      DEFAULT_PART_MIX_POLICY,
+      { mode: "spotlight", focusedPartId: "p_s", mutedPartIds: [] },
+      new Map(),
+      0.015
+    );
+    const types = effects.map((e) => e.type);
+    expect(types.indexOf("ApplyTimbreFormants")).toBeGreaterThan(types.indexOf("EnsurePartBuses"));
+    expect(types.indexOf("ApplyTimbreFormants")).toBeLessThan(types.indexOf("ApplyMix"));
   });
 
   it("FIX-AC6-02: dynamically switches vocal <-> non-vocal (3 <-> 0 filters) preserving partMixGain & stage", () => {
