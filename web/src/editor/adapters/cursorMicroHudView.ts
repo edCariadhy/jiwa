@@ -1,6 +1,7 @@
 import type { EditorSnapshot } from "../domain/actions";
 import { ChordVoicePolicy } from "../domain/chordVoicePolicy";
 import { CursorPosition, getRootTimeSignature } from "../domain/cursor";
+import { EnsemblePartBadgeSpec, EnsemblePartPolicy } from "../domain/ensemblePartPolicy";
 import { ExpressionBadgeSpec, ExpressionPolicy } from "../domain/expressionPolicy";
 import { GraceTupletBadgeSpec } from "../domain/graceTupletPolicy";
 import { RepeatVoltaBadgeSpec, RepeatVoltaPolicy } from "../domain/repeatVoltaPolicy";
@@ -24,7 +25,8 @@ export class CursorMicroHudView {
       return;
     }
     this.root.hidden = false;
-    const part = snap.score.parts.find((p) => p.partId === snap.cursor.partId) ?? snap.score.parts[0];
+    const part = EnsemblePartPolicy.resolveActivePart(snap.score, snap.cursor, snap.selection) ?? snap.score.parts[0];
+    const partTokens = EnsemblePartBadgeSpec.fromPart(part).tokens();
     const ts = getRootTimeSignature(snap.score);
     const durLabel = snap.duration.label(ts);
     const voiceCount = ChordVoicePolicy.countVoicesAtCursor(snap.score, snap.cursor);
@@ -57,7 +59,7 @@ export class CursorMicroHudView {
       snap.selection,
     );
     const repeatVoltaTokens = RepeatVoltaBadgeSpec.fromMeasureMeta(activeMeta).tokens();
-    const badgeText = [...exprTokens, ...graceTupletTokens, ...repeatVoltaTokens].join(", ");
+    const badgeText = [...partTokens, ...exprTokens, ...graceTupletTokens, ...repeatVoltaTokens].join(", ");
     const exprSuffix = badgeText ? ` · ${badgeText}` : "";
     this.root.textContent = `${part?.name ?? "Part"} · ${voiceLabel} · ${durLabel} · ${modeLabel}${exprSuffix}${pedal}`;
   }

@@ -468,4 +468,86 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(hud.root.textContent).toContain(":|");
     expect(hud.root.textContent).toContain("1.");
   });
+
+  it("Slice 6: appends chamber presets, part instrument/transposition <select> controls after clefSelect, Cmd+K actions & Micro-HUD transposition badge", () => {
+    const dispatch = vi.fn();
+    const focusCanvas = vi.fn();
+    const header = new ChromeHeaderView({ dispatch, focusCanvas });
+    const empty = new EmptyPresetView(dispatch);
+    const tokenView = new OnCanvasTokenView({ dispatch, focusCanvas });
+    const palette = new CommandPaletteView(dispatch);
+    const hud = new CursorMicroHudView();
+
+    // Header keeps <= 6 groups and preserves "jiwa ▾" & "New: Single Melody" before new presets.
+    expect(header.root.querySelectorAll(".jiwa-header-control").length).toBeLessThanOrEqual(6);
+    const menuLabels = Array.from(header.root.querySelectorAll(".jiwa-dropdown-menu button")).map((b) => b.textContent);
+    const smIdx = menuLabels.indexOf("New: Single Melody");
+    expect(smIdx).toBeGreaterThanOrEqual(0);
+    expect(menuLabels[smIdx + 1]).toBe("New: String Quartet");
+    expect(menuLabels[smIdx + 2]).toBe("New: Clarinet + Piano");
+
+    const emptyLabels = Array.from(empty.root.querySelectorAll("button")).map((b) => b.textContent);
+    const emptySmIdx = emptyLabels.indexOf("Single Melody");
+    expect(emptySmIdx).toBeGreaterThanOrEqual(0);
+    expect(emptyLabels[emptySmIdx + 1]).toBe("New: String Quartet");
+    expect(emptyLabels[emptySmIdx + 2]).toBe("New: Clarinet + Piano");
+
+    // Token bar preserves button.jiwa-token-chip indices 0..5 intact.
+    const chipButtons = Array.from(tokenView.root.querySelectorAll("button.jiwa-token-chip"));
+    expect(chipButtons).toHaveLength(6);
+
+    const session = EditorSessionFactory.createBooting();
+    const concertScore = makeScore();
+    session.applyAction({ type: "BootSucceeded", score: concertScore, history: HIST, diagnostics: [] });
+    tokenView.render(session.snapshot());
+    hud.render(session.snapshot());
+    const concertHudText = hud.root.textContent ?? "";
+    expect(concertHudText).not.toContain("in Bb");
+    expect(concertHudText).not.toContain("in Custom");
+
+    const instSelect = tokenView.root.querySelector('[data-testid="part-instrument-select"]') as HTMLSelectElement;
+    const trSelect = tokenView.root.querySelector('[data-testid="part-transposition-select"]') as HTMLSelectElement;
+    expect(instSelect.options).toHaveLength(12);
+    expect(trSelect.options).toHaveLength(6);
+    instSelect.value = "clarinet";
+    instSelect.dispatchEvent(new Event("change"));
+    expect(dispatch).toHaveBeenCalledWith({ type: "SetPartInstrument", partId: "p_s", role: "clarinet" });
+    expect(focusCanvas).toHaveBeenCalled();
+
+    trSelect.value = "bb";
+    trSelect.dispatchEvent(new Event("change"));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "SetPartTransposition",
+      partId: "p_s",
+      transpose: { diatonic: -1, chromatic: -2, octaveChange: 0 },
+    });
+
+    // Dynamic Custom option & Micro-HUD badge on non-preset transposition.
+    const customScore: ScoreDTO = {
+      ...concertScore,
+      parts: [{ ...concertScore.parts[0]!, role: "clarinet", transpose: { diatonic: -3, chromatic: -5, octaveChange: 0 } }],
+    };
+    session.applyAction({ type: "BootSucceeded", score: customScore, history: HIST, diagnostics: [] });
+    tokenView.render(session.snapshot());
+    hud.render(session.snapshot());
+    expect(trSelect.value).toBe("custom:-3:-5:0");
+    expect(trSelect.querySelector('option[data-custom="true"]')?.textContent).toBe("Custom (-5)");
+    expect(hud.root.textContent).toContain("in Custom (-5)");
+
+    // Returning to Concert C removes temporary custom option.
+    session.applyAction({ type: "BootSucceeded", score: concertScore, history: HIST, diagnostics: [] });
+    tokenView.render(session.snapshot());
+    expect(trSelect.querySelector('option[data-custom="true"]')).toBeNull();
+    expect(trSelect.value).toBe("concert");
+
+    // Cmd+K exposes presets, 12 roles, and 6 transposition presets.
+    palette.focus();
+    const palText = palette.root.textContent ?? "";
+    expect(palText).toContain("New: String Quartet");
+    expect(palText).toContain("New: Clarinet + Piano");
+    expect(palText).toContain("Set Part Instrument: Clarinet");
+    expect(palText).toContain("Set Part Instrument: Violin");
+    expect(palText).toContain("Transpose Part: Bb (-2)");
+    expect(palText).toContain("Transpose Part: Concert C (0)");
+  });
 });

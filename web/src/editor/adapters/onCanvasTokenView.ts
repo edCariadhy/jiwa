@@ -1,6 +1,13 @@
-import type { ClefKind } from "../../contracts";
+import type { ClefKind, PartRole } from "../../contracts";
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { getActiveKeySignature, getActiveTempo, getRootTimeSignature } from "../domain/cursor";
+import {
+  CANONICAL_PART_ROLES,
+  EnsemblePartPolicy,
+  PART_ROLE_LABELS,
+  TRANSPOSITION_PRESETS,
+  TranspositionSelectModel,
+} from "../domain/ensemblePartPolicy";
 import { IsValidCustomMeterSpec } from "../domain/specifications";
 
 export interface OnCanvasTokenCallbacks {
@@ -22,6 +29,8 @@ export class OnCanvasTokenView {
   private readonly pickupBtn: HTMLButtonElement;
   private readonly tempoBtn: HTMLButtonElement;
   private readonly clefSelect: HTMLSelectElement;
+  private readonly instrumentSelect: HTMLSelectElement;
+  private readonly transpositionSelect: HTMLSelectElement;
   private readonly inlineForm: HTMLFormElement;
   private readonly inlineInput: HTMLInputElement;
   private readonly validMeterSpec = new IsValidCustomMeterSpec();
@@ -77,6 +86,47 @@ export class OnCanvasTokenView {
       this.cb.focusCanvas();
     });
 
+    this.instrumentSelect = document.createElement("select");
+    this.instrumentSelect.className = "jiwa-token-chip";
+    this.instrumentSelect.dataset.testid = "part-instrument-select";
+    this.instrumentSelect.setAttribute("aria-label", "Active Part Instrument");
+    for (const role of CANONICAL_PART_ROLES) {
+      const opt = document.createElement("option");
+      opt.value = role;
+      opt.textContent = `Part: ${PART_ROLE_LABELS[role]}`;
+      this.instrumentSelect.appendChild(opt);
+    }
+    this.instrumentSelect.addEventListener("change", () => {
+      const activePart = this.currentSnap
+        ? EnsemblePartPolicy.resolveActivePart(this.currentSnap.score, this.currentSnap.cursor, this.currentSnap.selection)
+        : null;
+      if (activePart) {
+        this.cb.dispatch({ type: "SetPartInstrument", partId: activePart.partId, role: this.instrumentSelect.value as PartRole });
+      }
+      this.cb.focusCanvas();
+    });
+
+    this.transpositionSelect = document.createElement("select");
+    this.transpositionSelect.className = "jiwa-token-chip";
+    this.transpositionSelect.dataset.testid = "part-transposition-select";
+    this.transpositionSelect.setAttribute("aria-label", "Active Part Transposition");
+    for (const preset of TRANSPOSITION_PRESETS) {
+      const opt = document.createElement("option");
+      opt.value = preset.id;
+      opt.textContent = preset.label;
+      this.transpositionSelect.appendChild(opt);
+    }
+    this.transpositionSelect.addEventListener("change", () => {
+      const activePart = this.currentSnap
+        ? EnsemblePartPolicy.resolveActivePart(this.currentSnap.score, this.currentSnap.cursor, this.currentSnap.selection)
+        : null;
+      const parsed = TranspositionSelectModel.parseOptionValue(this.transpositionSelect.value);
+      if (activePart && parsed.ok) {
+        this.cb.dispatch({ type: "SetPartTransposition", partId: activePart.partId, transpose: parsed.transpose });
+      }
+      this.cb.focusCanvas();
+    });
+
     this.inlineForm = document.createElement("form");
     this.inlineForm.hidden = true;
     this.inlineInput = document.createElement("input");
@@ -103,6 +153,8 @@ export class OnCanvasTokenView {
       this.pickupBtn,
       this.tempoBtn,
       this.clefSelect,
+      this.instrumentSelect,
+      this.transpositionSelect,
       this.inlineForm,
     );
   }
@@ -125,6 +177,24 @@ export class OnCanvasTokenView {
     const staffId = snap.cursor.staffId ?? snap.score.parts[0]?.staves[0]?.staffId;
     const activeStaff = snap.score.parts.flatMap((p) => p.staves).find((s) => s.staffId === staffId);
     if (activeStaff) this.clefSelect.value = activeStaff.clef;
+
+    const activePart = EnsemblePartPolicy.resolveActivePart(snap.score, snap.cursor, snap.selection);
+    if (activePart) {
+      this.instrumentSelect.value = activePart.role;
+      const model = TranspositionSelectModel.fromPart(activePart);
+      const existingCustom = this.transpositionSelect.querySelector('option[data-custom="true"]');
+      const customOpt = model.customOption();
+      if (customOpt) {
+        const opt = (existingCustom as HTMLOptionElement | null) ?? document.createElement("option");
+        opt.dataset.custom = "true";
+        opt.value = customOpt.value;
+        opt.textContent = customOpt.label;
+        if (!existingCustom) this.transpositionSelect.appendChild(opt);
+      } else if (existingCustom) {
+        existingCustom.remove();
+      }
+      this.transpositionSelect.value = model.selectedValue;
+    }
   }
 
   private openToken(

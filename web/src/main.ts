@@ -16,7 +16,11 @@ function parseConfig(): AppBootstrapConfig {
     params.get("layout") === "paginated" ? "paginated" : "continuous";
   const presetParam = params.get("preset");
   const initialPreset: EnsemblePreset | undefined =
-    presetParam === "satb-choir" || presetParam === "satb-piano" || presetParam === "single-melody"
+    presetParam === "satb-choir" ||
+    presetParam === "satb-piano" ||
+    presetParam === "single-melody" ||
+    presetParam === "string-quartet" ||
+    presetParam === "clarinet-piano"
       ? presetParam
       : undefined;
 
