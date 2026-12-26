@@ -13,7 +13,7 @@
 
 ## In Three Sentences
 
-Today `pkg/core/musicxml` shoves chord tones into voice slot 1 and hard-rejects MusicXML voices above 4, crashing three chamber scores and dropping over a thousand tones and left-hand voices across the corpus. This design maps MusicXML voices per staff into slots 0 through 3, merges chord tones into true multi-note chord events with per-MIDI partial ties, and compiles simultaneous playback events with independent per-pitch tie coalescing. All transformations remain pure, stdlib-only Go functions with zero floating-point math in MusicXML and zero changes to frozen governance or corpus files.
+Today `pkg/core/musicxml` shoves chord tones into voice slot 1 and drops MusicXML voices above 4, crashing three chamber scores and losing over a thousand tones and left-hand voices. This design projects voices per staff into slots 0..3, merges stacked tones into multi-note chords with per-MIDI partial ties, and compiles polyphonic playback with independent per-pitch tie coalescing. All logic stays pure, stdlib-only Go with zero floats in MusicXML and zero changes to frozen governance or corpus files.
 
 ## At-a-Glance Snapshot
 
