@@ -755,4 +755,79 @@ describe("HotSwapReconciler & LookaheadWindowPolicy", () => {
       expect((err as PlaybackDomainError).code).toBe("ErrInvalidPlaybackPlan");
     }
   });
+
+  it("EMP5 / FIX-AC10-01..03: accepts all 6 InstrumentKinds, rejects unknown instruments, and fades out on instrument hot-swap", () => {
+    const base = makeSatbFourBarPlan(1, 96);
+    const instruments = ["vocal", "piano", "strings", "woodwind", "brass", "organ"] as const;
+    const validSix = ValidatedPlaybackPlan.fromDTO({
+      ...base,
+      events: base.events.map((ev, i) => ({ ...ev, instrument: instruments[i % instruments.length]! })),
+    });
+    expect(validSix.events.length).toBe(base.events.length);
+
+    expect(() =>
+      ValidatedPlaybackPlan.fromDTO({
+        ...base,
+        events: [{ ...base.events[0]!, instrument: "theremin" as never }, ...base.events.slice(1)],
+      })
+    ).toThrowError(PlaybackDomainError);
+
+    const nextPlan = ValidatedPlaybackPlan.fromDTO({
+      scoreRevision: 20,
+      tempoBpm: 96,
+      totalDurationBeat: { num: 1, den: 1 },
+      totalDurationSec: 2.5,
+      measureSpans: [
+        {
+          measureId: "m_1",
+          measureIndex: 0,
+          measureNumber: 1,
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+          beatDurationSec: 0.625,
+        },
+      ],
+      playheadSpans: [
+        { eventId: "e_1", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5 },
+      ],
+      events: [
+        {
+          eventId: "e_1",
+          partId: "p_1",
+          staffId: "s_1",
+          voiceSlot: 0,
+          measureId: "m_1",
+          instrument: "woodwind",
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+          timingOffsetUs: 0,
+          midiPitch: 67,
+          velocity: 84,
+          endVelocity: 84,
+        },
+      ],
+    });
+    const ledger = SustainingVoiceLedger.empty().record([
+      {
+        voiceId: "v_swap",
+        eventId: "e_1",
+        partId: "p_1",
+        staffId: "s_1",
+        voiceSlot: 0,
+        instrument: "vocal",
+        midiPitch: 67,
+        startSongSec: 0,
+        endSongSec: 2.5,
+        audioStartSec: 10.0,
+        audioEndSec: 12.5,
+      },
+    ]);
+    const rec = DEFAULT_HOT_SWAP_RECONCILER.reconcile(ledger, nextPlan, 0.5, 0.5, 10.5, false);
+    expect(rec.keepIds.size).toBe(0);
+    expect(rec.fadeOutIds).toEqual(["v_swap"]);
+  });
 });

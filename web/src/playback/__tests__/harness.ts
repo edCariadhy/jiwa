@@ -36,6 +36,8 @@ export function createPlaybackTestHarness(opts?: {
   let playheadCb: (() => void) | null = null;
   let unlockCalls = 0;
   let closeCalls = 0;
+  const pianoZoneCalls: Array<readonly number[]> = [];
+  const vocalZoneCalls: Array<readonly number[]> = [];
 
   let resolvePianoDecode: ((res: SampleDecodeResult) => void) | null = null;
   let resolveVocalDecode: ((res: SampleDecodeResult) => void) | null = null;
@@ -75,21 +77,23 @@ export function createPlaybackTestHarness(opts?: {
   };
 
   const sampleLoader: SampleLoaderPort = {
-    ensurePianoZonesDecoded: async () => {
+    ensurePianoZonesDecoded: async (zoneIds) => {
+      pianoZoneCalls.push(zoneIds);
       if (opts?.decodeDeferred) {
         return new Promise<SampleDecodeResult>((resolve) => {
           resolvePianoDecode = resolve;
         });
       }
-      return opts?.pianoResult ?? { ok: true, decodedCount: 4, elapsedMs: 10 };
+      return opts?.pianoResult ?? { ok: true, decodedCount: zoneIds.length, elapsedMs: 10 };
     },
-    ensureVocalZonesDecoded: async () => {
+    ensureVocalZonesDecoded: async (zoneIds) => {
+      vocalZoneCalls.push(zoneIds);
       if (opts?.decodeDeferred) {
         return new Promise<SampleDecodeResult>((resolve) => {
           resolveVocalDecode = resolve;
         });
       }
-      return opts?.vocalResult ?? { ok: true, decodedCount: 2, elapsedMs: 8 };
+      return opts?.vocalResult ?? { ok: true, decodedCount: zoneIds.length, elapsedMs: 8 };
     },
     getDecodedAsset: () => undefined,
     dispose: vi.fn(),
@@ -191,6 +195,8 @@ export function createPlaybackTestHarness(opts?: {
     hasActiveTimers: () => lookaheadCb !== null || playheadCb !== null,
     getUnlockCalls: () => unlockCalls,
     getCloseCalls: () => closeCalls,
+    pianoZoneCalls,
+    vocalZoneCalls,
     getActiveVoiceIds: () => new Set(activeVoices.keys()),
     scheduledHybrid,
     scheduledSynth,

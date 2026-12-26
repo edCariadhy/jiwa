@@ -1,10 +1,27 @@
+import { isVocalRole } from "../core/mixAndStage";
 import type {
   AuditionNoteCommand,
   AuditionVoicePort,
+  PlaybackPartRole,
   SampleLoaderPort,
 } from "../ports";
 import type { WebAudioPartMixBusAdapter } from "./partMixBus";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
+
+const AUDITION_WAVEFORM: Readonly<Record<PlaybackPartRole, OscillatorType>> = {
+  piano: "triangle",
+  soprano: "sine",
+  alto: "sine",
+  tenor: "sine",
+  bass: "sine",
+  melody: "sine",
+  violin: "sawtooth",
+  viola: "sawtooth",
+  cello: "sawtooth",
+  horn: "sawtooth",
+  clarinet: "square",
+  organ: "square",
+};
 
 interface ActiveAuditionNode {
   readonly stopTarget: { stop(when?: number): void; disconnect(): void };
@@ -60,7 +77,10 @@ export class HybridAuditionVoiceAdapter implements AuditionVoicePort {
       gain.gain.linearRampToValueAtTime(0.0001, releaseEnd);
       gain.connect(master);
 
-      const pianoAsset = this.sampleLoader.getDecodedAsset("piano", cmd.pianoRootMidi);
+      const usePianoSample = cmd.role === "piano" || isVocalRole(cmd.role);
+      const pianoAsset = usePianoSample
+        ? this.sampleLoader.getDecodedAsset("piano", cmd.pianoRootMidi)
+        : undefined;
       if (pianoAsset) {
         const src = ctx.createBufferSource();
         src.buffer = pianoAsset.audioBuffer;
@@ -83,7 +103,7 @@ export class HybridAuditionVoiceAdapter implements AuditionVoicePort {
         src.stop(releaseEnd + 0.005);
       } else {
         const osc = ctx.createOscillator();
-        osc.type = cmd.role === "piano" ? "triangle" : "sine";
+        osc.type = AUDITION_WAVEFORM[cmd.role] ?? "sine";
         osc.frequency.setValueAtTime(440 * Math.pow(2, (cmd.midiPitch - 69) / 12), start);
         osc.connect(gain);
 

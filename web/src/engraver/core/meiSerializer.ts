@@ -3,16 +3,11 @@ import type {
   EventDTO,
   LyricDTO,
   MeasureMetaDTO,
-  PartDTO,
-  PartRole,
   ScoreDTO,
-  StaffDTO,
-  TimeSignature,
   VoiceSlot,
 } from "../../contracts/score";
 import { BarAccidentalState, type ResolvedAccidental } from "./accidentals";
 import { MetricBeamPolicy, type VoiceBeamItem } from "./beaming";
-import { ClefSpec } from "./clef";
 import type { DurationSpec } from "./duration";
 import { EngraverError, type MeiDocument } from "./errors";
 import { EventExpressionSpec } from "./expression";
@@ -25,17 +20,16 @@ import {
   type LeftBarlineStyle,
   type RightBarlineStyle,
 } from "./repeats";
+import {
+  TranspositionSpec,
+  buildMidScoreDefLines,
+  buildRootScoreDefLines,
+  hasMixedKeySignatures,
+  type StaffRenderEntry,
+} from "./scoreDef";
 import { SpanIndex, chordNoteXmlId, type EventLocation } from "./spanIndex";
 import { GraceTupletSpec, groupLayerItems, type VoiceLayerItem } from "./tupletGrace";
 import { EngraverInputSpec } from "./validate";
-
-interface StaffEntry {
-  readonly part: PartDTO;
-  readonly staff: StaffDTO;
-  readonly staffN: number;
-}
-
-const VOCAL_ROLES: ReadonlySet<PartRole> = new Set(["soprano", "alto", "tenor", "bass"]);
 
 const MEI_LEFT_BARLINE: Readonly<Record<LeftBarlineStyle, string>> = { "repeat-start": "rptstart", double: "dbl" };
 const MEI_RIGHT_BARLINE: Readonly<Record<RightBarlineStyle, string>> = {
@@ -44,29 +38,6 @@ const MEI_RIGHT_BARLINE: Readonly<Record<RightBarlineStyle, string>> = {
   "repeat-end": "rptend",
   "repeat-both": "rptboth",
 };
-
-function buildMidScoreDefXml(
-  index: number,
-  meta: MeasureMetaDTO,
-  activeTs: TimeSignature,
-  accStates: BarAccidentalState[]
-): { xml: string | null; nextTs: TimeSignature } {
-  if (index === 0 || (meta.timeSignature === undefined && meta.keySignature === undefined)) {
-    return { xml: null, nextTs: activeTs };
-  }
-  const attrs: string[] = [];
-  let nextTs = activeTs;
-  if (meta.keySignature !== undefined) {
-    const nextKey = KeySignatureSpec.fromDTO(meta.keySignature);
-    attrs.push(`keysig="${nextKey.toMeiKeySig()}"`);
-    for (let s = 0; s < accStates.length; s++) accStates[s] = accStates[s]!.resetKeySignature(nextKey);
-  }
-  if (meta.timeSignature !== undefined) {
-    nextTs = meta.timeSignature;
-    attrs.push(`meter.count="${nextTs.beats}" meter.unit="${nextTs.beatType}"`);
-  }
-  return { xml: `          <scoreDef ${attrs.join(" ")}/>`, nextTs };
-}
 
 function escapeXml(value: string): string {
   return value
@@ -96,58 +67,6 @@ function serializeLyricsXml(lyrics: readonly LyricDTO[]): string {
     .join("");
 }
 
-function buildStaffGroupXml(parts: readonly PartDTO[], staffNByStaffId: ReadonlyMap<string, number>): string[] {
-  const lines: string[] = ["            <staffGrp>"];
-  let idx = 0;
-
-  while (idx < parts.length) {
-    const part = parts[idx]!;
-    if (VOCAL_ROLES.has(part.role)) {
-      lines.push('              <staffGrp symbol="bracket" bar.thru="false">');
-      while (idx < parts.length && VOCAL_ROLES.has(parts[idx]!.role)) {
-        const vocalPart = parts[idx]!;
-        for (const staff of vocalPart.staves) {
-          const staffN = staffNByStaffId.get(staff.staffId)!;
-          const clefAttrs = ClefSpec.fromKind(staff.clef).toMeiAttrs();
-          lines.push(
-            `                <staffDef n="${staffN}" lines="5" ${clefAttrs}><label>${escapeXml(vocalPart.name)}</label><labelAbbr>${escapeXml(vocalPart.shortName)}</labelAbbr></staffDef>`
-          );
-        }
-        idx += 1;
-      }
-      lines.push("              </staffGrp>");
-      continue;
-    }
-
-    if (part.role === "piano") {
-      lines.push('              <staffGrp symbol="brace" bar.thru="true">');
-      lines.push(
-        `                <label>${escapeXml(part.name)}</label><labelAbbr>${escapeXml(part.shortName)}</labelAbbr>`
-      );
-      for (const staff of part.staves) {
-        const staffN = staffNByStaffId.get(staff.staffId)!;
-        const clefAttrs = ClefSpec.fromKind(staff.clef).toMeiAttrs();
-        lines.push(`                <staffDef n="${staffN}" lines="5" ${clefAttrs}/>`);
-      }
-      lines.push("              </staffGrp>");
-      idx += 1;
-      continue;
-    }
-
-    for (const staff of part.staves) {
-      const staffN = staffNByStaffId.get(staff.staffId)!;
-      const clefAttrs = ClefSpec.fromKind(staff.clef).toMeiAttrs();
-      lines.push(
-        `              <staffDef n="${staffN}" lines="5" ${clefAttrs}><label>${escapeXml(part.name)}</label><labelAbbr>${escapeXml(part.shortName)}</labelAbbr></staffDef>`
-      );
-    }
-    idx += 1;
-  }
-
-  lines.push("            </staffGrp>");
-  return lines;
-}
-
 /** Pure deterministic multistaff ScoreDTO -> MEI 5.0 XML serializer (EI-2..EI-7). */
 export class MeiSerializer implements MeiSerializerPort {
   private readonly beamPolicy: BeamBucketPolicy;
@@ -163,14 +82,15 @@ export class MeiSerializer implements MeiSerializerPort {
       throw new EngraverError("ErrInvalidScoreInput", reasons.join("; "), { reasons });
     }
 
-    const staffEntries: StaffEntry[] = [];
+    const staffEntries: StaffRenderEntry[] = [];
     const staffNByStaffId = new Map<string, number>();
     const eventLocationById = new Map<string, EventLocation>();
 
     for (const part of score.parts) {
+      const transposition = TranspositionSpec.fromDTO(part.transpose);
       for (const staff of part.staves) {
         const staffN = staffEntries.length + 1;
-        staffEntries.push({ part, staff, staffN });
+        staffEntries.push({ part, staff, staffN, transposition });
         staffNByStaffId.set(staff.staffId, staffN);
         for (const measure of staff.measures) {
           for (let vIdx = 0; vIdx < measure.voices.length; vIdx++) {
@@ -194,15 +114,25 @@ export class MeiSerializer implements MeiSerializerPort {
     const rootKeySpec = KeySignatureSpec.fromDTO(firstMeta.keySignature!);
     const rootTs = firstMeta.timeSignature!;
     const hasPickup = firstMeta.capacityOverride !== undefined;
+    const mixedKeysig = hasMixedKeySignatures(score.parts);
 
-    const accStates = staffEntries.map(() => BarAccidentalState.initial(rootKeySpec));
+    const accStates = staffEntries.map((entry) =>
+      BarAccidentalState.initial(entry.transposition.resolveWrittenKey(rootKeySpec))
+    );
     let activeTs = rootTs;
     const sectionItems: string[] = [];
 
     for (const run of groupSectionRuns(score.measureMap)) {
       if (run.kind === "measure") {
         const meta = score.measureMap[run.index]!;
-        const sd = buildMidScoreDefXml(run.index, meta, activeTs, accStates);
+        const sd = buildMidScoreDefLines({
+          index: run.index,
+          meta,
+          activeTs,
+          staffEntries,
+          accStates,
+          mixedKeysig,
+        });
         activeTs = sd.nextTs;
         if (sd.xml) sectionItems.push(sd.xml);
         sectionItems.push(
@@ -210,7 +140,14 @@ export class MeiSerializer implements MeiSerializerPort {
         );
         continue;
       }
-      const openSd = buildMidScoreDefXml(run.indices[0]!, score.measureMap[run.indices[0]!]!, activeTs, accStates);
+      const openSd = buildMidScoreDefLines({
+        index: run.indices[0]!,
+        meta: score.measureMap[run.indices[0]!]!,
+        activeTs,
+        staffEntries,
+        accStates,
+        mixedKeysig,
+      });
       activeTs = openSd.nextTs;
       if (openSd.xml) sectionItems.push(openSd.xml);
       const endingChildren: string[] = [];
@@ -218,9 +155,17 @@ export class MeiSerializer implements MeiSerializerPort {
         const idx = run.indices[pos]!;
         const meta = score.measureMap[idx]!;
         if (pos > 0) {
-          const innerSd = buildMidScoreDefXml(idx, meta, activeTs, accStates);
+          const innerSd = buildMidScoreDefLines({
+            index: idx,
+            meta,
+            activeTs,
+            staffEntries,
+            accStates,
+            mixedKeysig,
+            baseIndent: "            ",
+          });
           activeTs = innerSd.nextTs;
-          if (innerSd.xml) endingChildren.push(`  ${innerSd.xml}`);
+          if (innerSd.xml) endingChildren.push(innerSd.xml);
         }
         endingChildren.push(
           this.serializeMeasure(idx, meta, new MetricContext(meta, activeTs, hasPickup), staffEntries, accStates, spanIndex, staffNByStaffId)
@@ -243,9 +188,13 @@ export class MeiSerializer implements MeiSerializerPort {
       "    <body>",
       "      <mdiv>",
       "        <score>",
-      `          <scoreDef keysig="${rootKeySpec.toMeiKeySig()}" meter.count="${rootTs.beats}" meter.unit="${rootTs.beatType}">`,
-      ...buildStaffGroupXml(score.parts, staffNByStaffId),
-      "          </scoreDef>",
+      ...buildRootScoreDefLines({
+        parts: score.parts,
+        staffNByStaffId,
+        rootKeySpec,
+        rootTs,
+        escapeXml,
+      }),
       "          <section>",
       ...sectionItems,
       "          </section>",
@@ -269,7 +218,7 @@ export class MeiSerializer implements MeiSerializerPort {
     index: number,
     meta: MeasureMetaDTO,
     metricCtx: MetricContext,
-    staffEntries: readonly StaffEntry[],
+    staffEntries: readonly StaffRenderEntry[],
     accStates: BarAccidentalState[],
     spanIndex: SpanIndex,
     staffNByStaffId: ReadonlyMap<string, number>

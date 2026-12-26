@@ -14,6 +14,7 @@ import {
   SPOTLIGHT_NON_FOCUSED_GAIN,
   StagePositionVO,
   getFormantBankSpec,
+  isVocalRole,
 } from "../mixAndStage";
 import {
   applyTrimAndRamp,
@@ -109,6 +110,29 @@ describe("AudioZoneCatalog (14 Piano + 4 Vocal zones)", () => {
     expect(DEFAULT_AUDIO_ZONE_CATALOG.getVocalZone(40).assetPath("/audio/")).toBe(
       "/audio/vocal-40-e2.wav"
     );
+  });
+
+  it("FIX-AC10-01: requests 0 sample zones for strings/woodwind/brass/organ and Piano-only for Clarinet+Piano", () => {
+    const quartetEvents: TimedEvent[] = [
+      makeTimedEvent({ eventId: "q1", partId: "p_vn1", instrument: "strings", midiPitch: 76 }),
+      makeTimedEvent({ eventId: "q2", partId: "p_va", instrument: "strings", midiPitch: 60 }),
+      makeTimedEvent({ eventId: "q3", partId: "p_vc", instrument: "strings", midiPitch: 48 }),
+      makeTimedEvent({ eventId: "q4", partId: "p_hn", instrument: "brass", midiPitch: 55 }),
+      makeTimedEvent({ eventId: "q5", partId: "p_org", instrument: "organ", midiPitch: 64 }),
+    ];
+    expect(DEFAULT_AUDIO_ZONE_CATALOG.requiredZonesFor(quartetEvents)).toEqual({
+      pianoZones: [],
+      vocalZones: [],
+    });
+
+    const clarinetPiano: TimedEvent[] = [
+      makeTimedEvent({ eventId: "c1", partId: "p_cl", instrument: "woodwind", midiPitch: 70 }),
+      makeTimedEvent({ eventId: "p1", partId: "p_pno", instrument: "piano", midiPitch: 60 }),
+    ];
+    expect(DEFAULT_AUDIO_ZONE_CATALOG.requiredZonesFor(clarinetPiano)).toEqual({
+      pianoZones: [60],
+      vocalZones: [],
+    });
   });
 });
 
@@ -238,6 +262,54 @@ describe("StagePositionVO & PartMixPolicy", () => {
     expect(missingOne.find((t) => t.partId === "p_bass")!.partMixGain).toBe(0.0);
     expect(missingOne.find((t) => t.partId === "p_soprano")!.partMixGain).toBe(0.0);
     expect(missingOne.find((t) => t.partId === "p_alto")!.partMixGain).toBe(1.0);
+  });
+
+  it("EMP5: classifies 6 instruments, 12 roles, isVocalRole, organ-before-strings, cello-before-violin, and direct non-vocal bus", () => {
+    for (const v of ["soprano", "alto", "tenor", "bass", "melody"] as const) {
+      expect(isVocalRole(v)).toBe(true);
+    }
+    for (const nv of ["piano", "violin", "viola", "cello", "clarinet", "horn", "organ"] as const) {
+      expect(isVocalRole(nv)).toBe(false);
+    }
+    for (const role of ["violin", "viola", "cello", "clarinet", "horn", "organ"] as const) {
+      const pos = StagePositionVO.defaultForRole(role).toDTO();
+      expect(pos.x).toBeGreaterThanOrEqual(0);
+      expect(pos.x).toBeLessThanOrEqual(1);
+      expect(getFormantBankSpec(role).bands).toHaveLength(3);
+    }
+
+    const profiles = DEFAULT_PART_PROFILE_RESOLVER.resolveFromPlan(
+      [
+        { eventId: "r1", partId: "p_cl", staffId: "s_cl", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 1 },
+        { eventId: "r2", partId: "p_vc", staffId: "s_vc", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 1 },
+        { eventId: "r3", partId: "p_violone_organ", staffId: "s_org", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 1 },
+        { eventId: "r4", partId: "p_vn1", staffId: "s_vn1", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 1 },
+        { eventId: "r5", partId: "p_hn", staffId: "s_hn", measureId: "m1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 1 },
+      ],
+      [
+        makeTimedEvent({ eventId: "e1", partId: "p_cl", staffId: "s_cl", instrument: "woodwind" }),
+        makeTimedEvent({ eventId: "e2", partId: "p_vc", staffId: "s_vc", instrument: "strings" }),
+        makeTimedEvent({ eventId: "e3", partId: "p_violone_organ", staffId: "s_org", instrument: "organ" }),
+        makeTimedEvent({ eventId: "e4", partId: "p_vn1", staffId: "s_vn1", instrument: "strings" }),
+        makeTimedEvent({ eventId: "e5", partId: "p_hn", staffId: "s_hn", instrument: "brass" }),
+      ]
+    );
+    expect(profiles.map((p) => `${p.partId}:${p.role}:${p.instrument}`)).toEqual([
+      "p_cl:clarinet:woodwind",
+      "p_vc:cello:strings",
+      "p_violone_organ:organ:organ",
+      "p_vn1:violin:strings",
+      "p_hn:horn:brass",
+    ]);
+
+    const targets = DEFAULT_PART_MIX_POLICY.computeTargets(profiles, {
+      mode: "spotlight",
+      focusedPartId: "p_cl",
+      mutedPartIds: [],
+    });
+    expect(targets.every((t) => t.vocalSendGain === 0.0 && t.pianoSendGain === 1.0)).toBe(true);
+    expect(targets.find((t) => t.partId === "p_cl")!.partMixGain).toBe(1.0);
+    expect(targets.find((t) => t.partId === "p_vn1")!.partMixGain).toBe(SPOTLIGHT_NON_FOCUSED_GAIN);
   });
 });
 

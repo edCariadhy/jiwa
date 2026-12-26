@@ -1,4 +1,5 @@
-import type { VoiceSlot } from "../contracts/score";
+import type { InstrumentKind } from "../contracts/playback";
+import type { PartRole, VoiceSlot } from "../contracts/score";
 
 export type AudioUnlockStatus = "running" | "resuming" | "unavailable";
 
@@ -73,7 +74,7 @@ export interface ScheduledNoteCommand {
   readonly partId: string;
   readonly staffId: string;
   readonly voiceSlot: VoiceSlot;
-  readonly instrument: "vocal" | "piano";
+  readonly instrument: InstrumentKind;
   readonly midiPitch: number;
   readonly pianoRootMidi: PianoZoneId;
   readonly pianoPlaybackRate: number;
@@ -105,7 +106,7 @@ export interface StageAcousticParams {
   readonly lpfHz: number;
 }
 
-export type PlaybackPartRole = "soprano" | "alto" | "tenor" | "bass" | "piano" | "melody";
+export type PlaybackPartRole = PartRole;
 
 export interface PartMixBusPort {
   ensurePartBus(partId: string, role: PlaybackPartRole): void;

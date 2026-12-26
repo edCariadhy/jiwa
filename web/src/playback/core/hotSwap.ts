@@ -1,3 +1,4 @@
+import type { InstrumentKind } from "../../contracts/playback";
 import type { VoiceSlot } from "../../contracts/score";
 import type { ValidatedPlaybackPlan } from "./validatedPlan";
 
@@ -7,7 +8,7 @@ export interface ScheduledVoiceRecord {
   readonly partId: string;
   readonly staffId: string;
   readonly voiceSlot: VoiceSlot;
-  readonly instrument: "vocal" | "piano";
+  readonly instrument: InstrumentKind;
   readonly midiPitch: number;
   readonly startSongSec: number;
   readonly endSongSec: number;
@@ -200,6 +201,7 @@ export class HotSwapReconciler {
           ev.partId === voice.partId &&
           ev.staffId === voice.staffId &&
           ev.voiceSlot === voice.voiceSlot &&
+          ev.instrument === voice.instrument &&
           ev.midiPitch === voice.midiPitch &&
           Math.abs(remainingNext - remainingActive) <= 0.005
         );

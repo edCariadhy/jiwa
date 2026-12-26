@@ -1,6 +1,12 @@
 import type { Fraction, PartRole, VoiceSlot } from "./score";
 
-export type InstrumentKind = "vocal" | "piano";
+export type InstrumentKind =
+  | "vocal"
+  | "piano"
+  | "strings"
+  | "woodwind"
+  | "brass"
+  | "organ";
 
 export interface TimedEvent {
   readonly eventId: string;

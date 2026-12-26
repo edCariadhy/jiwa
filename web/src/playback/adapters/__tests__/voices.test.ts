@@ -4,7 +4,7 @@ import { HybridAuditionVoiceAdapter } from "../auditionVoice";
 import { HybridSampleVoiceAdapter } from "../hybridVoiceRenderer";
 import { WebAudioPartMixBusAdapter } from "../partMixBus";
 import { FetchWebAudioSampleLoader } from "../sampleLoader";
-import { SynthFallbackVoiceAdapter } from "../synthFallbackVoice";
+import { SYNTH_TIMBRES, SynthFallbackVoiceAdapter } from "../synthFallbackVoice";
 import { WebAudioSessionAdapter } from "../webAudioSession";
 
 function createFakeParam(initial = 1) {
@@ -273,5 +273,59 @@ describe("HybridSampleVoiceAdapter, SynthFallbackVoiceAdapter & HybridAuditionVo
     expect(audition.activeCount()).toBe(2);
     audition.stopAll(0.015);
     expect(audition.activeCount()).toBe(0);
+  });
+
+  it("EMP6 / FIX-AC10-02..03: delegates non-sampled instruments with 6 distinct timbres and forwards cancel/fade/stop/activeVoiceCount", () => {
+    expect(Object.keys(SYNTH_TIMBRES).sort()).toEqual([
+      "brass",
+      "organ",
+      "piano",
+      "strings",
+      "vocal",
+      "woodwind",
+    ]);
+
+    const env = createVoiceAudioEnv();
+    const loader = new FetchWebAudioSampleLoader(env.session, {
+      audioBaseUrl: "./audio",
+      silenceThresholdDb: -54,
+      maxLeadingTrimMs: 45,
+    });
+    const mixBus = new WebAudioPartMixBusAdapter(env.session);
+    mixBus.ensurePartBus("p_vn", "violin");
+    mixBus.ensurePartBus("p_cl", "clarinet");
+
+    const hybrid = new HybridSampleVoiceAdapter(env.session, loader, mixBus, 0.015);
+    hybrid.scheduleNote(makeNoteCmd({ voiceId: "v_vn", partId: "p_vn", instrument: "strings", audioStartSec: 5.2 }));
+    hybrid.scheduleNote(makeNoteCmd({ voiceId: "v_cl", partId: "p_cl", instrument: "woodwind", audioStartSec: 6.2 }));
+    expect(hybrid.activeVoiceCount()).toBe(2);
+    expect(env.createdSources).toHaveLength(0);
+    expect(env.createdOscillators[0]!.type).toBe("sawtooth");
+    expect(env.createdOscillators[2]!.type).toBe("square");
+
+    hybrid.fadeOutVoice("v_vn", 5.4, 0.015);
+    expect(hybrid.activeVoiceCount()).toBe(1);
+    hybrid.cancelVoicesFrom(6.0);
+    expect(hybrid.activeVoiceCount()).toBe(0);
+
+    hybrid.scheduleNote(makeNoteCmd({ voiceId: "v_org", partId: "p_cl", instrument: "organ", audioStartSec: 5.5 }));
+    expect(hybrid.activeVoiceCount()).toBe(1);
+    hybrid.stopAll(0.015);
+    expect(hybrid.activeVoiceCount()).toBe(0);
+
+    // Audition waveform mapping for chamber roles
+    const audition = new HybridAuditionVoiceAdapter(env.session, loader, mixBus, 0.015);
+    const oscBefore = env.createdOscillators.length;
+    audition.playChord([
+      { midiPitch: 67, pianoRootMidi: 66, pianoPlaybackRate: 1, vocalRootMidi: 72, vocalPlaybackRate: 1, role: "violin", velocity: 88, durationSec: 0.4 },
+      { midiPitch: 60, pianoRootMidi: 60, pianoPlaybackRate: 1, vocalRootMidi: 60, vocalPlaybackRate: 1, role: "clarinet", velocity: 88, durationSec: 0.4 },
+      { midiPitch: 55, pianoRootMidi: 54, pianoPlaybackRate: 1, vocalRootMidi: 60, vocalPlaybackRate: 1, role: "piano", velocity: 88, durationSec: 0.4 },
+    ]);
+    expect(env.createdOscillators.slice(oscBefore).map((o) => o.type)).toEqual([
+      "sawtooth",
+      "square",
+      "triangle",
+    ]);
+    audition.stopAll(0.015);
   });
 });

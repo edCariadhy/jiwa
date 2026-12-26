@@ -221,4 +221,35 @@ describe("WebAudioPartMixBusAdapter", () => {
     bus.dispose();
     headlessBus.dispose();
   });
+
+  it("EMP6 / FIX-AC10-02: allocates 0 formant bandpass filters for non-vocal roles and rebuilds bus on role switch", () => {
+    const env = createFakeAudioEnv();
+    const bus = new WebAudioPartMixBusAdapter(env.session);
+
+    for (const [id, role] of [
+      ["p_pno", "piano"],
+      ["p_cl", "clarinet"],
+      ["p_vn", "violin"],
+      ["p_hn", "horn"],
+      ["p_org", "organ"],
+    ] as const) {
+      bus.ensurePartBus(id, role);
+      expect(bus.getPartTelemetry(id)!.vocalSendGain).toBe(0.0);
+      expect(bus.getPartTelemetry(id)!.pianoSendGain).toBe(1.0);
+    }
+    expect(env.biquads.filter((b) => b.type === "bandpass")).toHaveLength(0);
+
+    // Live role change from melody -> clarinet disconnects formant bank and preserves partMixGain/stage
+    bus.ensurePartBus("p_live", "melody");
+    expect(env.biquads.filter((b) => b.type === "bandpass")).toHaveLength(3);
+    bus.applyMixTargets([{ partId: "p_live", partMixGain: 0.5, vocalSendGain: 1.0, pianoSendGain: 0.0 }], 0.015);
+    bus.ensurePartBus("p_live", "clarinet");
+    expect(env.biquads.filter((b) => b.type === "bandpass")).toHaveLength(3);
+    expect(bus.getPartTelemetry("p_live")!.role).toBe("clarinet");
+    expect(bus.getPartTelemetry("p_live")!.partMixGain).toBe(0.5);
+    expect(bus.getPartTelemetry("p_live")!.vocalSendGain).toBe(0.0);
+    expect(bus.getPartTelemetry("p_live")!.pianoSendGain).toBe(1.0);
+
+    bus.dispose();
+  });
 });

@@ -154,10 +154,13 @@ export class AudioZoneCatalog {
     const seenVocal = new Set<VocalZoneId>();
 
     for (const ev of events) {
-      seenPiano.add(this.mapPianoMidi(ev.midiPitch).zoneId);
-      if (ev.instrument === "vocal") {
+      if (ev.instrument === "piano") {
+        seenPiano.add(this.mapPianoMidi(ev.midiPitch).zoneId);
+      } else if (ev.instrument === "vocal") {
+        seenPiano.add(this.mapPianoMidi(ev.midiPitch).zoneId);
         seenVocal.add(this.mapVocalMidi(ev.midiPitch).zoneId);
       }
+      // strings, woodwind, brass, organ -> 0 sample zones (pure Web Audio synth)
     }
 
     return {

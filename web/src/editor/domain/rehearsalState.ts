@@ -15,6 +15,12 @@ export const CHORAL_ARC_DEFAULTS: Record<PartRole, StagePosition> = {
   bass: { x: 0.65, y: 0.65 },
   piano: { x: 0.50, y: 0.85 },
   melody: { x: 0.50, y: 0.30 },
+  violin: { x: 0.20, y: 0.25 },
+  viola: { x: 0.65, y: 0.35 },
+  cello: { x: 0.80, y: 0.45 },
+  clarinet: { x: 0.38, y: 0.45 },
+  horn: { x: 0.72, y: 0.65 },
+  organ: { x: 0.50, y: 0.85 },
 };
 
 const ROLE_TO_FOCUS: Record<PartRole, RehearsalLinkParams["focus"]> = {
@@ -24,6 +30,12 @@ const ROLE_TO_FOCUS: Record<PartRole, RehearsalLinkParams["focus"]> = {
   bass: "b",
   piano: "pno",
   melody: "s",
+  violin: "violin",
+  viola: "viola",
+  cello: "cello",
+  clarinet: "clarinet",
+  horn: "horn",
+  organ: "organ",
 };
 
 const FOCUS_ALIAS_TO_ROLE: Record<string, PartRole | "all"> = {
@@ -37,6 +49,13 @@ const FOCUS_ALIAS_TO_ROLE: Record<string, PartRole | "all"> = {
   bass: "bass",
   pno: "piano",
   piano: "piano",
+  melody: "melody",
+  violin: "violin",
+  viola: "viola",
+  cello: "cello",
+  clarinet: "clarinet",
+  horn: "horn",
+  organ: "organ",
   all: "all",
 };
 

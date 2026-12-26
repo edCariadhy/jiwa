@@ -1,6 +1,27 @@
+import type { InstrumentKind } from "../../contracts/playback";
 import type { ScheduledNoteCommand, VoiceRendererPort } from "../ports";
 import type { WebAudioPartMixBusAdapter } from "./partMixBus";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
+
+interface SynthTimbreSpec {
+  readonly osc1: OscillatorType;
+  readonly osc2: OscillatorType;
+  readonly detuneCents: number;
+  readonly osc2Gain: number;
+  readonly lpfMult: number;
+  readonly lpfQ: number;
+  readonly attackSec: number;
+  readonly sustainRatio: number;
+}
+
+export const SYNTH_TIMBRES: Readonly<Record<InstrumentKind, SynthTimbreSpec>> = {
+  vocal: { osc1: "sine", osc2: "triangle", detuneCents: 4, osc2Gain: 0.35, lpfMult: 5.0, lpfQ: 1.2, attackSec: 0.025, sustainRatio: 0.65 },
+  piano: { osc1: "triangle", osc2: "sine", detuneCents: 3, osc2Gain: 0.35, lpfMult: 5.0, lpfQ: 1.2, attackSec: 0.005, sustainRatio: 0.28 },
+  strings: { osc1: "sawtooth", osc2: "sawtooth", detuneCents: 8, osc2Gain: 0.45, lpfMult: 4.0, lpfQ: 1.0, attackSec: 0.045, sustainRatio: 0.78 },
+  woodwind: { osc1: "square", osc2: "triangle", detuneCents: 2, osc2Gain: 0.3, lpfMult: 3.5, lpfQ: 1.5, attackSec: 0.018, sustainRatio: 0.72 },
+  brass: { osc1: "sawtooth", osc2: "triangle", detuneCents: 5, osc2Gain: 0.4, lpfMult: 3.2, lpfQ: 1.8, attackSec: 0.022, sustainRatio: 0.75 },
+  organ: { osc1: "square", osc2: "sine", detuneCents: 1, osc2Gain: 0.5, lpfMult: 6.0, lpfQ: 0.8, attackSec: 0.008, sustainRatio: 0.92 },
+};
 
 interface ActiveSynthVoice {
   readonly voiceId: string;
@@ -51,31 +72,32 @@ export class SynthFallbackVoiceAdapter implements VoiceRendererPort {
       : this.mixBus?.getMasterNode() ?? this.ensureFallbackMaster(ctx);
 
     const freq = 440 * Math.pow(2, (cmd.midiPitch - 69) / 12);
+    const timbre = SYNTH_TIMBRES[cmd.instrument] ?? SYNTH_TIMBRES.piano;
 
     const osc1 = ctx.createOscillator();
-    osc1.type = cmd.instrument === "vocal" ? "sine" : "triangle";
+    osc1.type = timbre.osc1;
     osc1.frequency.setValueAtTime(freq, cmd.audioStartSec);
 
     const osc2 = ctx.createOscillator();
-    osc2.type = cmd.instrument === "vocal" ? "triangle" : "sine";
+    osc2.type = timbre.osc2;
     osc2.frequency.setValueAtTime(freq, cmd.audioStartSec);
-    osc2.detune.setValueAtTime(cmd.instrument === "vocal" ? 4 : 3, cmd.audioStartSec);
+    osc2.detune.setValueAtTime(timbre.detuneCents, cmd.audioStartSec);
 
     const osc2Gain = ctx.createGain();
-    osc2Gain.gain.setValueAtTime(0.35, cmd.audioStartSec);
+    osc2Gain.gain.setValueAtTime(timbre.osc2Gain, cmd.audioStartSec);
 
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(Math.min(8000, freq * 5), cmd.audioStartSec);
-    filter.Q.setValueAtTime(1.2, cmd.audioStartSec);
+    filter.frequency.setValueAtTime(Math.min(8000, freq * timbre.lpfMult), cmd.audioStartSec);
+    filter.Q.setValueAtTime(timbre.lpfQ, cmd.audioStartSec);
 
     const env = ctx.createGain();
     const startPeak = Math.max(0.001, Math.min(1, (cmd.velocity / 127) * 0.85));
     const endPeak = Math.max(0.001, Math.min(1, (cmd.endVelocity / 127) * 0.85));
-    const sustainGain = Math.max(0.0001, endPeak * (cmd.instrument === "vocal" ? 0.65 : 0.28));
+    const sustainGain = Math.max(0.0001, endPeak * timbre.sustainRatio);
 
     const start = cmd.audioStartSec;
-    const attackEnd = start + (cmd.instrument === "vocal" ? 0.025 : 0.005);
+    const attackEnd = start + timbre.attackSec;
     const noteEnd = start + cmd.durationSec;
     const releaseEnd = noteEnd + this.releaseFadeSec;
 

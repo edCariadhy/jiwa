@@ -1,5 +1,5 @@
 import type { DomainError } from "./errors";
-import type { Fraction, ScoreDTO } from "./score";
+import type { Fraction, PartRole, ScoreDTO } from "./score";
 
 export interface DslStripRequest {
   readonly input: string;
@@ -42,7 +42,7 @@ export interface MusicXMLImportResult {
 
 export interface RehearsalLinkParams {
   readonly mode: "rehearse";
-  readonly focus: "s" | "a" | "t" | "b" | "pno" | "all";
+  readonly focus: "s" | "a" | "t" | "b" | "pno" | "all" | PartRole;
   readonly loop?: { readonly startBar: number; readonly endBar: number };
   readonly rate?: number;
 }

@@ -956,6 +956,250 @@ function buildGoldenRepeatsVoltasScore(): ScoreDTO {
   };
 }
 
+function buildWeberClarinetPianoScore(): ScoreDTO {
+  const note = (
+    eventId: string,
+    num: number,
+    den: number,
+    step: PitchStep,
+    alter: Pitch["alter"],
+    octave: number
+  ): EventDTO => ({ eventId, kind: "note", duration: { num, den }, pitch: { step, alter, octave } });
+
+  const measureMap: MeasureMetaDTO[] = [
+    {
+      measureId: "m_wb_1",
+      index: 0,
+      timeSignature: { beats: 4, beatType: 4 },
+      keySignature: { fifths: -3, mode: "major" },
+      tempo: { beatUnit: { num: 1, den: 4 }, bpm: 100 },
+    },
+    { measureId: "m_wb_2", index: 1 },
+  ];
+
+  return {
+    schemaVersion: "2.0",
+    nextId: 300,
+    metadata: { title: "Weber Clarinet Concertino (Fixture)", composer: "Weber" },
+    measureMap,
+    parts: [
+      {
+        partId: "p_wb_cl",
+        name: "Bb Clarinet",
+        shortName: "Cl",
+        role: "clarinet",
+        transpose: { diatonic: -1, chromatic: -2, octaveChange: 0 },
+        staves: [
+          {
+            staffId: "s_wb_cl",
+            clef: "treble",
+            measures: [
+              {
+                measureId: "m_wb_1",
+                voices: [{ voiceId: "v_wb_cl_1", events: [note("wb_cl_1", 1, 2, "E", 0, 4), note("wb_cl_2", 1, 2, "B", -1, 4)] }],
+              },
+              {
+                measureId: "m_wb_2",
+                voices: [{ voiceId: "v_wb_cl_2", events: [note("wb_cl_3", 1, 1, "A", 0, 4)] }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        partId: "p_wb_pno",
+        name: "Piano",
+        shortName: "Pno",
+        role: "piano",
+        staves: [
+          {
+            staffId: "s_wb_rh",
+            clef: "treble",
+            measures: [
+              { measureId: "m_wb_1", voices: [{ voiceId: "v_wb_rh_1", events: [note("wb_rh_1", 1, 1, "E", -1, 4)] }] },
+              { measureId: "m_wb_2", voices: [{ voiceId: "v_wb_rh_2", events: [note("wb_rh_2", 1, 1, "G", 0, 4)] }] },
+            ],
+          },
+          {
+            staffId: "s_wb_lh",
+            clef: "bass",
+            measures: [
+              { measureId: "m_wb_1", voices: [{ voiceId: "v_wb_lh_1", events: [note("wb_lh_1", 1, 1, "E", -1, 3)] }] },
+              { measureId: "m_wb_2", voices: [{ voiceId: "v_wb_lh_2", events: [note("wb_lh_2", 1, 1, "B", -1, 2)] }] },
+            ],
+          },
+        ],
+      },
+    ],
+    spans: [],
+  };
+}
+
+function buildMixedKeyChangeCancellationScore(): ScoreDTO {
+  const note = (
+    eventId: string,
+    step: PitchStep,
+    alter: Pitch["alter"],
+    octave: number
+  ): EventDTO => ({ eventId, kind: "note", duration: { num: 1, den: 1 }, pitch: { step, alter, octave } });
+
+  const measureMap: MeasureMetaDTO[] = [
+    {
+      measureId: "m_mx_1",
+      index: 0,
+      timeSignature: { beats: 4, beatType: 4 },
+      keySignature: { fifths: -3, mode: "major" },
+    },
+    {
+      measureId: "m_mx_2",
+      index: 1,
+      keySignature: { fifths: -2, mode: "major" },
+    },
+  ];
+
+  return {
+    schemaVersion: "2.0",
+    nextId: 350,
+    metadata: { title: "Mixed Mid-Score Key Change 1f->0", composer: "Gate 1" },
+    measureMap,
+    parts: [
+      {
+        partId: "p_mx_cl",
+        name: "Bb Clarinet",
+        shortName: "Cl",
+        role: "clarinet",
+        transpose: { diatonic: -1, chromatic: -2, octaveChange: 0 },
+        staves: [
+          {
+            staffId: "s_mx_cl",
+            clef: "treble",
+            measures: [
+              { measureId: "m_mx_1", voices: [{ voiceId: "v_mx_cl_1", events: [note("mx_cl_1", "C", 0, 5)] }] },
+              { measureId: "m_mx_2", voices: [{ voiceId: "v_mx_cl_2", events: [note("mx_cl_2", "B", 0, 4)] }] },
+            ],
+          },
+        ],
+      },
+      {
+        partId: "p_mx_pno",
+        name: "Piano",
+        shortName: "Pno",
+        role: "piano",
+        staves: [
+          {
+            staffId: "s_mx_rh",
+            clef: "treble",
+            measures: [
+              { measureId: "m_mx_1", voices: [{ voiceId: "v_mx_rh_1", events: [note("mx_rh_1", "E", -1, 4)] }] },
+              { measureId: "m_mx_2", voices: [{ voiceId: "v_mx_rh_2", events: [note("mx_rh_2", "D", 0, 4)] }] },
+            ],
+          },
+          {
+            staffId: "s_mx_lh",
+            clef: "bass",
+            measures: [
+              { measureId: "m_mx_1", voices: [{ voiceId: "v_mx_lh_1", events: [note("mx_lh_1", "E", -1, 3)] }] },
+              { measureId: "m_mx_2", voices: [{ voiceId: "v_mx_lh_2", events: [note("mx_lh_2", "B", -1, 2)] }] },
+            ],
+          },
+        ],
+      },
+    ],
+    spans: [],
+  };
+}
+
+function buildMozartQuartetFixture(): ScoreDTO {
+  const specs: Array<{ id: string; name: string; short: string; role: PartRole; clef: ClefKind; step: PitchStep; oct: number }> = [
+    { id: "vn1", name: "Violin I", short: "Vn I", role: "violin", clef: "treble", step: "D", oct: 5 },
+    { id: "vn2", name: "Violin II", short: "Vn II", role: "violin", clef: "treble", step: "F", oct: 4 },
+    { id: "va", name: "Viola", short: "Va", role: "viola", clef: "alto", step: "A", oct: 3 },
+    { id: "vc", name: "Cello", short: "Vc", role: "cello", clef: "bass", step: "D", oct: 3 },
+  ];
+  return {
+    schemaVersion: "2.0",
+    nextId: 400,
+    metadata: { title: "Mozart K.155 (Fixture)", composer: "Mozart" },
+    measureMap: [
+      {
+        measureId: "m_q_1",
+        index: 0,
+        timeSignature: { beats: 4, beatType: 4 },
+        keySignature: { fifths: 2, mode: "major" },
+      },
+    ],
+    parts: specs.map((s) => ({
+      partId: `p_q_${s.id}`,
+      name: s.name,
+      shortName: s.short,
+      role: s.role,
+      staves: [
+        {
+          staffId: `s_q_${s.id}`,
+          clef: s.clef,
+          measures: [
+            {
+              measureId: "m_q_1",
+              voices: [
+                {
+                  voiceId: `v_q_${s.id}`,
+                  events: [{ eventId: `e_q_${s.id}`, kind: "note", duration: { num: 1, den: 1 }, pitch: { step: s.step, alter: s.step === "F" ? 1 : 0, octave: s.oct } }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })),
+    spans: [],
+  };
+}
+
+function buildCorelliTrioFixture(): ScoreDTO {
+  const specs: Array<{ id: string; name: string; short: string; role: PartRole; clef: ClefKind; step: PitchStep; oct: number }> = [
+    { id: "vn1", name: "Violin I", short: "Vn I", role: "violin", clef: "treble", step: "F", oct: 5 },
+    { id: "vn2", name: "Violin II", short: "Vn II", role: "violin", clef: "treble", step: "A", oct: 4 },
+    { id: "org", name: "Organ", short: "Org", role: "organ", clef: "bass", step: "F", oct: 3 },
+  ];
+  return {
+    schemaVersion: "2.0",
+    nextId: 450,
+    metadata: { title: "Corelli Op.3 No.1 Grave (Fixture)", composer: "Corelli" },
+    measureMap: [
+      {
+        measureId: "m_c_1",
+        index: 0,
+        timeSignature: { beats: 4, beatType: 4 },
+        keySignature: { fifths: -1, mode: "major" },
+      },
+    ],
+    parts: specs.map((s) => ({
+      partId: `p_c_${s.id}`,
+      name: s.name,
+      shortName: s.short,
+      role: s.role,
+      staves: [
+        {
+          staffId: `s_c_${s.id}`,
+          clef: s.clef,
+          measures: [
+            {
+              measureId: "m_c_1",
+              voices: [
+                {
+                  voiceId: `v_c_${s.id}`,
+                  events: [{ eventId: `e_c_${s.id}`, kind: "note", duration: { num: 1, den: 1 }, pitch: { step: s.step, alter: 0, octave: s.oct } }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })),
+    spans: [],
+  };
+}
+
 function p95(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
@@ -1081,6 +1325,10 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   const expressionScore = buildGoldenExpressionScore();
   const graceTupletScore = buildGoldenGraceTupletScore();
   const repeatsVoltasScore = buildGoldenRepeatsVoltasScore();
+  const weberScore = buildWeberClarinetPianoScore();
+  const mixedKeyChangeScore = buildMixedKeyChangeCancellationScore();
+  const mozartQuartetScore = buildMozartQuartetFixture();
+  const corelliTrioScore = buildCorelliTrioFixture();
 
   const report = await page.evaluate(
     async ({
@@ -1093,6 +1341,10 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
       expressionScore,
       graceTupletScore,
       repeatsVoltasScore,
+      weberScore,
+      mixedKeyChangeScore,
+      mozartQuartetScore,
+      corelliTrioScore,
     }) => {
       const factory = (window as unknown as {
         __createVerovioEngraver: () => {
@@ -1352,6 +1604,35 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
       );
       rvHost.remove();
 
+      // Fixture 9..12 (EMP4 / FIX-AC9-01..04): Weber, Mixed 1f->0 cancellation, Mozart K.155, Corelli Organ+Violins
+      const inspectSvgMetrics = (svgMarkup: string) => {
+        const host = document.createElement("div");
+        host.style.position = "fixed";
+        host.style.left = "-100000px";
+        host.style.visibility = "hidden";
+        host.innerHTML = svgMarkup;
+        document.body.appendChild(host);
+        const keySigCount = host.querySelectorAll("g.keySig").length;
+        const grpSymCount = host.querySelectorAll("g.grpSym").length;
+        const mxBar2ClKeySigGlyphs = Array.from(
+          host.querySelectorAll('#m_mx_2 g.staff[data-n="1"] g.keySig use, #m_mx_2 g.staff[data-n="1"] g.keySig path')
+        ).length;
+        host.remove();
+        return { keySigCount, grpSymCount, mxBar2ClKeySigGlyphs };
+      };
+
+      const weberRes = verifyRendered(weberScore, "continuous");
+      const weberStats = inspectSvgMetrics(weberRes.pages.map((p) => p.svgMarkup).join("\n"));
+
+      const mixedRes = verifyRendered(mixedKeyChangeScore, "continuous");
+      const mixedStats = inspectSvgMetrics(mixedRes.pages.map((p) => p.svgMarkup).join("\n"));
+
+      const mozartRes = verifyRendered(mozartQuartetScore, "continuous");
+      const mozartStats = inspectSvgMetrics(mozartRes.pages.map((p) => p.svgMarkup).join("\n"));
+
+      const corelliRes = verifyRendered(corelliTrioScore, "continuous");
+      const corelliStats = inspectSvgMetrics(corelliRes.pages.map((p) => p.svgMarkup).join("\n"));
+
       engraver.dispose();
 
       // Lifecycle check: 10 sequential init -> render -> dispose cycles
@@ -1414,10 +1695,35 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         rvMeterSigCount,
         rvEndingEventBoxesOk,
         rvMeasureContentBoundsOk,
+        weberEvents: weberRes.events.size,
+        weberKeySigs: weberStats.keySigCount,
+        weberGrpSyms: weberStats.grpSymCount,
+        mixedEvents: mixedRes.events.size,
+        mxBar2ClKeySigGlyphs: mixedStats.mxBar2ClKeySigGlyphs,
+        mozartEvents: mozartRes.events.size,
+        mozartStaves: mozartRes.staves.length,
+        mozartGrpSyms: mozartStats.grpSymCount,
+        corelliEvents: corelliRes.events.size,
+        corelliStaves: corelliRes.staves.length,
+        corelliGrpSyms: corelliStats.grpSymCount,
         leakedHosts,
       };
     },
-    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore, expressionScore, graceTupletScore, repeatsVoltasScore }
+    {
+      abideScore,
+      tenorBar4ContId,
+      satbPianoScore,
+      stress32Score,
+      fiveClefScore,
+      fourVoiceChordScore,
+      expressionScore,
+      graceTupletScore,
+      repeatsVoltasScore,
+      weberScore,
+      mixedKeyChangeScore,
+      mozartQuartetScore,
+      corelliTrioScore,
+    }
   );
 
   expect(externalUrls).toEqual([]);
@@ -1483,5 +1789,16 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   expect(report.rvMeterSigCount).toBeGreaterThanOrEqual(2);
   expect(report.rvEndingEventBoxesOk).toBe(true);
   expect(report.rvMeasureContentBoundsOk).toBe(true);
+  expect(report.weberEvents).toBe(7);
+  expect(report.weberKeySigs).toBeGreaterThanOrEqual(3);
+  expect(report.weberGrpSyms).toBeGreaterThanOrEqual(1);
+  expect(report.mixedEvents).toBe(6);
+  expect(report.mxBar2ClKeySigGlyphs).toBe(1);
+  expect(report.mozartEvents).toBe(4);
+  expect(report.mozartStaves).toBe(4);
+  expect(report.mozartGrpSyms).toBeGreaterThanOrEqual(1);
+  expect(report.corelliEvents).toBe(3);
+  expect(report.corelliStaves).toBe(3);
+  expect(report.corelliGrpSyms).toBe(1);
   expect(report.leakedHosts).toBe(0);
 });

@@ -1,5 +1,20 @@
-import type { MeasureSpan, PlaybackPlan, PlayheadSpan, TimedEvent } from "../../contracts/playback";
+import type {
+  InstrumentKind,
+  MeasureSpan,
+  PlaybackPlan,
+  PlayheadSpan,
+  TimedEvent,
+} from "../../contracts/playback";
 import { PlaybackDomainError } from "./errors";
+
+const VALID_INSTRUMENTS: ReadonlySet<InstrumentKind> = new Set([
+  "vocal",
+  "piano",
+  "strings",
+  "woodwind",
+  "brass",
+  "organ",
+]);
 
 const EPSILON_SEC = 1e-6;
 const MIN_TEMPO_BPM = 40;
@@ -186,7 +201,7 @@ function validateEvents(events: readonly TimedEvent[], totalDurationSec: number)
     if (!ev.eventId || !ev.partId || !ev.staffId || !ev.measureId) {
       throw new PlaybackDomainError("ErrInvalidPlaybackPlan", `TimedEvent[${i}] missing structural ID`);
     }
-    if (ev.instrument !== "vocal" && ev.instrument !== "piano") {
+    if (!VALID_INSTRUMENTS.has(ev.instrument)) {
       throw new PlaybackDomainError("ErrInvalidPlaybackPlan", `TimedEvent[${i}] invalid instrument ${String(ev.instrument)}`);
     }
     if (!Number.isInteger(ev.voiceSlot) || ev.voiceSlot < 0 || ev.voiceSlot > 3) {

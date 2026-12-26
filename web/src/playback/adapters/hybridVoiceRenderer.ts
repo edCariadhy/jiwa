@@ -1,5 +1,6 @@
 import type { SampleLoaderPort, ScheduledNoteCommand, VoiceRendererPort } from "../ports";
 import type { WebAudioPartMixBusAdapter } from "./partMixBus";
+import { SynthFallbackVoiceAdapter } from "./synthFallbackVoice";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
 
 interface ActiveSampleVoice {
@@ -20,25 +21,33 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
   private readonly sampleLoader: SampleLoaderPort;
   private readonly mixBus: WebAudioPartMixBusAdapter;
   private readonly releaseFadeSec: number;
+  private readonly synthDelegate: SynthFallbackVoiceAdapter;
   private readonly activeVoices = new Map<string, ActiveSampleVoice>();
 
   constructor(
     session: WebAudioSessionAdapter,
     sampleLoader: SampleLoaderPort,
     mixBus: WebAudioPartMixBusAdapter,
-    releaseFadeSec = 0.015
+    releaseFadeSec = 0.015,
+    synthDelegate?: SynthFallbackVoiceAdapter
   ) {
     this.session = session;
     this.sampleLoader = sampleLoader;
     this.mixBus = mixBus;
     this.releaseFadeSec = releaseFadeSec;
+    this.synthDelegate =
+      synthDelegate ?? new SynthFallbackVoiceAdapter(session, mixBus, releaseFadeSec);
   }
 
   activeVoiceCount(): number {
-    return this.activeVoices.size;
+    return this.activeVoices.size + this.synthDelegate.activeVoiceCount();
   }
 
   scheduleNote(cmd: ScheduledNoteCommand): void {
+    if (cmd.instrument !== "vocal" && cmd.instrument !== "piano") {
+      this.synthDelegate.scheduleNote(cmd);
+      return;
+    }
     const ctx = this.session.getAudioContext();
     if (!ctx || ctx.state === "closed") return;
 
@@ -146,6 +155,7 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
   }
 
   cancelVoicesFrom(audioStartSec: number): void {
+    this.synthDelegate.cancelVoicesFrom(audioStartSec);
     const ctx = this.session.getAudioContext();
     const now = ctx ? ctx.currentTime : 0;
 
@@ -162,6 +172,7 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
   }
 
   fadeOutVoice(voiceId: string, atAudioSec: number, fadeSec: number): void {
+    this.synthDelegate.fadeOutVoice(voiceId, atAudioSec, fadeSec);
     const entry = this.activeVoices.get(voiceId);
     if (!entry) return;
     const ctx = this.session.getAudioContext();
@@ -171,6 +182,7 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
   }
 
   stopAll(fadeOutSec: number): void {
+    this.synthDelegate.stopAll(fadeOutSec);
     const ctx = this.session.getAudioContext();
     const now = ctx ? ctx.currentTime : 0;
     for (const entry of this.activeVoices.values()) {

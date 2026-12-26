@@ -13,6 +13,7 @@ import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { Specification } from "./ports";
 import { RepeatVoltaSpec } from "./repeats";
+import { TranspositionSpec, isValidPartRole } from "./scoreDef";
 import {
   SpanIndex,
   computeMidiPitch,
@@ -266,12 +267,19 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
       } else {
         seenPartIds.add(part.partId);
       }
+      if (!isValidPartRole(part.role)) {
+        reasons.push(`Invalid part role on ${part.partId}: ${String(part.role)}`);
+      }
+      TranspositionSpec.validate(part.transpose, part.partId, reasons);
       if (!Array.isArray(part.staves) || part.staves.length === 0) {
         reasons.push(`Part ${part.partId} must contain at least one staff`);
         continue;
       }
       if (part.role === "piano" && part.staves.length !== 2) {
         reasons.push(`Piano part ${part.partId} must contain exactly 2 staves`);
+      }
+      if (part.role === "organ" && (part.staves.length < 1 || part.staves.length > 2)) {
+        reasons.push(`Organ part ${part.partId} must contain 1 or 2 staves`);
       }
 
       for (const staff of part.staves) {

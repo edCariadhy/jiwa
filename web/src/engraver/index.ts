@@ -52,6 +52,11 @@ export {
   type RightBarlineStyle,
   type SectionRun,
 } from "./core/repeats";
+export {
+  TranspositionSpec,
+  isValidPartRole,
+  type StaffRenderEntry,
+} from "./core/scoreDef";
 export { MeiSerializer } from "./core/meiSerializer";
 export { RenderConfig, type VerovioRenderOptions } from "./core/renderConfig";
 export { buildRenderedScore } from "./core/hitMapNormalizer";

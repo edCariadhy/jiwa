@@ -11,6 +11,7 @@ import { RenderConfig } from "../core/renderConfig";
 import { SpanIndex, type EventLocation } from "../core/spanIndex";
 import { GraceTupletSpec, TupletGroupSpec, groupLayerItems } from "../core/tupletGrace";
 import { RepeatVoltaSpec, VoltaEndingSpec, groupSectionRuns } from "../core/repeats";
+import { TranspositionSpec, isValidPartRole } from "../core/scoreDef";
 
 describe("Rational", () => {
   it("normalizes GCD, canonical zero, and rejects invalid denominators or non-integers", () => {
@@ -1377,5 +1378,86 @@ describe("RepeatVoltaSpec, VoltaEndingSpec & groupSectionRuns", () => {
     const blankText = VoltaEndingSpec.fromVoltaMeta({ groupId: "v3", numbers: [3], text: "   " });
     expect(blankText.displayLabel()).toBe("3.");
     expect(Object.isFrozen(blankText.numbers)).toBe(true);
+  });
+});
+
+describe("TranspositionSpec & PartRole taxonomy (EMP2 / FIX-AC8-01..02)", () => {
+  it("validates all 12 canonical PartRoles and rejects unknown roles", () => {
+    const roles = [
+      "soprano",
+      "alto",
+      "tenor",
+      "bass",
+      "piano",
+      "melody",
+      "violin",
+      "viola",
+      "cello",
+      "clarinet",
+      "horn",
+      "organ",
+    ];
+    for (const r of roles) expect(isValidPartRole(r)).toBe(true);
+    expect(isValidPartRole("theremin")).toBe(false);
+    expect(isValidPartRole(null)).toBe(false);
+    expect(isValidPartRole(123)).toBe(false);
+  });
+
+  it("matches exact Go-core integer lattice across all 6 canonical presets, chromatic-only fallback, and wrap-around", () => {
+    const eb = KeySignatureSpec.fromDTO({ fifths: -3, mode: "major" });
+
+    const cases = [
+      { dto: undefined, semi: 0, diat: 0, fifths: 0, written: -3, attr: "" },
+      { dto: { diatonic: -1, chromatic: -2, octaveChange: 0 }, semi: -2, diat: -1, fifths: -2, written: -1, attr: ' trans.diat="-1" trans.semi="-2"' },
+      { dto: { diatonic: -4, chromatic: -7, octaveChange: 0 }, semi: -7, diat: -4, fifths: -1, written: -2, attr: ' trans.diat="-4" trans.semi="-7"' },
+      { dto: { diatonic: -5, chromatic: -9, octaveChange: 0 }, semi: -9, diat: -5, fifths: -3, written: 0, attr: ' trans.diat="-5" trans.semi="-9"' },
+      { dto: { diatonic: -2, chromatic: -3, octaveChange: 0 }, semi: -3, diat: -2, fifths: 3, written: -6, attr: ' trans.diat="-2" trans.semi="-3"' },
+      { dto: { diatonic: 0, chromatic: 0, octaveChange: -1 }, semi: -12, diat: -7, fifths: 0, written: -3, attr: ' trans.diat="-7" trans.semi="-12"' },
+    ];
+
+    for (const c of cases) {
+      const spec = TranspositionSpec.fromDTO(c.dto);
+      expect(spec.transSemi()).toBe(c.semi);
+      expect(spec.transDiat()).toBe(c.diat);
+      expect(spec.fifthsDelta()).toBe(c.fifths);
+      expect(spec.writtenDeltaFifths()).toBe(-c.fifths);
+      expect(spec.resolveWrittenKey(eb).fifths).toBe(c.written);
+      expect(spec.toMeiTransAttrs()).toBe(c.attr);
+      expect(spec.isConcert()).toBe(c.dto === undefined);
+    }
+
+    // Chromatic-only fallback (diatonic === 0, chromatic === -2 -> mod12=10 -> -2)
+    const chromBb = TranspositionSpec.fromDTO({ chromatic: -2 });
+    expect(chromBb.fifthsDelta()).toBe(-2);
+    expect(chromBb.resolveWrittenKey(eb).fifths).toBe(-1);
+
+    // Wrap-around into [-7..+7]: F# (+6) with Bb (-2 delta) -> +8 -> -4 (Ab)
+    const fSharp = KeySignatureSpec.fromDTO({ fifths: 6, mode: "major" });
+    expect(chromBb.resolveWrittenKey(fSharp).fifths).toBe(-4);
+    expect(chromBb.resolveWrittenKey(fSharp).mode).toBe("major");
+  });
+
+  it("rejects non-nil zero, non-object, non-integer, out-of-bounds, and invalid fifths tolerance", () => {
+    const check = (raw: unknown) => {
+      const reasons: string[] = [];
+      TranspositionSpec.validate(raw, "p_test", reasons);
+      return reasons;
+    };
+
+    expect(check(undefined)).toEqual([]);
+    expect(check({ diatonic: -1, chromatic: -2 })).toEqual([]);
+    expect(check(null).join(" ")).toContain("object");
+    expect(check([]).join(" ")).toContain("object");
+    expect(check({ diatonic: 0, chromatic: 0, octaveChange: 0 }).join(" ")).toContain("zero");
+    expect(check({ diatonic: 1.5, chromatic: 2 }).join(" ")).toContain("integers");
+    expect(check({ diatonic: 15, chromatic: 25 }).join(" ")).toContain("diatonic");
+    expect(check({ diatonic: 0, chromatic: 3 })).toEqual([]);
+    expect(check({ diatonic: 0, chromatic: 25 }).join(" ")).toContain("chromatic");
+    expect(check({ diatonic: 0, chromatic: 0, octaveChange: 3 }).join(" ")).toContain("octaveChange");
+    expect(check({ diatonic: -14, chromatic: -24, octaveChange: -2 }).join(" ")).toContain("semitones");
+    expect(check({ diatonic: 1, chromatic: 10 }).join(" ")).toContain("tolerance");
+    expect(() => TranspositionSpec.fromDTO({ diatonic: 0, chromatic: 0, octaveChange: 0 })).toThrowError(
+      EngraverError
+    );
   });
 });
