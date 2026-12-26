@@ -418,4 +418,201 @@ describe("VerovioEngraver facade", () => {
     expect((deps.loadData.mock.calls[0] as unknown as [string])[0]).toContain('<chord xml:id="e_ch1"');
     engraver.dispose();
   });
+
+  it("renders expressive scores (including <mRest> fermata) with 1:1 hit-map and aborts invalid expressions without poisoning session", async () => {
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 40,
+      metadata: { title: "Expression Facade", composer: "Test" },
+      measureMap: [
+        {
+          measureId: "m_1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          keySignature: { fifths: 0, mode: "major" },
+        },
+        { measureId: "m_2", index: 1 },
+      ],
+      parts: [
+        {
+          partId: "p_1",
+          name: "Clarinet",
+          shortName: "Cl",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s_1",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m_1",
+                  voices: [
+                    {
+                      voiceId: "v_1",
+                      events: [
+                        {
+                          eventId: "e_expr1",
+                          kind: "note",
+                          duration: { num: 1, den: 1 },
+                          pitch: { step: "C", alter: 0, octave: 5 },
+                          articulations: ["staccato", "accent"],
+                          fermata: "angled",
+                          ornaments: ["trill"],
+                        },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  measureId: "m_2",
+                  voices: [
+                    {
+                      voiceId: "v_2",
+                      events: [
+                        {
+                          eventId: "e_mrest",
+                          kind: "rest",
+                          duration: { num: 1, den: 1 },
+                          fermata: "normal",
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      spans: [],
+    };
+
+    const deps = makeFakeDeps();
+    deps.extractPageGeometry.mockImplementation(
+      (pageIndex: number, svgMarkup: string, startingSystemIndex: number): RawPageGeometry => ({
+        pageIndex,
+        viewBox: "0 0 920 240",
+        width: 920,
+        height: 240,
+        svgMarkup,
+        systemCount: 1,
+        systems: [
+          {
+            systemIndex: startingSystemIndex,
+            bbox: { x: 10, y: 10, width: 500, height: 120 },
+            firstMeasureId: "m_1",
+            lastMeasureId: "m_2",
+          },
+        ],
+        staves: [{ staffN: 1, systemIndex: startingSystemIndex, staffTop: 30, staffBottom: 70, leftX: 10, rightX: 510 }],
+        measures: [
+          {
+            measureId: "m_1",
+            systemIndex: startingSystemIndex,
+            bbox: { x: 10, y: 10, width: 240, height: 120 },
+            contentStartX: 50,
+            contentEndX: 245,
+            mNumBBox: { x: 12, y: 2, width: 12, height: 10 },
+            staffTop: 30,
+            staffBottom: 70,
+          },
+          {
+            measureId: "m_2",
+            systemIndex: startingSystemIndex,
+            bbox: { x: 250, y: 10, width: 240, height: 120 },
+            contentStartX: 280,
+            contentEndX: 485,
+            mNumBBox: { x: 252, y: 2, width: 12, height: 10 },
+            staffTop: 30,
+            staffBottom: 70,
+          },
+        ],
+        events: [
+          {
+            eventId: "e_expr1",
+            measureId: "m_1",
+            staffN: 1,
+            layerN: 1,
+            systemIndex: startingSystemIndex,
+            bbox: { x: 60, y: 30, width: 16, height: 24 },
+            anchorX: 68,
+            noteheadCenterY: 42,
+            staffTop: 30,
+            staffBottom: 70,
+          },
+          {
+            eventId: "e_mrest",
+            measureId: "m_2",
+            staffN: 1,
+            layerN: 1,
+            systemIndex: startingSystemIndex,
+            bbox: { x: 350, y: 40, width: 20, height: 10 },
+            anchorX: 360,
+            noteheadCenterY: 45,
+            staffTop: 30,
+            staffBottom: 70,
+          },
+        ],
+      })
+    );
+
+    const engraver = createVerovioEngraver({
+      loader: deps.loader,
+      geometryExtractor: deps.geometryExtractor,
+      now: deps.now,
+    });
+    await engraver.init();
+
+    // Invalid expression DTO (articulation on rest) throws ErrInvalidScoreInput without poisoning session
+    const invalidExpr: ScoreDTO = {
+      ...score,
+      parts: [
+        {
+          ...score.parts[0]!,
+          staves: [
+            {
+              ...score.parts[0]!.staves[0]!,
+              measures: [
+                score.parts[0]!.staves[0]!.measures[0]!,
+                {
+                  measureId: "m_2",
+                  voices: [
+                    {
+                      voiceId: "v_2",
+                      events: [
+                        {
+                          eventId: "e_mrest",
+                          kind: "rest",
+                          duration: { num: 1, den: 1 },
+                          articulations: ["staccato"],
+                        } as unknown as ScoreDTO["parts"][0]["staves"][0]["measures"][0]["voices"][0]["events"][0],
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    try {
+      engraver.render(invalidExpr, { pageWidthPx: 920 });
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(EngraverError);
+      expect((err as EngraverError).code).toBe("ErrInvalidScoreInput");
+    }
+
+    // Subsequent valid expressive render succeeds on the warm session
+    const rendered = engraver.render(score, { pageWidthPx: 920 });
+    expect(rendered.events.size).toBe(2);
+    expect(rendered.events.has("fm_e_expr1")).toBe(false);
+    expect(rendered.events.has("fm_e_mrest")).toBe(false);
+    expect(rendered.events.has("tr_e_expr1")).toBe(false);
+    const mei = (deps.loadData.mock.calls[0] as unknown as [string])[0];
+    expect(mei).toContain('<artic artic="stacc acc"/>');
+    expect(mei).toContain('<fermata xml:id="fm_e_mrest" staff="1" startid="#e_mrest" form="norm" place="above"/>');
+    engraver.dispose();
+  });
 });

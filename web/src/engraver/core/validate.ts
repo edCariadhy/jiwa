@@ -8,6 +8,7 @@ import type {
   VoiceSlot,
 } from "../../contracts/score";
 import { ClefSpec } from "./clef";
+import { EventExpressionSpec } from "./expression";
 import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { Specification } from "./ports";
@@ -107,10 +108,12 @@ function validateChordEvent(ev: ChordEventDTO, reasons: string[]): void {
 function validateEventPayload(ev: EventDTO, reasons: string[]): void {
   if (ev.kind === "note") {
     validateNoteEvent(ev, reasons);
+    EventExpressionSpec.validateEvent(ev, reasons);
     return;
   }
   if (ev.kind === "chord") {
     validateChordEvent(ev, reasons);
+    EventExpressionSpec.validateEvent(ev, reasons);
     return;
   }
   if (ev.kind === "rest") {
@@ -118,6 +121,7 @@ function validateEventPayload(ev: EventDTO, reasons: string[]): void {
     if (raw.pitch !== undefined || raw.pitches !== undefined || raw.lyrics !== undefined) {
       reasons.push(`Rest event ${ev.eventId} must not carry pitch, pitches, or lyrics`);
     }
+    EventExpressionSpec.validateEvent(ev, reasons);
     return;
   }
   reasons.push(`Unsupported event kind on ${String((ev as { eventId?: unknown }).eventId)}`);
@@ -161,6 +165,7 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
     if (!Array.isArray(score.spans)) {
       reasons.push("spans must be an array");
     } else {
+      this.validateControlIdCollisions(score, eventLocationById, reasons);
       try {
         SpanIndex.fromScore(score, eventLocationById, staffNByStaffId);
       } catch (err) {
@@ -169,6 +174,31 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
     }
 
     return reasons;
+  }
+
+  private validateControlIdCollisions(
+    score: ScoreDTO,
+    eventLocationById: ReadonlyMap<string, EventLocation>,
+    reasons: string[]
+  ): void {
+    const usedIds = new Set<string>();
+    for (const meta of score.measureMap) {
+      if (meta?.measureId) usedIds.add(meta.measureId);
+    }
+    for (const eventId of eventLocationById.keys()) {
+      usedIds.add(eventId);
+    }
+    for (const span of score.spans) {
+      if (span?.spanId) usedIds.add(span.spanId);
+    }
+    for (const loc of eventLocationById.values()) {
+      if (!loc.event) continue;
+      for (const ctrlId of EventExpressionSpec.collectControlIds(loc.event)) {
+        if (usedIds.has(ctrlId)) {
+          reasons.push(`Control event ID collision: ${ctrlId} already exists in score`);
+        }
+      }
+    }
   }
 
   private validateMeasureMap(score: ScoreDTO, reasons: string[]): MetricContext[] {

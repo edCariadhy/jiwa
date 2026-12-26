@@ -395,7 +395,7 @@ func collectSurvivingNotes(v note.Voice, exclStart, exclEnd measure.Fraction, sk
 	cur := measure.Fraction{Num: 0, Den: 1}
 	for _, ev := range v.Events {
 		evEnd, _ := cur.Add(ev.Duration)
-		if ev.IsPitched() && ev.EventID != skipID {
+		if (ev.IsPitched() || ev.Fermata != nil) && ev.EventID != skipID {
 			overlaps := hasExcl && cur.Cmp(exclEnd) < 0 && exclStart.Cmp(evEnd) < 0
 			if !overlaps {
 				pinned = append(pinned, note.PinnedSpan{Offset: cur, Event: ev.Clone()})
@@ -404,6 +404,21 @@ func collectSurvivingNotes(v note.Voice, exclStart, exclEnd measure.Fraction, sk
 		cur = evEnd
 	}
 	return pinned
+}
+
+func collectSurvivingWithinCapacity(v note.Voice, cap measure.Fraction) []note.PinnedSpan {
+	pinned := collectSurvivingNotes(v, measure.Fraction{}, measure.Fraction{}, "")
+	out := make([]note.PinnedSpan, 0, len(pinned))
+	for _, p := range pinned {
+		if p.Event.IsRest() {
+			end, _ := p.Offset.Add(p.Event.Duration)
+			if end.Cmp(cap) > 0 {
+				continue
+			}
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 func normalizeMeasureVoice(next *Score, mIdx int, origVoice note.Voice, pinned []note.PinnedSpan) (note.Voice, error) {

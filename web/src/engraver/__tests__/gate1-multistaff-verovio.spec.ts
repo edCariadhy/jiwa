@@ -469,6 +469,166 @@ function buildFourVoiceChordPartialTieScore(): ScoreDTO {
   };
 }
 
+function buildGoldenExpressionScore(): ScoreDTO {
+  const c4: Pitch = { step: "C", alter: 0, octave: 4 };
+  const d4: Pitch = { step: "D", alter: 0, octave: 4 };
+  const e4: Pitch = { step: "E", alter: 0, octave: 4 };
+  const f4: Pitch = { step: "F", alter: 0, octave: 4 };
+  const g4: Pitch = { step: "G", alter: 0, octave: 4 };
+  const a4: Pitch = { step: "A", alter: 0, octave: 4 };
+
+  return {
+    schemaVersion: "2.0",
+    nextId: 100,
+    metadata: { title: "Golden Expression Fixture", composer: "Test" },
+    measureMap: [
+      {
+        measureId: "m_ex_1",
+        index: 0,
+        timeSignature: { beats: 4, beatType: 4 },
+        keySignature: { fifths: 0, mode: "major" },
+      },
+      { measureId: "m_ex_2", index: 1 },
+      { measureId: "m_ex_3", index: 2 },
+    ],
+    parts: [
+      {
+        partId: "p_ex_1",
+        name: "Clarinet",
+        shortName: "Cl",
+        role: "melody",
+        staves: [
+          {
+            staffId: "s_ex_1",
+            clef: "treble",
+            measures: [
+              {
+                measureId: "m_ex_1",
+                voices: [
+                  {
+                    voiceId: "v_ex_1_1",
+                    events: [
+                      { eventId: "ex_n_stacc", kind: "note", duration: { num: 1, den: 4 }, pitch: c4, articulations: ["staccato"] },
+                      { eventId: "ex_n_acc", kind: "note", duration: { num: 1, den: 4 }, pitch: d4, articulations: ["accent"] },
+                      { eventId: "ex_n_marc", kind: "note", duration: { num: 1, den: 4 }, pitch: e4, articulations: ["marcato"] },
+                      { eventId: "ex_n_ten", kind: "note", duration: { num: 1, den: 4 }, pitch: f4, articulations: ["tenuto"] },
+                    ],
+                  },
+                ],
+              },
+              {
+                measureId: "m_ex_2",
+                voices: [
+                  {
+                    voiceId: "v_ex_1_2",
+                    events: [
+                      {
+                        eventId: "ex_n_stack",
+                        kind: "note",
+                        duration: { num: 1, den: 4 },
+                        pitch: g4,
+                        articulations: ["staccato", "accent", "marcato", "tenuto"],
+                        lyrics: [{ verse: 1, text: "La", syllabic: "single" }],
+                        fermata: "normal",
+                        ornaments: ["trill"],
+                      },
+                      {
+                        eventId: "ex_c_stack",
+                        kind: "chord",
+                        duration: { num: 1, den: 4 },
+                        pitches: [c4, e4, g4],
+                        articulations: ["staccato", "accent", "marcato", "tenuto"],
+                        lyrics: [{ verse: 1, text: "Sol", syllabic: "single" }],
+                        fermata: "angled",
+                        ornaments: ["turn"],
+                      },
+                      {
+                        eventId: "ex_n_mord",
+                        kind: "note",
+                        duration: { num: 1, den: 4 },
+                        pitch: a4,
+                        fermata: "square",
+                        ornaments: ["mordent"],
+                      },
+                      {
+                        eventId: "ex_r_q",
+                        kind: "rest",
+                        duration: { num: 1, den: 4 },
+                        fermata: "normal",
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                measureId: "m_ex_3",
+                voices: [
+                  {
+                    voiceId: "v_ex_1_3",
+                    events: [
+                      {
+                        eventId: "ex_mrest_cl",
+                        kind: "rest",
+                        duration: { num: 1, den: 1 },
+                        fermata: "normal",
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        partId: "p_ex_2",
+        name: "Piano",
+        shortName: "Pno",
+        role: "melody",
+        staves: [
+          {
+            staffId: "s_ex_2",
+            clef: "bass",
+            measures: [
+              {
+                measureId: "m_ex_1",
+                voices: [
+                  {
+                    voiceId: "v_ex_2_1",
+                    events: [{ eventId: "ex_pno_m1", kind: "rest", duration: { num: 1, den: 1 } }],
+                  },
+                ],
+              },
+              {
+                measureId: "m_ex_2",
+                voices: [
+                  {
+                    voiceId: "v_ex_2_2",
+                    events: [{ eventId: "ex_pno_m2", kind: "rest", duration: { num: 1, den: 1 } }],
+                  },
+                ],
+              },
+              {
+                measureId: "m_ex_3",
+                voices: [
+                  {
+                    voiceId: "v_ex_2_3",
+                    events: [
+                      { eventId: "ex_pno_r_fm", kind: "rest", duration: { num: 1, den: 4 }, fermata: "normal" },
+                      { eventId: "ex_pno_r_tail", kind: "rest", duration: { num: 3, den: 4 } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    spans: [],
+  };
+}
+
 function p95(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
@@ -591,9 +751,10 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   const stress32Score = build32BarSatbStressScore();
   const fiveClefScore = buildAll5ClefsAndNonDyadicPickupScore();
   const fourVoiceChordScore = buildFourVoiceChordPartialTieScore();
+  const expressionScore = buildGoldenExpressionScore();
 
   const report = await page.evaluate(
-    async ({ abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore }) => {
+    async ({ abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore, expressionScore }) => {
       const factory = (window as unknown as {
         __createVerovioEngraver: () => {
           init(): Promise<void>;
@@ -752,6 +913,37 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         Number.isFinite(chordBox.noteheadCenterY);
       const beamCountInChord = chordDoc.querySelectorAll("g.beam").length;
 
+      // Fixture 6: Golden Expression Fixture (articulations, stacked+lyrics, fermatas incl. <mRest>, trill/turn/mordent)
+      const exprRes = verifyRendered(expressionScore, "continuous");
+      const exprSvg = exprRes.pages.map((p) => p.svgMarkup).join("\n");
+      const exprHost = document.createElement("div");
+      exprHost.style.position = "fixed";
+      exprHost.style.left = "-100000px";
+      exprHost.style.visibility = "hidden";
+      exprHost.innerHTML = exprSvg;
+      document.body.appendChild(exprHost);
+      const countVisibleGlyphs = (selector: string): number => {
+        const els = Array.from(exprHost.querySelectorAll(selector));
+        let valid = 0;
+        for (const el of els) {
+          const hasGlyph = el.querySelector("use, path") !== null;
+          const box = (el as unknown as SVGGraphicsElement).getBBox();
+          if (hasGlyph && box.width > 0 && box.height > 0) {
+            valid += 1;
+          }
+        }
+        return valid;
+      };
+      const exprArticVisible = countVisibleGlyphs("g.artic");
+      const exprFermataVisible = countVisibleGlyphs("g.fermata");
+      const exprTrillVisible = countVisibleGlyphs("g.trill");
+      const exprTurnVisible = countVisibleGlyphs("g.turn");
+      const exprMordentVisible = countVisibleGlyphs("g.mordent");
+      exprHost.remove();
+      const exprPollutedKeys = Array.from(exprRes.events.keys()).filter((id) =>
+        /^(fm_|tr_|tu_|mo_)/.test(id)
+      );
+
       engraver.dispose();
 
       // Lifecycle check: 10 sequential init -> render -> dispose cycles
@@ -786,10 +978,17 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         leakedChildIds,
         chordBoxValid,
         beamCountInChord,
+        exprEventsCount: exprRes.events.size,
+        exprArticVisible,
+        exprFermataVisible,
+        exprTrillVisible,
+        exprTurnVisible,
+        exprMordentVisible,
+        exprPollutedKeys,
         leakedHosts,
       };
     },
-    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore }
+    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore, expressionScore }
   );
 
   expect(externalUrls).toEqual([]);
@@ -827,5 +1026,12 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   expect(report.leakedChildIds).toEqual([]);
   expect(report.chordBoxValid).toBe(true);
   expect(report.beamCountInChord).toBeGreaterThanOrEqual(1);
+  expect(report.exprEventsCount).toBe(13);
+  expect(report.exprArticVisible).toBeGreaterThanOrEqual(6);
+  expect(report.exprFermataVisible).toBe(6);
+  expect(report.exprTrillVisible).toBe(1);
+  expect(report.exprTurnVisible).toBe(1);
+  expect(report.exprMordentVisible).toBe(1);
+  expect(report.exprPollutedKeys).toEqual([]);
   expect(report.leakedHosts).toBe(0);
 });

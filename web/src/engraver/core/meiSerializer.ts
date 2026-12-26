@@ -15,6 +15,7 @@ import { MetricBeamPolicy } from "./beaming";
 import { ClefSpec } from "./clef";
 import { DurationSpec } from "./duration";
 import { EngraverError, type MeiDocument } from "./errors";
+import { EventExpressionSpec } from "./expression";
 import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { BeamBucketPolicy, MeiSerializerPort } from "./ports";
@@ -36,6 +37,12 @@ function escapeXml(value: string): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
+}
+
+function serializeArticXml(ev: EventDTO): string {
+  const expr = EventExpressionSpec.fromEvent(ev);
+  if (!expr.hasArticulations()) return "";
+  return `<artic artic="${expr.articulationMeiTokens().join(" ")}"/>`;
 }
 
 function serializeLyricsXml(lyrics: readonly LyricDTO[]): string {
@@ -234,6 +241,8 @@ export class MeiSerializer implements MeiSerializerPort {
       measureChildren.push(`              <mNum>${barNum}</mNum>`);
     }
 
+    const expressionControlXml: string[] = [];
+
     for (let s = 0; s < staffEntries.length; s++) {
       const entry = staffEntries[s]!;
       const measure = entry.staff.measures[index]!;
@@ -246,6 +255,9 @@ export class MeiSerializer implements MeiSerializerPort {
 
       for (let v = 0; v < voiceCount; v++) {
         const voice = measure.voices[v]!;
+        for (const ev of voice.events) {
+          this.collectExpressionControlEvents(ev, entry.staffN, expressionControlXml);
+        }
         const layerN = v + 1;
         const stemDir: "up" | "down" | null =
           voiceCount >= 2 ? (layerN % 2 === 1 ? "up" : "down") : null;
@@ -280,13 +292,37 @@ export class MeiSerializer implements MeiSerializerPort {
       );
     }
 
-    measureChildren.push(...spanIndex.serializeMeasureSpansXml(meta.measureId, staffNByStaffId, "              "));
+    measureChildren.push(
+      ...expressionControlXml,
+      ...spanIndex.serializeMeasureSpansXml(meta.measureId, staffNByStaffId, "              ")
+    );
 
     return [
       `            <measure xml:id="${measureIdAttr}" n="${barNum}"${metconAttr}>`,
       ...measureChildren,
       "            </measure>",
     ].join("\n");
+  }
+
+  private collectExpressionControlEvents(ev: EventDTO, staffN: number, out: string[]): void {
+    const expr = EventExpressionSpec.fromEvent(ev);
+    const fm = expr.fermataControl(ev.eventId, staffN);
+    if (fm) {
+      const shapeAttr = fm.shape ? ` shape="${fm.shape}"` : "";
+      out.push(
+        `              <fermata xml:id="${escapeXml(fm.xmlId)}" staff="${fm.staffN}" startid="#${escapeXml(fm.targetEventId)}" form="${fm.form}"${shapeAttr} place="${fm.place}"/>`
+      );
+    }
+    for (const orn of expr.ornamentControls(ev.eventId, staffN)) {
+      const idAttr = `xml:id="${escapeXml(orn.xmlId)}" staff="${orn.staffN}" startid="#${escapeXml(orn.targetEventId)}"`;
+      if (orn.kind === "trill") {
+        out.push(`              <trill ${idAttr} place="${orn.place}"/>`);
+      } else if (orn.kind === "turn") {
+        out.push(`              <turn ${idAttr} form="${orn.form}" place="${orn.place}"/>`);
+      } else {
+        out.push(`              <mordent ${idAttr} form="${orn.form}" place="${orn.place}"/>`);
+      }
+    }
   }
 
   private serializeEvent(
@@ -324,11 +360,14 @@ export class MeiSerializer implements MeiSerializerPort {
     const pname = ev.pitch.step.toLowerCase();
     const attrs = `xml:id="${id}" pname="${pname}" oct="${ev.pitch.octave}" ${durSpec.toMeiAttrs()}${stemAttr}${accidAttr}${accidGesAttr}`;
 
+    const articXml = serializeArticXml(ev);
     const hasLyrics =
       !spanIndex.isTiedContinuation(ev.eventId) && ev.lyrics !== undefined && ev.lyrics.length > 0;
-    const noteXml = hasLyrics
-      ? `<note ${attrs}>${serializeLyricsXml(ev.lyrics!)}</note>`
-      : `<note ${attrs}/>`;
+    const lyricsXml = hasLyrics ? serializeLyricsXml(ev.lyrics!) : "";
+    const noteXml =
+      articXml || lyricsXml
+        ? `<note ${attrs}>${articXml}${lyricsXml}</note>`
+        : `<note ${attrs}/>`;
 
     return durSpec.wrapXml(noteXml);
   }
@@ -350,10 +389,11 @@ export class MeiSerializer implements MeiSerializerPort {
       return `<note xml:id="${noteId}" pname="${pitch.step.toLowerCase()}" oct="${pitch.octave}"${accidAttr}${accidGesAttr}/>`;
     });
 
+    const articXml = serializeArticXml(ev);
     const hasLyrics =
       !spanIndex.isTiedContinuation(ev.eventId) && ev.lyrics !== undefined && ev.lyrics.length > 0;
     const lyricsXml = hasLyrics ? serializeLyricsXml(ev.lyrics!) : "";
-    const chordXml = `<chord xml:id="${id}" ${durSpec.toMeiAttrs()}${stemAttr}>${childNotes.join("")}${lyricsXml}</chord>`;
+    const chordXml = `<chord xml:id="${id}" ${durSpec.toMeiAttrs()}${stemAttr}>${childNotes.join("")}${articXml}${lyricsXml}</chord>`;
     return durSpec.wrapXml(chordXml);
   }
 }

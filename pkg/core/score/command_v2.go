@@ -454,6 +454,12 @@ func (s *Score) applyWithoutReconcile(cmd Command) (*Score, Patch, []string, str
 		return s.applySetChordPitches(c)
 	case PutChordCommand:
 		return s.applyPutChord(c)
+	case ToggleArticulationCommand:
+		return s.applyToggleArticulation(c)
+	case SetFermataCommand:
+		return s.applySetFermata(c)
+	case ToggleOrnamentCommand:
+		return s.applyToggleOrnament(c)
 	default:
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unsupported command %s", cmd.CommandType()))
 	}

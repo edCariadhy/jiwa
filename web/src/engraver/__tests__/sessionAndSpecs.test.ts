@@ -419,6 +419,135 @@ describe("EngraverInputSpec & HitMapCoverageSpec", () => {
     leakedEvents.set("e_chord__p0", { ...rendered.events.get("e_chord")!, eventId: "e_chord__p0" });
     expect(validateHitMapCoverage(valid4, { ...rendered, events: leakedEvents }).length).toBeGreaterThan(0);
   });
+
+  it("validates expression parity and rejects control-event ID collisions with measureId, eventId, or spanId (F-09N1, F-09N3)", () => {
+    const spec = new EngraverInputSpec();
+    const makeExprScore = (
+      events: ScoreDTO["parts"][0]["staves"][0]["measures"][0]["voices"][0]["events"],
+      overrides?: { measureId?: string; spans?: ScoreDTO["spans"] }
+    ): ScoreDTO => {
+      const mId = overrides?.measureId ?? "m_1";
+      return {
+        schemaVersion: "2.0",
+        nextId: 60,
+        metadata: { title: "Expression Parity", composer: "Test" },
+        measureMap: [
+          {
+            measureId: mId,
+            index: 0,
+            timeSignature: { beats: 4, beatType: 4 },
+            keySignature: { fifths: 0, mode: "major" },
+          },
+        ],
+        parts: [
+          {
+            partId: "p_1",
+            name: "Melody",
+            shortName: "Mel",
+            role: "melody",
+            staves: [
+              {
+                staffId: "s_1",
+                clef: "treble",
+                measures: [{ measureId: mId, voices: [{ voiceId: "v_1", events }] }],
+              },
+            ],
+          },
+        ],
+        spans: overrides?.spans ?? [],
+      };
+    };
+
+    const validExpr = makeExprScore([
+      {
+        eventId: "e1",
+        kind: "note",
+        duration: { num: 1, den: 2 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        articulations: ["staccato", "tenuto"],
+        fermata: "normal",
+        ornaments: ["trill", "mordent"],
+      },
+      { eventId: "r1", kind: "rest", duration: { num: 1, den: 2 }, fermata: "square" },
+    ]);
+    expect(spec.isSatisfiedBy(validExpr)).toBe(true);
+
+    // Reject unsorted articulations
+    expect(
+      spec.isSatisfiedBy(
+        makeExprScore([
+          {
+            eventId: "e1",
+            kind: "note",
+            duration: { num: 1, den: 1 },
+            pitch: { step: "C", alter: 0, octave: 4 },
+            articulations: ["tenuto", "staccato"],
+          },
+        ])
+      )
+    ).toBe(false);
+
+    // Reject rest with ornament
+    expect(
+      spec.isSatisfiedBy(
+        makeExprScore([
+          {
+            eventId: "r1",
+            kind: "rest",
+            duration: { num: 1, den: 1 },
+            ornaments: ["turn"],
+          } as unknown as ScoreDTO["parts"][0]["staves"][0]["measures"][0]["voices"][0]["events"][0],
+        ])
+      )
+    ).toBe(false);
+
+    // Reject collision with eventId (fm_e1)
+    const collideEvent = makeExprScore([
+      {
+        eventId: "e1",
+        kind: "note",
+        duration: { num: 1, den: 2 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        fermata: "normal",
+      },
+      { eventId: "fm_e1", kind: "rest", duration: { num: 1, den: 2 } },
+    ]);
+    expect(spec.failureReasons(collideEvent).join(" ")).toContain("fm_e1");
+
+    // Reject collision with measureId (tr_e1)
+    const collideMeasure = makeExprScore(
+      [
+        {
+          eventId: "e1",
+          kind: "note",
+          duration: { num: 1, den: 1 },
+          pitch: { step: "C", alter: 0, octave: 4 },
+          ornaments: ["trill"],
+        },
+      ],
+      { measureId: "tr_e1" }
+    );
+    expect(spec.failureReasons(collideMeasure).join(" ")).toContain("tr_e1");
+
+    // Reject collision with spanId (mo_e1)
+    const collideSpan = makeExprScore(
+      [
+        {
+          eventId: "e1",
+          kind: "note",
+          duration: { num: 1, den: 1 },
+          pitch: { step: "C", alter: 0, octave: 4 },
+          ornaments: ["mordent"],
+        },
+      ],
+      {
+        spans: [
+          { spanId: "mo_e1", kind: "dynamic", staffId: "s_1", startEventId: "e1", level: "mf" },
+        ],
+      }
+    );
+    expect(spec.failureReasons(collideSpan).join(" ")).toContain("mo_e1");
+  });
 });
 
 describe("EngravingSession State Machine", () => {
