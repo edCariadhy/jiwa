@@ -1,6 +1,7 @@
 import type {
   AudioBackendMode,
   Command,
+  CustomTimbrePreset,
   DispatchResult,
   DslStripRequest,
   EngraverOptions,
@@ -11,6 +12,7 @@ import type {
   MixState,
   MusicXMLWarning,
   PartRole,
+  PartTimbrePlan,
   PlaybackPlan,
   PlayheadFrame,
   RehearsalLinkDecodeResult,
@@ -107,8 +109,14 @@ export interface PlaybackRehearsePort {
 
 /** 10. Cumulative chord-stack audition slice (1 method) */
 export interface PlaybackAuditionPort {
-  auditionChord(pitches: readonly number[], partRole?: PartRole): void;
+  auditionChord(pitches: readonly number[], partRole?: PartRole, timbre?: PartTimbrePlan): void;
 }
+
+/** Persistent custom timbre preset storage port (type alias preserves 15 export interfaces in ports.ts) */
+export type TimbreStoragePort = {
+  loadCustomTimbres(): readonly CustomTimbrePreset[];
+  saveCustomTimbres(presets: readonly CustomTimbrePreset[]): void;
+};
 
 /** 11. Playback observer subscription slice (4 methods) */
 export interface PlaybackObserverPort {

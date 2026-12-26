@@ -1,11 +1,13 @@
 import type {
   Command,
+  CustomTimbrePreset,
   DslStripRequest,
   EngraverLayoutMode,
   EnsemblePreset,
   LoopBracket,
   MixState,
   PartRole,
+  PartTimbrePlan,
   PlayheadFrame,
   RehearsalLinkParams,
   StagePosition,
@@ -23,6 +25,8 @@ export type EditorEffect =
   | { readonly type: "ExportMusicXml" }
   | { readonly type: "EncodeAndCopyRehearsalLink"; readonly params: RehearsalLinkParams }
   | { readonly type: "DispatchCommand"; readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "preset" | "grace-tuplet"; readonly command: Command }
+  | { readonly type: "DispatchTimbreCommand"; readonly command: Command }
+  | { readonly type: "PersistCustomTimbres"; readonly presets: readonly CustomTimbrePreset[] }
   | { readonly type: "DispatchDslStrip"; readonly request: DslStripRequest; readonly advanceBar: boolean }
   | { readonly type: "UndoCommand" }
   | { readonly type: "RedoCommand" }
@@ -34,7 +38,7 @@ export type EditorEffect =
   | { readonly type: "StartPlayback"; readonly fromSec: number }
   | { readonly type: "PausePlayback" }
   | { readonly type: "StopPlayback" }
-  | { readonly type: "AuditionChord"; readonly pitches: readonly number[]; readonly partRole?: PartRole }
+  | { readonly type: "AuditionChord"; readonly pitches: readonly number[]; readonly partRole?: PartRole; readonly timbre?: PartTimbrePlan }
   | { readonly type: "SyncSpotlightCssAttr"; readonly staffN: number | null }
   | { readonly type: "SyncMixState"; readonly mixState: MixState }
   | { readonly type: "SyncLoopBracket"; readonly loop: LoopBracket | null }

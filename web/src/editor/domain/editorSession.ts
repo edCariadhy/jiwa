@@ -13,6 +13,7 @@ import { RepeatVoltaPolicy } from "./repeatVoltaPolicy";
 import { RehearsalState } from "./rehearsalState";
 import { Selection2D } from "./selection2d";
 import { ShadowRhythmPolicy } from "./shadowRhythm";
+import { TimbrePolicy } from "./timbrePolicy";
 import {
   CanApplyVoicingTransformSpec,
   CanHotEditWhilePlayingSpec,
@@ -48,6 +49,7 @@ export class EditorSessionFactory {
       chordStack: null, chordInputMode: false, pedalLock: false, rehearsal: RehearsalState.createDefault(emptyScore, false),
       hoveredEventId: null, lastEnteredEventId: null, activePlayheadFrame: null, pausedSec: 0,
       overflowActive: false, errorBanner: null, dslError: null, warnings: [],
+      timbrePanelOpen: false, timbreTargetPartId: null, storedCustomTimbres: [], hydratedCustomTimbreIds: [],
     }, config.overflowFlashMs ?? 600);
   }
 }
@@ -109,6 +111,11 @@ export class EditorSession {
       case "PlayToggle": case "PlayFromStart": case "PlayheadTick": case "VisibilityHidden":
       case "PlaybackEnded": case "StopRequested": case "RateChanged":
         return this.handleTransportAction(action, next, effects);
+      case "HydrateStoredCustomTimbres": case "ToggleTimbrePanel": case "CloseTimbrePanel": case "SelectTimbrePart":
+      case "SetPartTimbrePreset": case "UpdatePartTimbreShape": case "ResetPartTimbre": case "SaveCustomTimbre": case "DeleteCustomTimbre": {
+        const res = TimbrePolicy.applyAction(action, next);
+        return this.commit(res.state, res.effects);
+      }
       default:
         return this.handleArrangeAction(action, next, effects);
     }
@@ -356,7 +363,7 @@ export class EditorSession {
     const res = !loc ? null : action.type === "AddChordInterval" ? ChordVoicePolicy.buildAddChordToneByInterval(loc, action.interval, EnsemblePartPolicy.resolveWrittenKeySignature(score, loc.partId, loc.measureIndex)) : ChordVoicePolicy.buildRemoveTopChordTone(loc);
     if (!res) return this.commit(next, [{ type: "AnnouncePolite", message: action.type === "RemoveTopChordTone" ? "No extra chord tone to remove." : "Cannot add chord interval here." }]);
     next = this.stopIfPaused(next, effects);
-    return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: EnsemblePartPolicy.toSoundingMidiPitches(score, loc!.partId, res.midiPitches), partRole: loc!.partRole }]);
+    return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: EnsemblePartPolicy.toSoundingMidiPitches(score, loc!.partId, res.midiPitches), partRole: loc!.partRole, timbre: TimbrePolicy.resolvePartTimbrePlan(score, loc!.partId, next.storedCustomTimbres) }]);
   }
 
   private handleNoteEntry(action: Extract<EditorAction, { type: "EnterPitch" | "EnterRest" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
@@ -371,7 +378,7 @@ export class EditorSession {
     if (isNote && next.chordInputMode) {
       const atCursor = next.cursor.resolveEventAt(score);
       const res = atCursor && atCursor.event.kind !== "rest" ? ChordVoicePolicy.buildAddChordToneByStep(atCursor, action.step, EnsemblePartPolicy.resolveWrittenKeySignature(score, atCursor.partId, mIdx)) : null;
-      if (res) return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: EnsemblePartPolicy.toSoundingMidiPitches(score, atCursor!.partId, res.midiPitches), partRole: atCursor!.partRole }]);
+      if (res) return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: EnsemblePartPolicy.toSoundingMidiPitches(score, atCursor!.partId, res.midiPitches), partRole: atCursor!.partRole, timbre: TimbrePolicy.resolvePartTimbrePlan(score, atCursor!.partId, next.storedCustomTimbres) }]);
     }
 
     if (next.substate === "ChordStack" && next.chordStack && isNote) {
@@ -382,7 +389,7 @@ export class EditorSession {
       next = { ...next, chordStack: adv.next };
       effects.push(
         { type: "DispatchCommand", origin: "chord-stack", command: { type: "PutEvent", partId: st?.partId, staffId, measureId: adv.next.measureId, voiceId: vId, offset: adv.next.offset, kind: "note", duration: next.duration.resolveFraction(activeTs), pitchInput: { step: action.step }, autoTie: true } },
-        { type: "AuditionChord", pitches: EnsemblePartPolicy.toSoundingMidiPitches(score, st?.partId, adv.pitches), partRole: st?.partRole },
+        { type: "AuditionChord", pitches: EnsemblePartPolicy.toSoundingMidiPitches(score, st?.partId, adv.pitches), partRole: st?.partRole, timbre: TimbrePolicy.resolvePartTimbrePlan(score, st?.partId, next.storedCustomTimbres) },
       );
       return this.commit(next, effects);
     }
@@ -451,31 +458,29 @@ export class EditorSession {
   }
 
   private handleDispatchSucceeded(action: Extract<EditorAction, { type: "DispatchSucceeded" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
-    let substate: ArrangeSubstate = next.substate;
-    let focusScope = next.focusScope;
-    let chordInputMode = next.chordInputMode;
+    const tSync = TimbrePolicy.reconcileAfterDispatch(action.origin, next, action.score);
+    let substate: ArrangeSubstate = next.substate, focusScope = next.focusScope, chordInputMode = next.chordInputMode;
     if (action.origin === "preset") { substate = "NoteEntry"; chordInputMode = false; }
     else if (action.origin === "load") { substate = "Navigate"; chordInputMode = false; }
     else if (action.origin === "dsl") { focusScope = action.advanceStripBar ? "MiniDslStrip" : "Canvas"; if (!action.advanceStripBar) effects.push({ type: "FocusCanvas" }); }
-
-    let cursor = ChordVoicePolicy.reconcileAfterDispatch(action.origin, next.score, action.score, next.cursor, action.createdEventId);
-    let selection = next.selection;
-    let lastEnteredEventId = action.createdEventId ?? next.lastEnteredEventId;
+    let cursor = action.origin === "timbre" ? next.cursor : ChordVoicePolicy.reconcileAfterDispatch(action.origin, next.score, action.score, next.cursor, action.createdEventId);
+    let selection = next.selection, lastEnteredEventId = action.createdEventId ?? next.lastEnteredEventId;
     if (action.origin === "grace-tuplet") {
       const rec = GraceTupletPolicy.reconcileAfterDispatch(action.score, next.cursor, next.selection, action.createdEventId, next.lastEnteredEventId);
       cursor = rec.cursor; selection = rec.selection; lastEnteredEventId = rec.lastEnteredEventId;
     } else if (action.origin === "chord-stack" && next.chordStack && next.chordStack.currentIndex === 0) {
-      const cs = next.chordStack;
-      cursor = cursor.advanceAfterInsert(action.score, cs.measureId, cs.offset, next.duration.resolveFraction(getTimeSignatureAt(action.score, 0)));
+      cursor = cursor.advanceAfterInsert(action.score, next.chordStack.measureId, next.chordStack.offset, next.duration.resolveFraction(getTimeSignatureAt(action.score, 0)));
       if (cursor.measureId && cursor.offset) next = { ...next, chordStack: ChordStackSession.startAt(action.score, cursor.measureId, cursor.offset) };
     }
     next = {
       ...next, substate, focusScope, chordInputMode, score: action.score, history: action.history, diagnostics: action.diagnostics,
       cursor, selection, lastEnteredEventId, overflowActive: false, errorBanner: null, dslError: null,
+      timbreTargetPartId: tSync.timbreTargetPartId, storedCustomTimbres: tSync.storedCustomTimbres, hydratedCustomTimbreIds: tSync.hydratedCustomTimbreIds,
       warnings: action.origin === "load" || action.origin === "preset" ? (action.warnings ?? []) : next.warnings,
     };
-    if (this.hotEditSpec.isSatisfiedBy({ posture: next.posture, transport: next.transport })) effects.push({ type: "CompileAndHotSwapPlan" });
-    effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode }, { type: "SyncUnloadGuard", isDirty: action.history.isDirty });
+    if (this.hotEditSpec.isSatisfiedBy({ posture: next.posture, transport: next.transport }) || (action.origin === "timbre" && next.transport === "Playing")) effects.push({ type: "CompileAndHotSwapPlan" });
+    if (action.origin !== "timbre") effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode });
+    effects.push(...tSync.effects, { type: "SyncUnloadGuard", isDirty: action.history.isDirty });
     return this.commit(next, effects);
   }
 
