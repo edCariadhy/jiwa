@@ -646,4 +646,117 @@ describe("SvgDomGeometryExtractor (Page-CTM & Per-Staff Cached)", () => {
       (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
     }
   });
+
+  it("skips empty/zero-size and left-only g.barLine elements while keeping vertical zero-width right barlines (joplin m_1/m_18 regression)", () => {
+    const svgMarkup = `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 240" width="920" height="240">
+        <g class="page-margin">
+          <g class="system">
+            <g id="m_empty_bl" class="measure" data-n="1">
+              <g class="mNum"><text x="80" y="20">1</text></g>
+              <g class="staff" data-n="1">
+                <path d="M80 50 L245 50" />
+                <path d="M80 170 L245 170" />
+                <g class="layer" data-n="1">
+                  <g id="ev_e1" class="note"><g class="notehead nh_e1"></g></g>
+                </g>
+              </g>
+              <g id="bl_empty" class="barLine"></g>
+            </g>
+            <g id="m_left_only" class="measure" data-n="2">
+              <g class="mNum"><text x="250" y="20">2</text></g>
+              <g id="bl_left_only" class="barLine"><path d="M255 50 L255 170" /></g>
+              <g class="staff" data-n="1">
+                <path d="M255 50 L400 50" />
+                <path d="M255 170 L400 170" />
+                <g class="layer" data-n="1">
+                  <g id="ev_e2" class="note"><g class="notehead nh_e2"></g></g>
+                </g>
+              </g>
+              <g id="bl_empty_2" class="barLine"></g>
+            </g>
+            <g id="m_vert_right" class="measure" data-n="3">
+              <g class="mNum"><text x="405" y="20">3</text></g>
+              <g class="staff" data-n="1">
+                <path d="M405 50 L560 50" />
+                <path d="M405 170 L560 170" />
+                <g class="layer" data-n="1">
+                  <g id="ev_e3" class="note"><g class="notehead nh_e3"></g></g>
+                </g>
+              </g>
+              <g id="bl_vert_right" class="barLine"><path d="M555 50 L555 170" /></g>
+            </g>
+          </g>
+        </g>
+      </svg>
+    `;
+
+    const prevDOMPoint = (globalThis as { DOMPoint?: unknown }).DOMPoint;
+    (globalThis as { DOMPoint?: unknown }).DOMPoint = class {
+      constructor(public x: number, public y: number) {}
+      matrixTransform(m: FakeMatrix) {
+        return { x: m.a * this.x + m.c * this.y + m.e, y: m.b * this.x + m.d * this.y + m.f };
+      }
+    };
+
+    try {
+      const extractor = new SvgDomGeometryExtractor();
+      const identity = makeMatrix(1, 1, 20, 20);
+      const rootCtm = makeMatrix(1, 1, 0, 0);
+      const origSvgProto = SVGElement.prototype as unknown as Record<string, unknown>;
+      const prevGetBBox = origSvgProto.getBBox;
+      const prevGetScreenCTM = origSvgProto.getScreenCTM;
+
+      origSvgProto.getScreenCTM = function (this: SVGElement) {
+        return this.tagName.toLowerCase() === "svg" ? rootCtm : identity;
+      };
+      origSvgProto.getBBox = function (this: SVGElement): FakeBox {
+        // Empty <g class="barLine"> returns origin 0,0,0,0 which projects to page margin (20, 20)
+        if (this.id === "bl_empty" || this.id === "bl_empty_2") return { x: 0, y: 0, width: 0, height: 0 };
+        if (this.id === "m_empty_bl") return { x: 60, y: 30, width: 165, height: 140 }; // right=245
+        if (this.id === "ev_e1") return { x: 149, y: 70, width: 16, height: 32 }; // x=169
+        if (this.classList.contains("nh_e1")) return { x: 149, y: 80, width: 16, height: 10 };
+        if (this.id === "m_left_only") return { x: 230, y: 30, width: 150, height: 140 }; // right=400
+        if (this.id === "bl_left_only") return { x: 235, y: 30, width: 8, height: 120 }; // center=259
+        if (this.id === "ev_e2") return { x: 270, y: 70, width: 16, height: 32 }; // x=290
+        if (this.classList.contains("nh_e2")) return { x: 270, y: 80, width: 16, height: 10 };
+        if (this.id === "m_vert_right") return { x: 385, y: 30, width: 155, height: 140 }; // right=560
+        if (this.id === "ev_e3") return { x: 420, y: 70, width: 16, height: 32 }; // x=440
+        if (this.classList.contains("nh_e3")) return { x: 420, y: 80, width: 16, height: 10 };
+        // Single vertical barline path has width=0, height=120 -> MUST be kept (center=555)
+        if (this.id === "bl_vert_right") return { x: 535, y: 30, width: 0, height: 120 };
+        if (this.classList.contains("staff")) return { x: 60, y: 30, width: 165, height: 120 };
+        if (this.tagName.toLowerCase() === "path") {
+          const d = this.getAttribute("d") ?? "";
+          return { x: 60, y: d.includes("170") ? 150 : 30, width: 165, height: 0 };
+        }
+        return { x: 60, y: 0, width: 14, height: 12 };
+      };
+
+      try {
+        const raw = extractor.extractPageGeometry(0, svgMarkup, 0);
+        const m1 = raw.measures.find((m) => m.measureId === "m_empty_bl")!;
+        expect(m1.contentStartX).toBeCloseTo(169, 5);
+        expect(m1.contentEndX).toBeCloseTo(245, 5);
+        expect(m1.contentStartX).toBeLessThanOrEqual(m1.contentEndX);
+
+        const m2 = raw.measures.find((m) => m.measureId === "m_left_only")!;
+        expect(m2.contentStartX).toBeCloseTo(290, 5);
+        expect(m2.contentEndX).toBeCloseTo(400, 5);
+        expect(m2.contentStartX).toBeLessThanOrEqual(m2.contentEndX);
+
+        const m3 = raw.measures.find((m) => m.measureId === "m_vert_right")!;
+        expect(m3.contentStartX).toBeCloseTo(440, 5);
+        expect(m3.contentEndX).toBeCloseTo(555, 5);
+        expect(m3.contentStartX).toBeLessThanOrEqual(m3.contentEndX);
+
+        extractor.dispose();
+      } finally {
+        origSvgProto.getBBox = prevGetBBox;
+        origSvgProto.getScreenCTM = prevGetScreenCTM;
+      }
+    } finally {
+      (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
+    }
+  });
 });

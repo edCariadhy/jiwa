@@ -70,3 +70,15 @@ Implemented MEI 5.0 structural barline, repeat-sign, and grouped `<ending>` volt
 
 - **Root cause:** GitHub Actions job `build` failed on both PR #53 (`51909533099`, `6266ms`) and `main` (`51909627070`) exclusively in `web/src/core-client/__tests__/gate2Parity.test.ts` test #6 (`8`-score corpus CLI ↔ WASM parity loop hitting Vitest's default `5000ms` per-test timeout; all `8/8` `engraver-mei` test files passed in CI).
 - **Minimal fix:** Added explicit `30_000ms` timeout on test #6 in `web/src/core-client/__tests__/gate2Parity.test.ts` (matching repo precedent `168e146` on `beforeAll`). Zero production code or assertions were modified.
+
+---
+
+## Rework Note — Sibling Bounce 1/2 (`web-editor-repeats` WR5 `F-13C`)
+
+- **Reported defect:** Uploading `testdata/corpus/keyboard-vocal/joplin-maple-leaf-rag.mxl` failed `HitMapCoverageSpec` with `Invalid MeasureHitBox geometry for m_1; Invalid MeasureHitBox geometry for m_18` (`contentStartX > contentEndX`).
+- **Root cause (proven in Verovio 4.5.1 WASM):** When measure `m_k` has no right barline and `m_{k+1}` carries `left="rptstart"` (`m_1 -> m_2`, `m_18 -> m_19`), Verovio emits an empty `<g class="barLine"></g>` child. Calling `getBBox()` on an empty `<g>` returns `{ x: 0, y: 0, width: 0, height: 0 }`, which projected to the page margin (`x = 20 < contentStartX`).
+- **Minimal fix:** Updated `extractContentEndX` in `web/src/engraver/adapters/svgDomGeometryExtractor.ts` to skip empty (`children.length === 0`) and zero-area (`width <= 0 && height <= 0`) `g.barLine` elements, retain valid zero-width vertical right barlines (`height > 0`), and fall back to `Math.max(contentStartX, measureRect.x + measureRect.width)` when no rendered barline lies at or right of `contentStartX`.
+- **Regression tests & verification:**
+  - Added unit regression in `web/src/engraver/__tests__/svgGeometryExtractor.test.ts` covering empty `<g class="barLine"></g>`, left-only barlines, and zero-width vertical right barlines (confirmed Red before fix: `expected 20 to be close to 245`).
+  - Added plain lead-in bar `m_rv_0` before `m_rv_1` (`left="rptstart"`) in Fixture 8 of `web/src/engraver/__tests__/gate1-multistaff-verovio.spec.ts`.
+  - Verified real `joplin-maple-leaf-rag.mxl` import -> Verovio 4.5.1 render (`errMsg: null`, all `85` measures valid), `bizwf ontology check` (`159` files, `0` diagnostics), `npm run typecheck` (`0` errors), `npm test -- --run src/engraver/` (`8/8` files, `75/75` tests), and `gate1-multistaff-verovio.spec.ts` (`1/1` passed in `6.3s`, `rvMeasuresCount=9`, `rvEventsCount=10`, `rvBarLineTotal=11`, `rvBarLine=7`, `rvVolta=3`).
