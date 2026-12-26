@@ -221,7 +221,50 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 			for mIdx, m := range st.Measures {
 				for vIdx, v := range m.Voices {
 					pos := barStartBeats[mIdx]
-					for _, ev := range v.Events {
+					gp := newGraceRunScheduler().planVoice(v.Events, barStartBeats[mIdx], curBeat, tg)
+					ornRealizer := newOrnamentRealizer(s.ActiveKeySignature(mIdx))
+					for eIdx, ev := range v.Events {
+						if ev.Grace != nil {
+							if tt, hasTrim := gp.tiedTrimFor(eIdx); hasTrim {
+								trimEmittedTail(&timedEvents, tt.prevEventID, tt.cutoffBeat, beatToSec)
+							}
+							for _, sl := range gp.slicesFor(eIdx) {
+								gEv := v.Events[sl.eventIdx]
+								slEnd, _ := sl.start.Add(sl.duration)
+								slStartSec := beatToSec(sl.start)
+								slEndSec := beatToSec(slEnd)
+								prof := resolveArticulationProfile(gEv, gEv)
+								vel := clampVelocity(resolveVelocityAt(sl.start, staffDyns, staffHps, false) + prof.velocityDelta())
+								offsetUs := 0
+								if opts.Humanize {
+									var velDelta int
+									offsetUs, velDelta = deterministicHumanize(string(p.PartID), v.VoiceID, gEv.EventID, sl.start)
+									vel = clampVelocity(vel + velDelta)
+								}
+								for _, pitch := range gEv.AllPitches() {
+									timedEvents = append(timedEvents, TimedEvent{
+										EventID:        gEv.EventID,
+										PartID:         string(p.PartID),
+										StaffID:        string(st.StaffID),
+										VoiceSlot:      vIdx,
+										MeasureID:      string(m.MeasureID),
+										Instrument:     inst,
+										StartBeat:      sl.start,
+										DurationBeat:   sl.duration,
+										StartSec:       slStartSec,
+										DurationSec:    slEndSec - slStartSec,
+										TimingOffsetUs: offsetUs,
+										MIDIPitch:      pitch.MIDI(),
+										Velocity:       vel,
+										EndVelocity:    vel,
+										partIdx:        pIdx,
+										staffIdx:       sIdx,
+									})
+								}
+							}
+							continue
+						}
+
 						endBeat, _ := pos.Add(ev.Duration)
 						startSec := beatToSec(pos)
 						endSec := beatToSec(endBeat)
@@ -247,8 +290,11 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 							offsetUs, velDelta = deterministicHumanize(string(p.PartID), v.VoiceID, ev.EventID, pos)
 						}
 						topPitch, hasTop := ev.TopPitch()
-						ornRealizer := newOrnamentRealizer(s.ActiveKeySignature(mIdx))
 						primaryOrn, hasOrn := ornRealizer.primaryOrnament(ev)
+						startShift := gp.hostShift(eIdx)
+						endTrim := gp.hostTrim(eIdx)
+						noteStart, _ := pos.Add(startShift)
+						noteStartSec := beatToSec(noteStart)
 
 						for _, pitch := range ev.AllPitches() {
 							midi := pitch.MIDI()
@@ -256,6 +302,10 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								continue
 							}
 							chainIDs, totalDur := tg.resolveChain(ev.EventID, midi, ev.Duration, evTiming)
+							remTotalDur, _ := totalDur.Sub(startShift)
+							if !remTotalDur.IsPositive() {
+								remTotalDur = totalDur
+							}
 							tailEv := ev
 							if len(chainIDs) > 0 {
 								if tailTiming, ok := evTiming[chainIDs[len(chainIDs)-1]]; ok {
@@ -263,9 +313,18 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								}
 							}
 							prof := resolveArticulationProfile(ev, tailEv)
-							soundingDur, err := totalDur.Mul(prof.gateFactor())
+							soundingDur, err := remTotalDur.Mul(prof.gateFactor())
 							if err != nil || !soundingDur.IsPositive() {
-								soundingDur = totalDur
+								soundingDur = remTotalDur
+							}
+							if endTrim.IsPositive() {
+								maxEnd, _ := endBeat.Sub(endTrim)
+								curEnd, _ := noteStart.Add(soundingDur)
+								if curEnd.Cmp(maxEnd) > 0 {
+									if trimmed, err := maxEnd.Sub(noteStart); err == nil && trimmed.IsPositive() {
+										soundingDur = trimmed
+									}
+								}
 							}
 							totalEnd, _ := pos.Add(totalDur)
 							startVel := clampVelocity(resolveVelocityAt(pos, staffDyns, staffHps, false) + prof.velocityDelta())
@@ -285,7 +344,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 							if hasOrn && hasTop && pitch == topPitch {
 								slices := ornRealizer.subdivide(primaryOrn, pitch, soundingDur)
 								for _, sl := range slices {
-									slStart, _ := pos.Add(sl.offset)
+									slStart, _ := noteStart.Add(sl.offset)
 									slEnd, _ := slStart.Add(sl.duration)
 									slStartSec := beatToSec(slStart)
 									slEndSec := beatToSec(slEnd)
@@ -312,7 +371,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								continue
 							}
 
-							soundEnd, _ := pos.Add(soundingDur)
+							soundEnd, _ := noteStart.Add(soundingDur)
 							soundEndSec := beatToSec(soundEnd)
 							timedEvents = append(timedEvents, TimedEvent{
 								EventID:        ev.EventID,
@@ -322,10 +381,10 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								VoiceSlot:      vIdx,
 								MeasureID:      string(m.MeasureID),
 								Instrument:     inst,
-								StartBeat:      pos,
+								StartBeat:      noteStart,
 								DurationBeat:   soundingDur,
-								StartSec:       startSec,
-								DurationSec:    soundEndSec - startSec,
+								StartSec:       noteStartSec,
+								DurationSec:    soundEndSec - noteStartSec,
 								TimingOffsetUs: offsetUs,
 								MIDIPitch:      midi,
 								Velocity:       startVel,

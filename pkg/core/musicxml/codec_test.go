@@ -81,6 +81,7 @@ func TestMusicXMLRoundTripAndWarningMatrix(t *testing.T) {
         <time><beats>4</beats><beat-type>4</beat-type></time>
         <transpose><chromatic>-2</chromatic></transpose>
       </attributes>
+      <barline location="left"><repeat direction="forward"/></barline>
       <direction><direction-type><dynamics><sfz/></dynamics></direction-type></direction>
       <note><grace/><pitch><step>B</step><octave>4</octave></pitch><voice>1</voice></note>
       <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><tie type="start"/><voice>1</voice></note>
@@ -115,14 +116,16 @@ func TestMusicXMLRoundTripAndWarningMatrix(t *testing.T) {
 				t.Fatalf("missing expected warning code %s in %+v", code, res.Warnings)
 			}
 		}
-		// Sounding pitch transposed by -2 semitones: C5 (72) -> Bb4 (70).
-		ev0 := res.Score.Parts[0].Staves[0].Measures[0].Voices[0].Events[0]
-		if ev0.Pitch.MIDI() != 70 {
-			t.Fatalf("expected transposed MIDI 70 (Bb4), got %d", ev0.Pitch.MIDI())
+		// Sounding pitch transposed by -2 semitones: grace B4 -> A4 (69), C5 (72) -> Bb4 (70).
+		evs := res.Score.Parts[0].Staves[0].Measures[0].Voices[0].Events
+		if len(evs) != 3 || !evs[0].IsGrace() {
+			t.Fatalf("expected [grace, C5, C5], got %+v", evs)
 		}
-		ev1 := res.Score.Parts[0].Staves[0].Measures[0].Voices[0].Events[1]
-		if len(ev1.Lyrics) != 0 {
-			t.Fatalf("expected 0 lyrics on tied continuation, got %+v", ev1.Lyrics)
+		if evs[1].Pitch.MIDI() != 70 {
+			t.Fatalf("expected transposed MIDI 70 (Bb4), got %d", evs[1].Pitch.MIDI())
+		}
+		if len(evs[2].Lyrics) != 0 {
+			t.Fatalf("expected 0 lyrics on tied continuation, got %+v", evs[2].Lyrics)
 		}
 	})
 

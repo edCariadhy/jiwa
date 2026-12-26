@@ -161,18 +161,6 @@ func (sp *staffPendingSpans) flushPart(warnings *[]Warning, pName string) {
 	}
 }
 
-type tieOpenKey struct {
-	staffIdx  int
-	voiceSlot int
-	midi      int
-}
-
-type openTieEntry struct {
-	eventID score.NodeID
-	isChord bool
-	pitch   note.Pitch
-}
-
 type measureParseState struct {
 	s                  *score.Score
 	p                  *score.Part
@@ -187,6 +175,7 @@ type measureParseState struct {
 	voiceMap           staffVoiceMap
 	voicesByStaff      [][score.MaxVoicesPerStaff][]pendingNote
 	lastPrimaryIdx     [][score.MaxVoicesPerStaff]int
+	tupletTracker      *tupletGroupTracker
 	spans              *staffPendingSpans
 	openTies           map[tieOpenKey]openTieEntry
 	openSlurs          map[[3]int]score.NodeID
@@ -202,13 +191,6 @@ func (st *measureParseState) resetLastPrimary() {
 }
 
 func handleImportedNote(st *measureParseState, xn xmlNote) {
-	if xn.Grace != nil {
-		*st.warnings = append(*st.warnings, Warning{
-			Code: WarnUnsupportedElement, MeasureNumber: st.mNum, PartName: st.pName, Element: "grace",
-			Message: "skipped <grace/> ornament note without affecting bar capacity",
-		})
-		return
-	}
 	for _, not := range xn.Notations {
 		for _, o := range not.Other {
 			*st.warnings = append(*st.warnings, Warning{
@@ -218,13 +200,20 @@ func handleImportedNote(st *measureParseState, xn xmlNote) {
 		}
 	}
 
-	dur, err := measure.NewFraction(xn.Duration, 4*st.divisions)
-	if err != nil || !dur.IsPositive() {
+	sIdx := clampStaffIndex(xn.Staff, st.staffCount)
+	vSlot, ok := st.voiceMap.slot(sIdx, xn.Voice)
+	if xn.Grace != nil {
+		if ok {
+			handleImportedGraceNote(st, sIdx, vSlot, xn)
+		}
 		return
 	}
 
-	sIdx := clampStaffIndex(xn.Staff, st.staffCount)
-	vSlot, ok := st.voiceMap.slot(sIdx, xn.Voice)
+	dur, writtenDur, hasTimeMod, durOK := resolveImportedDuration(xn, st.divisions)
+	if !durOK {
+		return
+	}
+
 	if !ok {
 		*st.warnings = append(*st.warnings, Warning{
 			Code: WarnExtraVoiceDropped, MeasureNumber: st.mNum, PartName: st.pName, Element: "voice",
@@ -248,6 +237,11 @@ func handleImportedNote(st *measureParseState, xn xmlNote) {
 	tStart, tStop, sStarts, sStops := extractNoteArticulationSpans(xn)
 	evID := string(st.s.MintID(score.PrefixEvent))
 	ev := buildImportedEvent(st, evID, dur, xn)
+	if hasTimeMod {
+		ev.Tuplet = st.tupletTracker.assign(sIdx, vSlot, st.mIdx, xn.TimeMod, writtenDur, xn.Notations)
+	} else {
+		st.tupletTracker.onNonTuplet(sIdx, vSlot)
+	}
 
 	if ev.IsRest() {
 		st.lastPrimaryIdx[sIdx][vSlot] = -1
@@ -415,12 +409,15 @@ func finalizeImportedMeasure(st *measureParseState, xm xmlMeasure) error {
 					})
 				}
 				rawSum, _ = rawSum.Add(pn.ev.Duration)
-				if (pn.ev.IsPitched() || pn.ev.Fermata != nil) && pn.offset.Cmp(cap) < 0 {
+				if pn.ev.Grace != nil && pn.offset.Cmp(cap) <= 0 {
+					pinned = append(pinned, note.PinnedSpan{Offset: pn.offset, Event: pn.ev.Clone()})
+				} else if (pn.ev.IsPitched() || pn.ev.Fermata != nil || pn.ev.Tuplet != nil) && pn.offset.Cmp(cap) < 0 {
 					evCopy := pn.ev.Clone()
 					end, _ := pn.offset.Add(evCopy.Duration)
 					if end.Cmp(cap) > 0 {
 						rem, _ := cap.Sub(pn.offset)
 						evCopy.Duration = rem
+						evCopy.Tuplet = nil
 						trimmedOrPadded = true
 					}
 					pinned = append(pinned, note.PinnedSpan{Offset: pn.offset, Event: evCopy})
@@ -453,31 +450,8 @@ func finalizeImportedMeasure(st *measureParseState, xm xmlMeasure) error {
 func recordVoicePendingSpans(st *measureParseState, stID score.NodeID, sIdx, vSlot int, pns []pendingNote) {
 	for _, pn := range pns {
 		eID := score.NodeID(pn.ev.EventID)
-		for _, p := range pn.ev.AllPitches() {
-			midi := p.MIDI()
-			key := tieOpenKey{staffIdx: sIdx, voiceSlot: vSlot, midi: midi}
-			if _, isStop := pn.tieStops[midi]; isStop {
-				if open, ok := st.openTies[key]; ok {
-					var tiePitch *note.Pitch
-					if open.isChord || pn.ev.IsChord() {
-						pCopy := p
-						tiePitch = &pCopy
-					}
-					st.s.Spans = append(st.s.Spans, score.Span{
-						SpanID: st.s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: vSlot,
-						StartEventID: open.eventID, EndEventID: eID, TiePitch: tiePitch,
-					})
-					delete(st.openTies, key)
-				} else {
-					*st.warnings = append(*st.warnings, Warning{
-						Code: WarnUnclosedSpan, MeasureNumber: st.mNum, PartName: st.pName, Element: "tie",
-						Message: fmt.Sprintf("ignored unmatched tie stop on MIDI %d", midi),
-					})
-				}
-			}
-			if _, isStart := pn.tieStarts[midi]; isStart {
-				st.openTies[key] = openTieEntry{eventID: eID, isChord: pn.ev.IsChord(), pitch: p}
-			}
+		if pn.ev.Grace == nil {
+			recordVoiceTies(st, stID, sIdx, vSlot, pn)
 		}
 		for _, num := range pn.slurStop {
 			if startID, ok := st.openSlurs[[3]int{sIdx, vSlot, num}]; ok {

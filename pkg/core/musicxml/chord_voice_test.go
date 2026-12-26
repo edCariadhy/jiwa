@@ -265,8 +265,8 @@ func TestChordGroupingOrphanAndGrace(t *testing.T) {
 				graceWarns++
 			}
 		}
-		if graceWarns != 1 {
-			t.Fatalf("expected 1 grace warning, got %d: %+v", graceWarns, res.Warnings)
+		if graceWarns != 0 {
+			t.Fatalf("expected 0 grace warnings (grace now supported), got %d: %+v", graceWarns, res.Warnings)
 		}
 	})
 }

@@ -116,17 +116,37 @@ type xmlBackupForward struct {
 	Duration int64 `xml:"duration"`
 }
 
+type xmlGrace struct {
+	Slash string `xml:"slash,attr"`
+}
+
+type xmlTimeModification struct {
+	ActualNotes int    `xml:"actual-notes"`
+	NormalNotes int    `xml:"normal-notes"`
+	NormalType  string `xml:"normal-type"`
+}
+
+type xmlTuplet struct {
+	Type       string `xml:"type,attr"`
+	Number     int    `xml:"number,attr"`
+	Bracket    string `xml:"bracket,attr"`
+	ShowNumber string `xml:"show-number,attr"`
+}
+
 type xmlNote struct {
-	Grace     *struct{}     `xml:"grace"`
-	Chord     *struct{}     `xml:"chord"`
-	Rest      *struct{}     `xml:"rest"`
-	Pitch     *xmlPitch     `xml:"pitch"`
-	Duration  int64         `xml:"duration"`
-	Voice     string        `xml:"voice"`
-	Staff     int           `xml:"staff"`
-	Ties      []xmlTie      `xml:"tie"`
-	Notations []xmlNotations `xml:"notations"`
-	Lyrics    []xmlLyric    `xml:"lyric"`
+	Grace     *xmlGrace            `xml:"grace"`
+	Chord     *struct{}            `xml:"chord"`
+	Rest      *struct{}            `xml:"rest"`
+	Pitch     *xmlPitch            `xml:"pitch"`
+	Duration  int64                `xml:"duration"`
+	Voice     string               `xml:"voice"`
+	Type      string               `xml:"type"`
+	Dots      []struct{}           `xml:"dot"`
+	TimeMod   *xmlTimeModification `xml:"time-modification"`
+	Staff     int                  `xml:"staff"`
+	Ties      []xmlTie             `xml:"tie"`
+	Notations []xmlNotations       `xml:"notations"`
+	Lyrics    []xmlLyric           `xml:"lyric"`
 }
 
 type xmlPitch struct {
@@ -142,6 +162,7 @@ type xmlTie struct {
 type xmlNotations struct {
 	Ties          []xmlTie           `xml:"tied"`
 	Slurs         []xmlSlur          `xml:"slur"`
+	Tuplets       []xmlTuplet        `xml:"tuplet"`
 	Articulations []xmlArticulations `xml:"articulations"`
 	Fermatas      []xmlFermata       `xml:"fermata"`
 	Ornaments     []xmlOrnaments     `xml:"ornaments"`
