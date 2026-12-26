@@ -78,10 +78,8 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 		_ = xml.EscapeText(&buf, []byte(s.Metadata.Title))
 		buf.WriteString("</work-title></work>\n")
 	}
-	if s.Metadata.Composer != "" {
-		buf.WriteString("  <identification><creator type=\"composer\">")
-		_ = xml.EscapeText(&buf, []byte(s.Metadata.Composer))
-		buf.WriteString("</creator></identification>\n")
+	if err := (timbreMetadataCodec{}).writeIdentification(&buf, s); err != nil {
+		return nil, err
 	}
 
 	partExp := partInstrumentExporter{}
@@ -97,7 +95,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 			_ = xml.EscapeText(&buf, []byte(p.ShortName))
 			buf.WriteString("</part-abbreviation>\n")
 		}
-		partExp.writePartInstruments(&buf, pid, p.Role)
+		partExp.writePartInstruments(&buf, pid, p, s.CustomTimbres)
 		buf.WriteString("    </score-part>\n")
 	}
 	buf.WriteString("  </part-list>\n")

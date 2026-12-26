@@ -83,12 +83,16 @@ func importMusicXML(raw []byte) (ImportResult, error) {
 	}
 	concertKeyResolver{}.resolveAll(s, doc.Parts, scans)
 
+	timbreTable := timbreMetadataCodec{}.parseIdentification(doc.Identification)
+	s.CustomTimbres = timbreTable.CustomTimbres()
+
 	var warnings []Warning
 	for i, xp := range doc.Parts {
 		part, partWarnings, err := parseXMLPart(s, xp, partInfo[xp.ID], scans[i], barCount)
 		if err != nil {
 			return ImportResult{}, err
 		}
+		part.Timbre = timbreTable.ResolvePart(xp.ID, partInfo[xp.ID])
 		warnings = append(warnings, partWarnings...)
 		s.Parts = append(s.Parts, part)
 	}
