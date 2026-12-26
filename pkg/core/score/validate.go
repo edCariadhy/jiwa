@@ -110,6 +110,9 @@ func (HeaderSpec) IsSatisfiedBy(s *Score) error {
 			}
 		}
 	}
+	if err := validateMeasureMapRepeatsAndVoltas(s.MeasureMap); err != nil {
+		return err
+	}
 	return nil
 }
 

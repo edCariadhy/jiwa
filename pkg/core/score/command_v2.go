@@ -468,6 +468,14 @@ func (s *Score) applyWithoutReconcile(cmd Command) (*Score, Patch, []string, str
 		return s.applyApplyTuplet(c)
 	case RemoveTupletCommand:
 		return s.applyRemoveTuplet(c)
+	case SetBarlineCommand:
+		return s.applySetBarline(c)
+	case ToggleRepeatCommand:
+		return s.applyToggleRepeat(c)
+	case SetVoltaCommand:
+		return s.applySetVolta(c)
+	case ClearVoltaCommand:
+		return s.applyClearVolta(c)
 	default:
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unsupported command %s", cmd.CommandType()))
 	}

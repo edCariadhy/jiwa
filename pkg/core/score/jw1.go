@@ -28,6 +28,7 @@ func serializeJW1(s *Score) string {
 		if mm.Tempo != nil {
 			segs = append(segs, fmt.Sprintf("tp=%d:%d/%d", mm.Tempo.BPM, mm.Tempo.BeatUnit.Num, mm.Tempo.BeatUnit.Den))
 		}
+		segs = appendJW1MeasureRepeats(segs, mm)
 		mmTokens = append(mmTokens, strings.Join(segs, ","))
 	}
 	b.WriteString("M\t" + strings.Join(mmTokens, ";") + "\n")
@@ -260,6 +261,10 @@ func parseJW1Measures(s *Score, raw string, barCount int) error {
 				}
 				tp := Tempo{BeatUnit: u, BPM: bpm}
 				s.MeasureMap[i].Tempo = &tp
+			default:
+				if _, err := parseJW1MeasureRepeatKV(&s.MeasureMap[i], k, v); err != nil {
+					return err
+				}
 			}
 		}
 	}

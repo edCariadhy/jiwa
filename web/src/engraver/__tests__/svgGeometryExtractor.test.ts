@@ -569,4 +569,81 @@ describe("SvgDomGeometryExtractor (Page-CTM & Per-Staff Cached)", () => {
       (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
     }
   });
+
+  it("ignores g.ending/g.voltaBracket/g.barLine pollution and resolves contentEndX to rightmost g.barLine on dual-repeat bars (F-10N1, F-10N2, M-21)", () => {
+    const svgMarkup = `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 240" width="800" height="240">
+        <g class="page-margin">
+          <g class="system">
+            <g id="ending_wrap" class="ending systemMilestone">
+              <g id="volta_brk" class="voltaBracket"></g>
+            </g>
+            <g id="m_rep" class="measure" data-n="1">
+              <g class="mNum"><text x="10" y="20">1</text></g>
+              <g id="bl_left" class="barLine"><path d="M12 50 L12 170" /></g>
+              <g class="staff" data-n="1">
+                <path d="M12 50 L300 50" />
+                <path d="M12 170 L300 170" />
+                <g class="layer" data-n="1">
+                  <g id="ev_r1" class="note"><g class="notehead nh_r1"></g></g>
+                  <g id="ev_r2" class="rest"></g>
+                </g>
+              </g>
+              <g id="bl_right" class="barLine"><path d="M294 50 L294 170" /></g>
+            </g>
+          </g>
+        </g>
+      </svg>
+    `;
+
+    const prevDOMPoint = (globalThis as { DOMPoint?: unknown }).DOMPoint;
+    (globalThis as { DOMPoint?: unknown }).DOMPoint = class {
+      constructor(public x: number, public y: number) {}
+      matrixTransform(m: FakeMatrix) {
+        return { x: m.a * this.x + m.c * this.y + m.e, y: m.b * this.x + m.d * this.y + m.f };
+      }
+    };
+
+    try {
+      const extractor = new SvgDomGeometryExtractor();
+      const identity = makeMatrix(1, 1, 0, 0);
+      const origSvgProto = SVGElement.prototype as unknown as Record<string, unknown>;
+      const prevGetBBox = origSvgProto.getBBox;
+      const prevGetScreenCTM = origSvgProto.getScreenCTM;
+
+      origSvgProto.getScreenCTM = () => identity;
+      origSvgProto.getBBox = function (this: SVGElement): FakeBox {
+        if (this.id === "m_rep") return { x: 10, y: 40, width: 290, height: 140 };
+        if (this.id === "bl_left") return { x: 12, y: 50, width: 6, height: 120 }; // center = 15
+        if (this.id === "bl_right") return { x: 290, y: 50, width: 8, height: 120 }; // center = 294
+        if (this.id === "ev_r1") return { x: 80, y: 70, width: 16, height: 32 };
+        if (this.classList.contains("nh_r1")) return { x: 80, y: 80, width: 16, height: 10 };
+        if (this.id === "ev_r2") return { x: 180, y: 75, width: 16, height: 22 };
+        if (this.classList.contains("staff")) return { x: 12, y: 50, width: 288, height: 120 };
+        if (this.tagName.toLowerCase() === "path") {
+          const d = this.getAttribute("d") ?? "";
+          return { x: 12, y: d.includes("170") ? 170 : 50, width: 288, height: 0 };
+        }
+        return { x: 10, y: 20, width: 14, height: 12 };
+      };
+
+      try {
+        const raw = extractor.extractPageGeometry(0, svgMarkup, 0);
+        expect(raw.measures.map((m) => m.measureId)).toEqual(["m_rep"]);
+        expect(raw.events.map((e) => e.eventId)).toEqual(["ev_r1", "ev_r2"]);
+        expect(raw.events.some((e) => /^(ending_|volta_|bl_)/.test(e.eventId))).toBe(false);
+
+        const m = raw.measures[0]!;
+        expect(m.contentStartX).toBeCloseTo(80, 5);
+        expect(m.contentEndX).toBeCloseTo(294, 5);
+        expect(m.contentStartX).toBeLessThanOrEqual(m.contentEndX);
+        extractor.dispose();
+      } finally {
+        origSvgProto.getBBox = prevGetBBox;
+        origSvgProto.getScreenCTM = prevGetScreenCTM;
+      }
+    } finally {
+      (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
+    }
+  });
 });

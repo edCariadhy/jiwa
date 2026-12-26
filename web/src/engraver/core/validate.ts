@@ -12,6 +12,7 @@ import { EventExpressionSpec } from "./expression";
 import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { Specification } from "./ports";
+import { RepeatVoltaSpec } from "./repeats";
 import {
   SpanIndex,
   computeMidiPitch,
@@ -239,6 +240,7 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
       }
     }
 
+    RepeatVoltaSpec.validateMeasureMap(score.measureMap, reasons);
     return metricContexts;
   }
 

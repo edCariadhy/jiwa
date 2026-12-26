@@ -779,4 +779,106 @@ describe("VerovioEngraver facade", () => {
     expect(mei).toContain('<tuplet num="3" numbase="2" bracket.visible="true" num.visible="true">');
     engraver.dispose();
   });
+
+  it("renders repeat+volta score via fake ports with 1:1 HitMapCoverageSpec, rejects missing event in <ending> (F-10N1, M-21), and keeps session unpoisoned", async () => {
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 60,
+      metadata: { title: "Repeats & Voltas", composer: "Test" },
+      measureMap: [
+        {
+          measureId: "m_1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          keySignature: { fifths: 0, mode: "major" },
+          barlineLeft: "repeat-start",
+          barlineRight: "repeat-end",
+          volta: { groupId: "vol_1", numbers: [1], openRight: false },
+        },
+        {
+          measureId: "m_2",
+          index: 1,
+          barlineRight: "final",
+          volta: { groupId: "vol_2", numbers: [2], openRight: true },
+        },
+      ],
+      parts: [
+        {
+          partId: "p_1",
+          name: "Melody",
+          shortName: "Mel",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s_1",
+              clef: "treble",
+              measures: [
+                { measureId: "m_1", voices: [{ voiceId: "v_1", events: [{ eventId: "e_v1", kind: "note", duration: { num: 1, den: 1 }, pitch: { step: "C", alter: 0, octave: 5 } }] }] },
+                { measureId: "m_2", voices: [{ voiceId: "v_2", events: [{ eventId: "e_v2", kind: "note", duration: { num: 1, den: 1 }, pitch: { step: "G", alter: 0, octave: 4 } }] }] },
+              ],
+            },
+          ],
+        },
+      ],
+      spans: [],
+    };
+
+    const makePage = (
+      events: RawPageGeometry["events"],
+      pageIndex: number,
+      svgMarkup: string,
+      startingSystemIndex: number
+    ): RawPageGeometry => ({
+      pageIndex,
+      viewBox: "0 0 920 240",
+      width: 920,
+      height: 240,
+      svgMarkup,
+      systemCount: 1,
+      systems: [{ systemIndex: startingSystemIndex, bbox: { x: 10, y: 10, width: 500, height: 120 }, firstMeasureId: "m_1", lastMeasureId: "m_2" }],
+      staves: [{ staffN: 1, systemIndex: startingSystemIndex, staffTop: 30, staffBottom: 70, leftX: 10, rightX: 510 }],
+      measures: [
+        { measureId: "m_1", systemIndex: startingSystemIndex, bbox: { x: 10, y: 10, width: 240, height: 120 }, contentStartX: 50, contentEndX: 240, mNumBBox: { x: 12, y: 2, width: 12, height: 10 }, staffTop: 30, staffBottom: 70 },
+        { measureId: "m_2", systemIndex: startingSystemIndex, bbox: { x: 250, y: 10, width: 240, height: 120 }, contentStartX: 280, contentEndX: 485, mNumBBox: { x: 252, y: 2, width: 12, height: 10 }, staffTop: 30, staffBottom: 70 },
+      ],
+      events,
+    });
+
+    const fullEvents = (sIdx: number): RawPageGeometry["events"] => [
+      { eventId: "e_v1", measureId: "m_1", staffN: 1, layerN: 1, systemIndex: sIdx, bbox: { x: 60, y: 30, width: 16, height: 24 }, anchorX: 68, noteheadCenterY: 42, staffTop: 30, staffBottom: 70 },
+      { eventId: "e_v2", measureId: "m_2", staffN: 1, layerN: 1, systemIndex: sIdx, bbox: { x: 290, y: 30, width: 16, height: 24 }, anchorX: 298, noteheadCenterY: 42, staffTop: 30, staffBottom: 70 },
+    ];
+
+    const deps = makeFakeDeps();
+    const engraver = createVerovioEngraver({ loader: deps.loader, geometryExtractor: deps.geometryExtractor, now: deps.now });
+    await engraver.init();
+
+    // Invalid barline/repeatTimes DTO rejects with ErrInvalidScoreInput without poisoning session
+    const badRepeat: ScoreDTO = {
+      ...score,
+      measureMap: [{ ...score.measureMap[0]!, barlineRight: "final", repeatTimes: 4 }, score.measureMap[1]!],
+    };
+    try {
+      engraver.render(badRepeat, { pageWidthPx: 920 });
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(EngraverError);
+      expect((err as EngraverError).code).toBe("ErrInvalidScoreInput");
+    }
+
+    // F-10N1 / M-21: missing event inside <ending> fails HitMapCoverageSpec
+    deps.extractPageGeometry.mockImplementationOnce((p, svg, s) => makePage(fullEvents(s).slice(0, 1), p, svg, s));
+    expect(() => engraver.render(score, { pageWidthPx: 920 })).toThrowError(EngraverError);
+
+    // Valid repeat+volta score succeeds on warm session with 1:1 bijection
+    deps.extractPageGeometry.mockImplementationOnce((p, svg, s) => makePage(fullEvents(s), p, svg, s));
+    const rendered = engraver.render(score, { pageWidthPx: 920 });
+    expect(rendered.events.size).toBe(2);
+    expect(rendered.measures.size).toBe(2);
+    const mei = (deps.loadData.mock.calls[0] as unknown as [string])[0];
+    expect(mei).toContain('left="rptstart" right="rptend"');
+    expect(mei).toContain('<ending n="1." lendsym="angledown" rendsym="angledown">');
+    expect(mei).toContain('<ending n="2." lendsym="angledown" rendsym="none">');
+    engraver.dispose();
+  });
 });

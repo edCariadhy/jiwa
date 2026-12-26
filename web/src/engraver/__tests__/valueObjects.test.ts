@@ -10,6 +10,7 @@ import { MetricContext } from "../core/metricContext";
 import { RenderConfig } from "../core/renderConfig";
 import { SpanIndex, type EventLocation } from "../core/spanIndex";
 import { GraceTupletSpec, TupletGroupSpec, groupLayerItems } from "../core/tupletGrace";
+import { RepeatVoltaSpec, VoltaEndingSpec, groupSectionRuns } from "../core/repeats";
 
 describe("Rational", () => {
   it("normalizes GCD, canonical zero, and rejects invalid denominators or non-integers", () => {
@@ -1206,5 +1207,175 @@ describe("DurationSpec 64th & GraceTupletSpec / TupletGroupSpec (EM2)", () => {
     // Legacy non-dyadic event still requests legacy wrapper
     expect(GraceTupletSpec.fromEvent(plain("p1")).shouldWrapLegacyTuplet()).toBe(true);
     expect(GraceTupletSpec.fromEvent(tNote("e1", "g1")).shouldWrapLegacyTuplet()).toBe(false);
+  });
+});
+
+describe("RepeatVoltaSpec, VoltaEndingSpec & groupSectionRuns", () => {
+  it("validates barline placement, repeatTimes bounds/coupling, and volta payloads (F-09N1, M-19)", () => {
+    const check = (meta: Parameters<typeof RepeatVoltaSpec.validateMeasure>[0]) => {
+      const reasons: string[] = [];
+      RepeatVoltaSpec.validateMeasure(meta, 0, reasons);
+      return reasons;
+    };
+
+    const base = { measureId: "m1", index: 0 };
+
+    // Valid omitted, empty strings, and canonical placements
+    expect(check(base)).toEqual([]);
+    expect(check({ ...base, barlineLeft: "" as never, barlineRight: "" as never, repeatTimes: 0 })).toEqual([]);
+    expect(check({ ...base, barlineLeft: "repeat-start", barlineRight: "repeat-end", repeatTimes: 2 })).toEqual([]);
+    expect(check({ ...base, barlineLeft: "double", barlineRight: "repeat-both", repeatTimes: 16 })).toEqual([]);
+    expect(check({ ...base, barlineRight: "double" })).toEqual([]);
+    expect(check({ ...base, barlineRight: "final" })).toEqual([]);
+
+    // Invalid barlineLeft placements
+    for (const bad of ["final", "repeat-end", "repeat-both", "heavy-heavy", "toString"]) {
+      expect(check({ ...base, barlineLeft: bad as never }).join(" ")).toContain("barlineLeft");
+    }
+
+    // Invalid barlineRight placements
+    for (const bad of ["repeat-start", "unknown", "constructor"]) {
+      expect(check({ ...base, barlineRight: bad as never }).join(" ")).toContain("barlineRight");
+    }
+
+    // Invalid repeatTimes bounds and coupling
+    for (const bad of [1, 17, -1, 2.5, "3" as never]) {
+      expect(
+        check({ ...base, barlineRight: "repeat-end", repeatTimes: bad as number }).join(" ")
+      ).toContain("repeatTimes");
+    }
+    for (const nonRepeat of [undefined, "", "double", "final"]) {
+      expect(
+        check({ ...base, barlineRight: nonRepeat as never, repeatTimes: 3 }).join(" ")
+      ).toContain("repeatTimes");
+    }
+
+    // Invalid volta payloads
+    expect(check({ ...base, volta: null as never }).join(" ")).toContain("volta");
+    expect(check({ ...base, volta: { groupId: "  ", numbers: [1] } }).join(" ")).toContain("groupId");
+    expect(check({ ...base, volta: { groupId: "v1", numbers: [] } }).join(" ")).toContain("numbers");
+    expect(check({ ...base, volta: { groupId: "v1", numbers: [0] } }).join(" ")).toContain("numbers");
+    expect(check({ ...base, volta: { groupId: "v1", numbers: [17] } }).join(" ")).toContain("numbers");
+    expect(check({ ...base, volta: { groupId: "v1", numbers: [2, 1] } }).join(" ")).toContain("numbers");
+    expect(check({ ...base, volta: { groupId: "v1", numbers: [1, 1] } }).join(" ")).toContain("numbers");
+    expect(check({ ...base, volta: { groupId: "v1", numbers: [1], text: 123 as never } }).join(" ")).toContain("text");
+    expect(check({ ...base, volta: { groupId: "v1", numbers: [1], openRight: "true" as never } }).join(" ")).toContain(
+      "openRight"
+    );
+
+    // Instance accessors
+    const specRepeat = RepeatVoltaSpec.fromMeasureMeta({
+      ...base,
+      barlineLeft: "repeat-start",
+      barlineRight: "repeat-end",
+      repeatTimes: 3,
+      volta: { groupId: "v1", numbers: [1] },
+    });
+    expect(specRepeat.leftBarlineStyle()).toBe("repeat-start");
+    expect(specRepeat.rightBarlineStyle()).toBe("repeat-end");
+    expect(specRepeat.hasRepeat()).toBe(true);
+    expect(specRepeat.repeatCount()).toBe(3);
+    expect(specRepeat.voltaGroupId()).toBe("v1");
+
+    const specDefaultTimes = RepeatVoltaSpec.fromMeasureMeta({ ...base, barlineRight: "repeat-both" });
+    expect(specDefaultTimes.repeatCount()).toBe(2);
+    expect(specDefaultTimes.hasRepeat()).toBe(true);
+
+    const specPlain = RepeatVoltaSpec.fromMeasureMeta({ ...base, barlineLeft: "double", barlineRight: "final" });
+    expect(specPlain.hasRepeat()).toBe(false);
+    expect(specPlain.repeatCount()).toBeNull();
+    expect(specPlain.voltaGroupId()).toBeNull();
+  });
+
+  it("enforces volta groupId contiguity and metadata equality across MeasureMap (F-09N1, F-09N3, M-20)", () => {
+    const checkMap = (map: Parameters<typeof RepeatVoltaSpec.validateMeasureMap>[0]) => {
+      const reasons: string[] = [];
+      RepeatVoltaSpec.validateMeasureMap(map, reasons);
+      return reasons;
+    };
+
+    const m = (index: number, volta?: ScoreDTO["measureMap"][number]["volta"]) => ({
+      measureId: `m${index + 1}`,
+      index,
+      ...(volta ? { volta } : {}),
+    });
+
+    // Valid 4-bar contiguous volta + open 2nd ending
+    const validMap = [
+      m(0, { groupId: "vol_1", numbers: [1], openRight: false }),
+      m(1, { groupId: "vol_1", numbers: [1], openRight: false }),
+      m(2, { groupId: "vol_1", numbers: [1], openRight: false }),
+      m(3, { groupId: "vol_1", numbers: [1], openRight: false }),
+      m(4, { groupId: "vol_2", numbers: [2], openRight: true }),
+    ];
+    expect(checkMap(validMap)).toEqual([]);
+
+    // Non-contiguous groupId reuse
+    const nonContig = [
+      m(0, { groupId: "vol_a", numbers: [1] }),
+      m(1),
+      m(2, { groupId: "vol_a", numbers: [1] }),
+    ];
+    expect(checkMap(nonContig).join(" ")).toContain("Non-contiguous volta groupId vol_a");
+
+    // Mismatched numbers, text, openRight within same groupId
+    expect(
+      checkMap([
+        m(0, { groupId: "vol_a", numbers: [1] }),
+        m(1, { groupId: "vol_a", numbers: [2] }),
+      ]).join(" ")
+    ).toContain("numbers");
+    expect(
+      checkMap([
+        m(0, { groupId: "vol_a", numbers: [1], text: "1." }),
+        m(1, { groupId: "vol_a", numbers: [1], text: "1st" }),
+      ]).join(" ")
+    ).toContain("text");
+    expect(
+      checkMap([
+        m(0, { groupId: "vol_a", numbers: [1], openRight: false }),
+        m(1, { groupId: "vol_a", numbers: [1], openRight: true }),
+      ]).join(" ")
+    ).toContain("openRight");
+
+    // groupSectionRuns collapses 4-bar volta into strictly 1 ending run (F-09N3, M-20)
+    const runs = groupSectionRuns([m(0), ...validMap.map((x, i) => ({ ...x, index: i + 1 })), m(6)]);
+    expect(runs).toHaveLength(4);
+    expect(runs[0]).toEqual({ kind: "measure", index: 0 });
+    expect(runs[1]?.kind).toBe("ending");
+    if (runs[1]?.kind === "ending") {
+      expect(runs[1].indices).toEqual([1, 2, 3, 4]);
+      expect(runs[1].spec.displayLabel()).toBe("1.");
+      expect(runs[1].spec.leftHookSym()).toBe("angledown");
+      expect(runs[1].spec.rightHookSym()).toBe("angledown");
+    }
+    expect(runs[2]?.kind).toBe("ending");
+    if (runs[2]?.kind === "ending") {
+      expect(runs[2].indices).toEqual([5]);
+      expect(runs[2].spec.rightHookSym()).toBe("none");
+    }
+    expect(runs[3]).toEqual({ kind: "measure", index: 6 });
+  });
+
+  it("formats VoltaEndingSpec labels, hook symbols, and escaped MEI attributes", () => {
+    const esc = (s: string) =>
+      s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+
+    const multi = VoltaEndingSpec.fromVoltaMeta({ groupId: "v1", numbers: [1, 2] });
+    expect(multi.displayLabel()).toBe("1., 2.");
+    expect(multi.toMeiAttrs(esc)).toBe('n="1., 2." lendsym="angledown" rendsym="angledown"');
+
+    const custom = VoltaEndingSpec.fromVoltaMeta({
+      groupId: "v2",
+      numbers: [1, 2],
+      text: '  1st & "2nd"  ',
+      openRight: true,
+    });
+    expect(custom.displayLabel()).toBe('1st & "2nd"');
+    expect(custom.toMeiAttrs(esc)).toBe('n="1st &amp; &quot;2nd&quot;" lendsym="angledown" rendsym="none"');
+
+    const blankText = VoltaEndingSpec.fromVoltaMeta({ groupId: "v3", numbers: [3], text: "   " });
+    expect(blankText.displayLabel()).toBe("3.");
+    expect(Object.isFrozen(blankText.numbers)).toBe(true);
   });
 });

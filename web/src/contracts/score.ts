@@ -23,6 +23,19 @@ export type FermataKind = "normal" | "angled" | "square";
 export type OrnamentKind = "trill" | "turn" | "mordent";
 export type GraceKind = "acciaccatura" | "appoggiatura";
 export type TupletShowNumber = "actual" | "both" | "none";
+export type BarlineStyle =
+  | "double"
+  | "final"
+  | "repeat-start"
+  | "repeat-end"
+  | "repeat-both";
+
+export interface VoltaMetaDTO {
+  readonly groupId: string;
+  readonly numbers: readonly number[];
+  readonly text?: string;
+  readonly openRight?: boolean;
+}
 
 export interface GraceMetaDTO {
   readonly kind: GraceKind;
@@ -66,6 +79,10 @@ export interface MeasureMetaDTO {
   readonly capacityOverride?: Fraction;
   readonly keySignature?: KeySignature;
   readonly tempo?: Tempo;
+  readonly barlineLeft?: BarlineStyle;
+  readonly barlineRight?: BarlineStyle;
+  readonly repeatTimes?: number;
+  readonly volta?: VoltaMetaDTO;
 }
 
 export type VoiceSlot = 0 | 1 | 2 | 3;

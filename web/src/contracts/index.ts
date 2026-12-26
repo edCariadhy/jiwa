@@ -1,6 +1,7 @@
 export type {
   Alter,
   ArticulationKind,
+  BarlineStyle,
   ChordEventDTO,
   ClefKind,
   DynamicLevel,
@@ -33,6 +34,7 @@ export type {
   TupletShowNumber,
   VoiceDTO,
   VoiceSlot,
+  VoltaMetaDTO,
 } from "./score";
 
 export type {
