@@ -209,8 +209,8 @@ func handleImportedNote(st *measureParseState, xn xmlNote) {
 		})
 		return
 	}
-	if xn.Notations != nil {
-		for _, o := range xn.Notations.Other {
+	for _, not := range xn.Notations {
+		for _, o := range not.Other {
 			*st.warnings = append(*st.warnings, Warning{
 				Code: WarnUnsupportedElement, MeasureNumber: st.mNum, PartName: st.pName, Element: o.XMLName.Local,
 				Message: fmt.Sprintf("ignored unsupported notation <%s>", o.XMLName.Local),
@@ -273,7 +273,8 @@ func mergeImportedChordTone(st *measureParseState, sIdx, vSlot int, xn xmlNote) 
 	pVal := resolveImportedPitch(st, xn.Pitch)
 	tStart, tStop, sStarts, sStops := extractNoteArticulationSpans(xn)
 	lyrics := parseImportedLyrics(xn.Lyrics)
-	st.voicesByStaff[sIdx][vSlot][idx].mergeChordTone(pVal, tStart, tStop, sStarts, sStops, lyrics)
+	exprs := decodeNotations(xn.Notations)
+	st.voicesByStaff[sIdx][vSlot][idx].mergeChordTone(pVal, tStart, tStop, sStarts, sStops, lyrics, exprs)
 }
 
 func extractNoteArticulationSpans(xn xmlNote) (tStart, tStop bool, sStarts, sStops []int) {
@@ -284,15 +285,15 @@ func extractNoteArticulationSpans(xn xmlNote) (tStart, tStop bool, sStarts, sSto
 			tStop = true
 		}
 	}
-	if xn.Notations != nil {
-		for _, t := range xn.Notations.Ties {
+	for _, not := range xn.Notations {
+		for _, t := range not.Ties {
 			if t.Type == "start" {
 				tStart = true
 			} else if t.Type == "stop" {
 				tStop = true
 			}
 		}
-		for _, sl := range xn.Notations.Slurs {
+		for _, sl := range not.Slurs {
 			num := sl.Number
 			if num == 0 {
 				num = 1
@@ -346,11 +347,15 @@ func parseImportedLyrics(xmlLyrics []xmlLyric) []note.Lyric {
 }
 
 func buildImportedEvent(st *measureParseState, evID string, dur measure.Fraction, xn xmlNote) note.Event {
+	exprs := decodeNotations(xn.Notations)
 	if xn.Rest != nil || xn.Pitch == nil {
-		return note.NewRest(evID, dur)
+		ev := note.NewRest(evID, dur)
+		exprs.applyToEvent(&ev)
+		return ev
 	}
 	ev := note.NewNote(evID, dur, resolveImportedPitch(st, xn.Pitch))
 	ev.Lyrics = parseImportedLyrics(xn.Lyrics)
+	exprs.applyToEvent(&ev)
 	return ev
 }
 
@@ -410,7 +415,7 @@ func finalizeImportedMeasure(st *measureParseState, xm xmlMeasure) error {
 					})
 				}
 				rawSum, _ = rawSum.Add(pn.ev.Duration)
-				if pn.ev.IsPitched() && pn.offset.Cmp(cap) < 0 {
+				if (pn.ev.IsPitched() || pn.ev.Fermata != nil) && pn.offset.Cmp(cap) < 0 {
 					evCopy := pn.ev.Clone()
 					end, _ := pn.offset.Add(evCopy.Duration)
 					if end.Cmp(cap) > 0 {

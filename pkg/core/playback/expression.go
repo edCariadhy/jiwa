@@ -28,6 +28,59 @@ type hairpinRange struct {
 	endVel    int
 }
 
+// articulationProfile captures attack velocity delta (from tie-chain head)
+// and sounding gate factor (combining head tenuto/marcato with tail staccato).
+type articulationProfile struct {
+	velDelta int
+	gate     measure.Fraction
+}
+
+func hasArticulation(ev note.Event, target note.ArticulationKind) bool {
+	for _, a := range ev.Articulations {
+		if a == target {
+			return true
+		}
+	}
+	return false
+}
+
+func resolveArticulationProfile(headEv, tailEv note.Event) articulationProfile {
+	velDelta := 0
+	headTenuto := hasArticulation(headEv, note.ArticTenuto)
+	headMarcato := hasArticulation(headEv, note.ArticMarcato)
+	if hasArticulation(headEv, note.ArticAccent) {
+		velDelta += 18
+	}
+	if headMarcato {
+		velDelta += 26
+	}
+	if headTenuto {
+		velDelta += 6
+	}
+
+	tailStaccato := hasArticulation(tailEv, note.ArticStaccato)
+	tailTenuto := hasArticulation(tailEv, note.ArticTenuto)
+
+	gate := measure.MustFraction(1, 1)
+	switch {
+	case tailStaccato && (headTenuto || tailTenuto):
+		gate = measure.MustFraction(3, 4)
+	case tailStaccato:
+		gate = measure.MustFraction(1, 2)
+	case headMarcato:
+		gate = measure.MustFraction(3, 4)
+	}
+	return articulationProfile{velDelta: velDelta, gate: gate}
+}
+
+func (ap articulationProfile) velocityDelta() int {
+	return ap.velDelta
+}
+
+func (ap articulationProfile) gateFactor() measure.Fraction {
+	return ap.gate
+}
+
 func buildExpressionTables(s *score.Score, evTiming map[string]eventTiming) (map[string][]dynPoint, map[string][]hairpinRange) {
 	dyns := make(map[string][]dynPoint)
 	for _, sp := range s.Spans {

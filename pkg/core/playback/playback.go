@@ -148,23 +148,28 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 
 	barCount := len(s.MeasureMap)
 	barStartBeats := make([]measure.Fraction, barCount)
-	barStartSecs := make([]float64, barCount+1)
 	measureSpans := make([]MeasureSpan, barCount)
 	hasPickup := s.MeasureMap[0].IsPickup()
 
 	curBeat := measure.Fraction{Num: 0, Den: 1}
-	curSec := 0.0
 	for i := 0; i < barCount; i++ {
 		barStartBeats[i] = curBeat
-		barStartSecs[i] = curSec
 		dur := s.EffectiveCapacity(i)
-		tempo := s.ActiveTempo(i)
-		ts := s.ActiveTimeSignature(i)
-		durSec := BeatToSeconds(tempo, dur)
 		nextBeat, err := curBeat.Add(dur)
 		if err != nil {
 			return Plan{}, score.ToDomainError(err)
 		}
+		curBeat = nextBeat
+	}
+
+	ft := newFermataTimeline(s, barStartBeats, curBeat)
+	for i := 0; i < barCount; i++ {
+		dur := s.EffectiveCapacity(i)
+		tempo := s.ActiveTempo(i)
+		ts := s.ActiveTimeSignature(i)
+		startSec := ft.beatToSec(barStartBeats[i])
+		endBeat, _ := barStartBeats[i].Add(dur)
+		endSec := ft.beatToSec(endBeat)
 		mNum := i + 1
 		if hasPickup {
 			mNum = i
@@ -173,26 +178,14 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 			MeasureID:       string(s.MeasureMap[i].MeasureID),
 			MeasureIndex:    i,
 			MeasureNumber:   mNum,
-			StartBeat:       curBeat,
+			StartBeat:       barStartBeats[i],
 			DurationBeat:    dur,
-			StartSec:        curSec,
-			DurationSec:     durSec,
+			StartSec:        startSec,
+			DurationSec:     endSec - startSec,
 			BeatDurationSec: BeatToSeconds(tempo, ts.BeatUnit()),
 		}
-		curBeat = nextBeat
-		curSec += durSec
 	}
-	barStartSecs[barCount] = curSec
-
-	beatToSec := func(b measure.Fraction) float64 {
-		for i := barCount - 1; i >= 0; i-- {
-			if b.Cmp(barStartBeats[i]) >= 0 {
-				delta, _ := b.Sub(barStartBeats[i])
-				return barStartSecs[i] + BeatToSeconds(s.ActiveTempo(i), delta)
-			}
-		}
-		return 0
-	}
+	beatToSec := ft.beatToSec
 
 	// Build event timing lookup and per-MIDI tie graph.
 	evTiming := make(map[string]eventTiming)
@@ -253,16 +246,30 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 						if opts.Humanize {
 							offsetUs, velDelta = deterministicHumanize(string(p.PartID), v.VoiceID, ev.EventID, pos)
 						}
+						topPitch, hasTop := ev.TopPitch()
+						ornRealizer := newOrnamentRealizer(s.ActiveKeySignature(mIdx))
+						primaryOrn, hasOrn := ornRealizer.primaryOrnament(ev)
+
 						for _, pitch := range ev.AllPitches() {
 							midi := pitch.MIDI()
 							if tg.isContinuation(ev.EventID, midi) {
 								continue
 							}
 							chainIDs, totalDur := tg.resolveChain(ev.EventID, midi, ev.Duration, evTiming)
+							tailEv := ev
+							if len(chainIDs) > 0 {
+								if tailTiming, ok := evTiming[chainIDs[len(chainIDs)-1]]; ok {
+									tailEv = tailTiming.event
+								}
+							}
+							prof := resolveArticulationProfile(ev, tailEv)
+							soundingDur, err := totalDur.Mul(prof.gateFactor())
+							if err != nil || !soundingDur.IsPositive() {
+								soundingDur = totalDur
+							}
 							totalEnd, _ := pos.Add(totalDur)
-							totalEndSec := beatToSec(totalEnd)
-							startVel := resolveVelocityAt(pos, staffDyns, staffHps, false)
-							endVel := resolveVelocityAt(totalEnd, staffDyns, staffHps, true)
+							startVel := clampVelocity(resolveVelocityAt(pos, staffDyns, staffHps, false) + prof.velocityDelta())
+							endVel := clampVelocity(resolveVelocityAt(totalEnd, staffDyns, staffHps, true) + prof.velocityDelta())
 							if !isInsideHairpin(pos, staffHps) && !isInsideHairpin(totalEnd, staffHps) {
 								endVel = startVel
 							}
@@ -274,6 +281,39 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 							if len(chainIDs) > 1 {
 								tiedSlice = chainIDs
 							}
+
+							if hasOrn && hasTop && pitch == topPitch {
+								slices := ornRealizer.subdivide(primaryOrn, pitch, soundingDur)
+								for _, sl := range slices {
+									slStart, _ := pos.Add(sl.offset)
+									slEnd, _ := slStart.Add(sl.duration)
+									slStartSec := beatToSec(slStart)
+									slEndSec := beatToSec(slEnd)
+									timedEvents = append(timedEvents, TimedEvent{
+										EventID:        ev.EventID,
+										TiedEventIDs:   tiedSlice,
+										PartID:         string(p.PartID),
+										StaffID:        string(st.StaffID),
+										VoiceSlot:      vIdx,
+										MeasureID:      string(m.MeasureID),
+										Instrument:     inst,
+										StartBeat:      slStart,
+										DurationBeat:   sl.duration,
+										StartSec:       slStartSec,
+										DurationSec:    slEndSec - slStartSec,
+										TimingOffsetUs: offsetUs,
+										MIDIPitch:      sl.pitch.MIDI(),
+										Velocity:       startVel,
+										EndVelocity:    endVel,
+										partIdx:        pIdx,
+										staffIdx:       sIdx,
+									})
+								}
+								continue
+							}
+
+							soundEnd, _ := pos.Add(soundingDur)
+							soundEndSec := beatToSec(soundEnd)
 							timedEvents = append(timedEvents, TimedEvent{
 								EventID:        ev.EventID,
 								TiedEventIDs:   tiedSlice,
@@ -283,9 +323,9 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								MeasureID:      string(m.MeasureID),
 								Instrument:     inst,
 								StartBeat:      pos,
-								DurationBeat:   totalDur,
+								DurationBeat:   soundingDur,
 								StartSec:       startSec,
-								DurationSec:    totalEndSec - startSec,
+								DurationSec:    soundEndSec - startSec,
 								TimingOffsetUs: offsetUs,
 								MIDIPitch:      midi,
 								Velocity:       startVel,
@@ -332,7 +372,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 		ScoreRevision:     revision,
 		TempoBPM:          s.ActiveTempo(0).BPM,
 		TotalDurationBeat: curBeat,
-		TotalDurationSec:  curSec,
+		TotalDurationSec:  ft.totalDurationSec(),
 		Events:            timedEvents,
 		PlayheadSpans:     playheadSpans,
 		MeasureSpans:      measureSpans,

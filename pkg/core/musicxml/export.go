@@ -240,6 +240,11 @@ func writeNoteXML(
 		if multiStaff {
 			fmt.Fprintf(buf, "        <staff>%d</staff>\n", staffNum)
 		}
+		if ev.Fermata != nil {
+			buf.WriteString("        <notations>")
+			writeFermataXML(buf, *ev.Fermata)
+			buf.WriteString("</notations>\n")
+		}
 		buf.WriteString("      </note>\n")
 		return
 	}
@@ -284,7 +289,8 @@ func writeNoteXML(
 			fmt.Fprintf(buf, "        <staff>%d</staff>\n", staffNum)
 		}
 		hasSlurs := i == 0 && (len(sStarts) > 0 || len(sEnds) > 0)
-		if tStart || tStop || hasSlurs {
+		hasExpr := i == 0 && hasExportExpressions(ev)
+		if tStart || tStop || hasSlurs || hasExpr {
 			buf.WriteString("        <notations>")
 			if tStop {
 				buf.WriteString("<tied type=\"stop\"/>")
@@ -298,6 +304,9 @@ func writeNoteXML(
 				}
 				for _, n := range sStarts {
 					fmt.Fprintf(buf, "<slur type=\"start\" number=\"%d\"/>", n)
+				}
+				if hasExpr {
+					writeEventExpressionXML(buf, ev)
 				}
 			}
 			buf.WriteString("</notations>\n")
