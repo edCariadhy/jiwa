@@ -1,23 +1,54 @@
 # jiwa Roadmap
 
-`jiwa` is built in bite-sized, independently playable vertical epics so each milestone delivers a usable musical tool before expanding scope.
+## In Three Sentences
 
-## Epic 1 — `single-score-mvp` (Current Target)
+Browser-based music editors often feel sluggish, hide behind heavy servers, or lock musicians into rigid desktop workflows. `jiwa` delivers a fast, client-heavy open-source score editor backed by a pure symbolic core compiled to WebAssembly, designed to serve choral and ensemble rehearsals with zero server overhead. Future milestones expand rehearsal sharing, pluggable notation lenses, and clean extension slots while keeping the core strictly notation-agnostic and local-first.
 
-- **Goal:** A complete, playable single-voice score editor driven purely from the keyboard.
-- **Capabilities:** Single treble staff, 4/4 and basic key/time signatures, notes/rests/accidentals with exact rational durations, delegated staff engraving, Sibelius-style keyboard entry, Web Audio playback with synchronized moving playhead, undo/redo, and `.jiwa.json` save/load.
-- **Seed:** [docs/epics/single-score-mvp/00-seed.md](./epics/single-score-mvp/00-seed.md)
+## At a Glance
 
-## Epic 2 — `satb-choir`
+| Dimension | Direction |
+|---|---|
+| Runtime model | Client-heavy browser app (Go WASM core, Verovio, Web Audio) |
+| Semantic core | Pure rational-beat AST, ensemble and transposition agnostic |
+| Primary workflow focus | Fast keyboard editing, expressive playback, choir rehearsal prep |
+| Interchange formats | `.jiwa.json`, MusicXML (`.musicxml`, `.mxl`), shareable links |
+| Extension model | Narrow overlay and provider ports outside `pkg/core` |
+| License | `AGPL-3.0-only` (see [LICENSE](../LICENSE)) |
 
-- **Goal:** Multi-part choral and ensemble arranging with full musical expression.
-- **Capabilities:** Multi-part vertical synchronization (SATB choir + optional piano), multi-voice engraving, different clefs (treble, bass, alto/tenor), dynamics, MIDI variation (velocity/instrument/humanization), per-part Mute/Solo playback, dotted durations, ties, slurs, lyrics, and basic MusicXML import/export.
+## Worked Example: From Import to Rehearsal Link
 
-## Epic 3 — `agentic-audition`
+1. A choir director opens `jiwa` in the browser with zero account setup and drops an existing `.mxl` score onto the canvas.
+2. The Go WASM core validates every bar with exact rational timing while Verovio engraves clean multi-part staves locally.
+3. The director adjusts vocal timbre presets, tweaks a dynamic marking from the keyboard, and solos Alto with Spotlight playback.
+4. One click exports a shareable rehearsal link or voice-isolated practice audio so singers can rehearse their part on mobile.
 
-- **Goal:** Auditionable AI-assisted composition and arrangement.
-- **Capabilities:** Token-efficient symbolic score projection for LLMs, Command-patch tool API over `pkg/core`, dual integration paths (**local agent:** `Editor <-> Rex <-> MCP <-> Score-Core`; **native LLM:** `Score-Core -> LLM Gateway` via an adapter outside pure `pkg/core`), translucent ghost/shadow note overlay for proposed edits, and A/B audio audition (Play Original vs. Play Proposed) before accepting changes.
+## Shipped Foundations
 
-## Epic 4 — `notasi-angka` (Optional)
+All core symbolic, engraving, and client-side audio milestones below are merged on `main`:
 
-- **Goal:** Native Indonesian numbered musical notation (*notasi angka*) as a second renderer over the exact same notation-agnostic semantic AST.
+| Milestone | Key Capabilities |
+|---|---|
+| Single-score MVP | Keyboard-first entry, rational beats, Verovio engraving, Web Audio playhead, undo/redo |
+| Multi-part choir & links | Multi-part sync, clefs, dynamics, lyrics, Mute/Solo/Spotlight, rehearsal link codec |
+| Expressive notation | Polyphonic chords, 4 voices per staff, articulations, fermatas, grace notes, tuplets, repeats |
+| Ensemble & transposition | Generic instrument catalog, written vs. sounding transposition, `.mxl` browser import |
+| Customizable timbre DSP | Core timbre schema, MusicXML persistence, Web Audio vocal/instrument formant shaping |
+
+## Upcoming Open-Source Milestones
+
+### 1. Studio Onboarding & Rehearsal Sharing
+
+- **Zero-friction onboarding:** Fast first-run experience with playable ensemble templates, instant audible feedback, and unobtrusive keyboard discovery.
+- **Client-side stem & link sharing:** One-click rehearsal links with part-boost presets, bar-loop ranges, and offline-ready isolated voice-part audio export.
+- **Pluggable ensemble rule packs:** Generalize choral voice-leading checks into selectable rule packs (choral, string, keyboard, custom) while keeping the AST ensemble-agnostic.
+
+### 2. Optional Notation Lenses (`notasi-angka`)
+
+- **Pluggable numbered-notation renderer:** Deliver Indonesian numbered musical notation (*notasi angka*) as an optional lens over the exact same semantic AST.
+- **Zero core bloat:** Keep alternate notation lenses opt-in with zero default toolbar footprint for Western-staff users.
+
+### 3. Open Extension Ports (Overlays & Audition)
+
+- **Ghost-note diff overlay:** Translucent preview layer on the score canvas with A/B playback audition (Original vs. Proposed) before applying typed Commands.
+- **Bar-level review & rehearsal overlays:** Narrow read-only UI slots for external providers or plugins to attach bar-level review flags, cropped source comparisons, or rehearsal heatmaps without mutating `pkg/core` directly.
+- **Provider-agnostic contracts:** Keep external integrations strictly behind narrow TypeScript and JSON Command ports outside pure `pkg/core`.

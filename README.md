@@ -2,7 +2,7 @@
 
 A web-native, keyboard-first music score editor backed by a canonical symbolic musical AST.
 
-`jiwa` starts by getting a complete, playable single-score editor right before layering on multi-part choir tools and agentic composition workflows.
+`jiwa` is a client-heavy open-source score editor built for fast keyboard editing, expressive ensemble playback, and zero-server-cost rehearsal preparation.
 
 ## Architecture
 
@@ -59,14 +59,23 @@ cd web && npm run build && npm run test:e2e
 
 ## Contributing
 
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture guardrails, local verification gates, and our Contributor License Agreement (CLA).
+
 1. **Preserve strict layer boundaries:**
    - Keep `pkg/core` stdlib-only with zero DOM, browser, network, or UI side effects.
    - Dispatch all score edits from `web/` as typed Commands to `pkg/core` — never mutate the musical AST directly.
    - Keep Western staff engraving delegated behind the `Engraver` port (`Score -> RenderedSVG + Map<eventId, BBox>`).
 2. **Branch & PR workflow:** Fork or branch from `main`, keep changes focused, and ensure `go test -race -count=1 ./...`, `npm run typecheck`, `npm test`, and `npm run test:e2e` all pass before opening a Pull Request.
 
+## License
+
+`jiwa` is licensed under **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)** — see [LICENSE](./LICENSE).
+
+Bundled Verovio WebAssembly assets (`web/public/vendor/verovio/`) are dynamically loaded under **`LGPL-3.0-only`** ([rism-digital/verovio](https://github.com/rism-digital/verovio)).
+
 ## Documentation
 
 - [AGENTS.md](./AGENTS.md) — Core architecture rules, stack boundaries, and verification gates.
-- [docs/ROADMAP.md](./docs/ROADMAP.md) — Sequential epics from single-score MVP to multi-part choir and agentic audition.
+- [CONTRIBUTING.md](./CONTRIBUTING.md) — Contribution workflow, CLA terms, and third-party notices.
+- [docs/ROADMAP.md](./docs/ROADMAP.md) — Shipped foundations and upcoming open-source milestones.
 - [docs/epics/single-score-mvp/00-seed.md](./docs/epics/single-score-mvp/00-seed.md) — Seed specification and domain seams for Epic 1.
