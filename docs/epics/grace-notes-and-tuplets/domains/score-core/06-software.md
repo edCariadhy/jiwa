@@ -102,3 +102,4 @@ All task and repository verification gates exited `0`:
   - `M-09`: `TestMeasureEqualGraceTuplet`, `TestApplyRemoveTupletAndNegatives`, `TestBatchGraceTupletUndoRedo` (`F-03C`).
   - `M-10`: `TestStaticCorePurity`, `bizwf ontology check`, and frozen-boundary check (`F-04A`, `F-04N1`).
 - **Workspace Note:** Pre-existing dirty `docs/epics/articulations-fermata-ornaments/07-working-tool.md` and concurrent Wave 1 `engraver-mei` files under `web/` were observed in `git status` and left completely untouched.
+- **CI Self-Heal (PR #48, `ddf7872`):** Fixed `TS2542` in `web/src/engraver/__tests__/verovioEngraver.test.ts` (`const evs = [...fullEvents(s)];`) so the `readonly RawEventGeometry[]` array is copied before assigning index `0`. Verified `npm run typecheck`, `npm test` (32/32 files, 179/179 tests), and `npm run build` all pass.

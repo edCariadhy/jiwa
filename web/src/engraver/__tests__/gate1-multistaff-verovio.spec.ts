@@ -1208,6 +1208,10 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
       const gtMainFSharpEl = gtHost.querySelector("#gt_m1");
       const gtCrossVoiceAccidOnGrace = gtHost.querySelector("#gt_v2_gf g.accid") !== null;
       const gtMainFSharpHasAccid = gtMainFSharpEl?.querySelector("g.accid") !== null;
+      const gtFSharpSvg = {
+        grace: gtHost.querySelector("#gt_v2_gf")?.outerHTML ?? "",
+        main: gtMainFSharpEl?.outerHTML ?? "",
+      };
       gtHost.remove();
       const gtAnchorLeadingOk = gtRes.events.get("gt_g_acc")!.anchorX < gtRes.events.get("gt_m1")!.anchorX;
       const gtAnchorTrailingOk = gtRes.events.get("gt_m3")!.anchorX < gtRes.events.get("gt_trail")!.anchorX;
@@ -1262,6 +1266,7 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         gtGraceChordPresent: gtGraceChordEl !== null,
         gtCrossVoiceAccidOnGrace,
         gtMainFSharpHasAccid,
+        gtFSharpSvg,
         gtAnchorLeadingOk,
         gtAnchorTrailingOk,
         gtPollutedKeys,
@@ -1319,6 +1324,7 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   expect(report.gtGraceSlurCount).toBe(3);
   expect(report.gtGraceNoteVisible).toBe(true);
   expect(report.gtGraceChordPresent).toBe(true);
+  console.log("[gtFSharpSvg]", JSON.stringify(report.gtFSharpSvg));
   expect(report.gtCrossVoiceAccidOnGrace).toBe(true);
   expect(report.gtMainFSharpHasAccid).toBe(false);
   expect(report.gtAnchorLeadingOk).toBe(true);

@@ -764,7 +764,7 @@ describe("VerovioEngraver facade", () => {
 
     // F-10N2: Zero-area bbox on grace note fails HitMapCoverageSpec
     deps.extractPageGeometry.mockImplementationOnce((p, svg, s) => {
-      const evs = fullEvents(s);
+      const evs = [...fullEvents(s)];
       evs[0] = { ...evs[0]!, bbox: { x: 55, y: 30, width: 0, height: 22 } };
       return makePage(evs, p, svg, s);
     });
