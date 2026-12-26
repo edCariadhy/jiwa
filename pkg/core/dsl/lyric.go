@@ -149,7 +149,7 @@ func parseLyricStrip(s *score.Score, pIdx, sIdx, mIdx, vIdx int, startOffset mea
 		}
 		pos := measure.Fraction{Num: 0, Den: 1}
 		for _, ev := range m.Voices[vIdx].Events {
-			if (mi > mIdx || pos.Cmp(startOffset) >= 0) && ev.IsNote() && !tieStops[ev.EventID] {
+			if (mi > mIdx || pos.Cmp(startOffset) >= 0) && ev.IsPitched() && !tieStops[ev.EventID] {
 				targets = append(targets, ev)
 			}
 			pos, _ = pos.Add(ev.Duration)

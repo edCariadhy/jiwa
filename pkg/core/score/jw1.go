@@ -54,15 +54,17 @@ func serializeJW1(s *Score) string {
 						evSeq++
 						if ev.IsRest() {
 							evTokens = append(evTokens, fmt.Sprintf("r:%d/%d", ev.Duration.Num, ev.Duration.Den))
-						} else {
-							tok := fmt.Sprintf("n:%s%s%d:%d/%d", ev.Pitch.Step, encodeAlter(ev.Pitch.Alter), ev.Pitch.Octave, ev.Duration.Num, ev.Duration.Den)
-							if len(ev.Lyrics) > 0 {
-								var lyParts []string
-								for _, l := range ev.Lyrics {
-									lyParts = append(lyParts, fmt.Sprintf("%d:%s:%s", l.Verse, l.Syllabic[:1], percentEscape(l.Text)))
-								}
-								tok += ":" + strings.Join(lyParts, "|")
+						} else if ev.IsChord() {
+							ps := make([]string, len(ev.Pitches))
+							for i, p := range ev.Pitches {
+								ps[i] = encodeCompactPitch(p)
 							}
+							tok := fmt.Sprintf("c:%s:%d/%d", strings.Join(ps, ","), ev.Duration.Num, ev.Duration.Den)
+							tok += encodeJW1Lyrics(ev.Lyrics)
+							evTokens = append(evTokens, tok)
+						} else {
+							tok := fmt.Sprintf("n:%s:%d/%d", encodeCompactPitch(*ev.Pitch), ev.Duration.Num, ev.Duration.Den)
+							tok += encodeJW1Lyrics(ev.Lyrics)
 							evTokens = append(evTokens, tok)
 						}
 					}
@@ -75,9 +77,16 @@ func serializeJW1(s *Score) string {
 		sSeq := staffSeqMap[sp.StaffID]
 		e1 := evSeqMap[sp.StartEventID]
 		switch sp.Kind {
-		case SpanTie, SpanSlur:
+		case SpanTie:
 			e2 := evSeqMap[sp.EndEventID]
-			fmt.Fprintf(&b, "S\t%s\t%d\t%d\t%d\t%d\n", sp.Kind, sSeq, sp.VoiceSlot, e1, e2)
+			if sp.TiePitch != nil {
+				fmt.Fprintf(&b, "S\ttie\t%d\t%d\t%d\t%d\t%s\n", sSeq, sp.VoiceSlot, e1, e2, encodeCompactPitch(*sp.TiePitch))
+			} else {
+				fmt.Fprintf(&b, "S\ttie\t%d\t%d\t%d\t%d\n", sSeq, sp.VoiceSlot, e1, e2)
+			}
+		case SpanSlur:
+			e2 := evSeqMap[sp.EndEventID]
+			fmt.Fprintf(&b, "S\tslur\t%d\t%d\t%d\t%d\n", sSeq, sp.VoiceSlot, e1, e2)
 		case SpanDynamic:
 			fmt.Fprintf(&b, "S\tdynamic\t%d\t%d\t%s\n", sSeq, e1, sp.Level)
 		case SpanHairpin:
@@ -249,7 +258,8 @@ func parseJW1Span(s *Score, cols []string, staffBySeq, evIDBySeq []NodeID) error
 	stID := staffBySeq[sSeq]
 	switch SpanKind(cols[1]) {
 	case SpanTie, SpanSlur:
-		if len(cols) != 6 {
+		kind := SpanKind(cols[1])
+		if (kind == SpanSlur && len(cols) != 6) || (kind == SpanTie && len(cols) != 6 && len(cols) != 7) {
 			return NewDomainError(ErrInvalidSpan, "invalid JW1 tie/slur line")
 		}
 		vSlot, _ := strconv.Atoi(cols[3])
@@ -258,7 +268,14 @@ func parseJW1Span(s *Score, cols []string, staffBySeq, evIDBySeq []NodeID) error
 		if e1 < 0 || e1 >= len(evIDBySeq) || e2 < 0 || e2 >= len(evIDBySeq) {
 			return NewDomainError(ErrInvalidSpan, "JW1 span event out of bounds")
 		}
-		sp := Span{Kind: SpanKind(cols[1]), StaffID: stID, VoiceSlot: vSlot, StartEventID: evIDBySeq[e1], EndEventID: evIDBySeq[e2]}
+		sp := Span{Kind: kind, StaffID: stID, VoiceSlot: vSlot, StartEventID: evIDBySeq[e1], EndEventID: evIDBySeq[e2]}
+		if kind == SpanTie && len(cols) == 7 {
+			tp, err := decodeCompactPitch(cols[6])
+			if err != nil {
+				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("invalid JW1 tiePitch: %v", err))
+			}
+			sp.TiePitch = &tp
+		}
 		sp.SpanID = s.MintID(sp.Prefix())
 		s.Spans = append(s.Spans, sp)
 	case SpanDynamic:
@@ -298,36 +315,74 @@ func decodeJW1Event(s *Score, tok string) (note.Event, error) {
 		}
 		return note.NewRest(evID, d), nil
 	}
-	if parts[0] != "n" || len(parts) < 3 {
-		return note.Event{}, NewDomainError(ErrInvalidScore, "invalid JW1 note token")
-	}
-	p, err := decodeCompactPitch(parts[1])
-	if err != nil {
-		return note.Event{}, err
+	if len(parts) < 3 {
+		return note.Event{}, NewDomainError(ErrInvalidScore, "invalid JW1 event token")
 	}
 	d, err := parseFrac(parts[2])
 	if err != nil {
 		return note.Event{}, err
 	}
-	ev := note.NewNote(evID, d, p)
-	if len(parts) == 4 && parts[3] != "" {
-		var lyrics []note.Lyric
-		for _, lp := range strings.Split(parts[3], "|") {
-			segs := strings.SplitN(lp, ":", 3)
-			if len(segs) != 3 {
-				continue
-			}
-			vNum, _ := strconv.Atoi(segs[0])
-			txt := percentUnescape(segs[2])
-			lyrics = append(lyrics, note.Lyric{
-				Verse:    vNum,
-				Syllabic: decodeSyllabicShort(segs[1]),
-				Text:     txt,
-			})
+	var ev note.Event
+	switch parts[0] {
+	case "n":
+		p, err := decodeCompactPitch(parts[1])
+		if err != nil {
+			return note.Event{}, err
 		}
-		ev.Lyrics = lyrics
+		ev = note.NewNote(evID, d, p)
+	case "c":
+		rawPs := strings.Split(parts[1], ",")
+		ps := make([]note.Pitch, len(rawPs))
+		for i, rp := range rawPs {
+			p, err := decodeCompactPitch(rp)
+			if err != nil {
+				return note.Event{}, err
+			}
+			ps[i] = p
+		}
+		ev, err = note.NewChord(evID, d, ps)
+		if err != nil {
+			return note.Event{}, ToDomainError(err)
+		}
+	default:
+		return note.Event{}, NewDomainError(ErrInvalidScore, "invalid JW1 event token")
+	}
+	if len(parts) == 4 && parts[3] != "" {
+		ev.Lyrics = decodeJW1Lyrics(parts[3])
 	}
 	return ev, nil
+}
+
+func encodeCompactPitch(p note.Pitch) string {
+	return fmt.Sprintf("%s%s%d", p.Step, encodeAlter(p.Alter), p.Octave)
+}
+
+func encodeJW1Lyrics(lyrics []note.Lyric) string {
+	if len(lyrics) == 0 {
+		return ""
+	}
+	lyParts := make([]string, len(lyrics))
+	for i, l := range lyrics {
+		lyParts[i] = fmt.Sprintf("%d:%s:%s", l.Verse, l.Syllabic[:1], percentEscape(l.Text))
+	}
+	return ":" + strings.Join(lyParts, "|")
+}
+
+func decodeJW1Lyrics(raw string) []note.Lyric {
+	var lyrics []note.Lyric
+	for _, lp := range strings.Split(raw, "|") {
+		segs := strings.SplitN(lp, ":", 3)
+		if len(segs) != 3 {
+			continue
+		}
+		vNum, _ := strconv.Atoi(segs[0])
+		lyrics = append(lyrics, note.Lyric{
+			Verse:    vNum,
+			Syllabic: decodeSyllabicShort(segs[1]),
+			Text:     percentUnescape(segs[2]),
+		})
+	}
+	return lyrics
 }
 
 func parseFrac(s string) (measure.Fraction, error) {

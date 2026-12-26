@@ -125,8 +125,8 @@ func (s *Score) applyAddVoice(c AddVoiceCommand) (*Score, Patch, []string, strin
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("measure %s not found", c.MeasureID))
 	}
 	origM := s.Parts[pIdx].Staves[sIdx].Measures[mIdx]
-	if len(origM.Voices) >= 2 {
-		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("measure %s on staff %s already has 2 voices", c.MeasureID, c.StaffID))
+	if len(origM.Voices) >= MaxVoicesPerStaff {
+		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("measure %s on staff %s already has %d voices", c.MeasureID, c.StaffID, MaxVoicesPerStaff))
 	}
 	next := cloneScoreShallow(s)
 	beforeNextID := s.NextID
@@ -156,13 +156,40 @@ func (s *Score) applyRemoveVoice(c RemoveVoiceCommand) (*Score, Patch, []string,
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("measure %s not found", c.MeasureID))
 	}
 	origM := s.Parts[pIdx].Staves[sIdx].Measures[mIdx]
-	if len(origM.Voices) < 2 || origM.Voices[1].VoiceID != string(c.VoiceID) {
-		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("can only remove secondary voice 2 (%s)", c.VoiceID))
+	vIdx := -1
+	for i, v := range origM.Voices {
+		if v.VoiceID == string(c.VoiceID) {
+			vIdx = i
+			break
+		}
+	}
+	if vIdx < 0 {
+		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("voice %s not found in measure %s", c.VoiceID, c.MeasureID))
+	}
+	if vIdx == 0 {
+		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, "cannot remove primary voice 0")
 	}
 	next := cloneScoreShallow(s)
 	afterM := origM.Clone()
-	afterM.Voices = afterM.Voices[:1]
+	afterM.Voices = append(afterM.Voices[:vIdx], afterM.Voices[vIdx+1:]...)
 	next.Parts[pIdx].Staves[sIdx].Measures[mIdx] = afterM
+
+	inMeasure := make(map[NodeID]bool)
+	for _, v := range origM.Voices {
+		for _, ev := range v.Events {
+			inMeasure[NodeID(ev.EventID)] = true
+		}
+	}
+	for i := range next.Spans {
+		sp := &next.Spans[i]
+		if sp.StaffID != c.StaffID || (sp.Kind != SpanTie && sp.Kind != SpanSlur) {
+			continue
+		}
+		if sp.VoiceSlot > vIdx && inMeasure[sp.StartEventID] && inMeasure[sp.EndEventID] {
+			sp.VoiceSlot--
+		}
+	}
+
 	patch := Patch{
 		BeforeNextID: s.NextID, AfterNextID: next.NextID,
 		Touched: []StaffMeasureDeltaEntry{{
@@ -176,7 +203,7 @@ func (s *Score) applyRemoveVoice(c RemoveVoiceCommand) (*Score, Patch, []string,
 
 func (s *Score) applyAddSpan(c AddSpanCommand) (*Score, Patch, []string, string, bool, error) {
 	next := cloneScoreShallow(s)
-	sp := c.Span
+	sp := c.Span.Clone()
 	sp.SpanID = next.MintID(sp.Prefix())
 	beforeSpans := cloneSpans(s.Spans)
 	next.Spans = append(next.Spans, sp)

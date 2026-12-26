@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/jiwa/jiwa/pkg/core/measure"
+	"github.com/jiwa/jiwa/pkg/core/note"
 	"github.com/jiwa/jiwa/pkg/core/score"
 )
 
@@ -75,6 +76,11 @@ var satbTessitura = map[score.PartRole]tessituraBounds{
 	score.RoleBass:    {minMIDI: 41, maxMIDI: 62, strain: -1},
 }
 
+type eventMIDIKey struct {
+	eventID string
+	midi    int
+}
+
 type vocalSpan struct {
 	partID       string
 	role         score.PartRole
@@ -87,19 +93,21 @@ type vocalSpan struct {
 	durationBeat measure.Fraction
 }
 
+type voiceLeadSpan struct {
+	partID      string
+	headEventID string
+	measureID   string
+	measureIdx  int
+	topMIDI     int
+	bottomMIDI  int
+	startBeat   measure.Fraction
+	endBeat     measure.Fraction
+}
+
 // Analyze inspects sounding SATB vocal parts in s and emits deterministic diagnostics (< 1ms SLA).
 func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 	if s == nil || len(s.MeasureMap) == 0 {
 		return []Diagnostic{}
-	}
-
-	tieNext := make(map[string]string)
-	tiePrev := make(map[string]string)
-	for _, sp := range s.Spans {
-		if sp.Kind == score.SpanTie {
-			tieNext[string(sp.StartEventID)] = string(sp.EndEventID)
-			tiePrev[string(sp.EndEventID)] = string(sp.StartEventID)
-		}
 	}
 
 	barCount := len(s.MeasureMap)
@@ -110,7 +118,8 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 		cur, _ = cur.Add(s.EffectiveCapacity(i))
 	}
 
-	// Build duration lookup for tied continuation segments.
+	// Build event and duration lookup across vocal parts for tie resolution & coalescing.
+	evByID := make(map[string]note.Event)
 	durByID := make(map[string]measure.Fraction)
 	for _, p := range s.Parts {
 		if !p.IsVocal() || len(p.Staves) == 0 {
@@ -121,12 +130,33 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 				continue
 			}
 			for _, ev := range m.Voices[0].Events {
+				evByID[ev.EventID] = ev
 				durByID[ev.EventID] = ev.Duration
 			}
 		}
 	}
 
+	tieNext := make(map[eventMIDIKey]string)
+	tiePrev := make(map[eventMIDIKey]string)
+	for _, sp := range s.Spans {
+		if sp.Kind != score.SpanTie {
+			continue
+		}
+		startEv, okS := evByID[string(sp.StartEventID)]
+		endEv, okE := evByID[string(sp.EndEventID)]
+		if !okS || !okE {
+			continue
+		}
+		midi, err := sp.ResolveTieMIDI(startEv, endEv)
+		if err != nil {
+			continue
+		}
+		tieNext[eventMIDIKey{eventID: startEv.EventID, midi: midi}] = endEv.EventID
+		tiePrev[eventMIDIKey{eventID: endEv.EventID, midi: midi}] = startEv.EventID
+	}
+
 	spansByRole := make(map[score.PartRole][]vocalSpan)
+	leadByRole := make(map[score.PartRole][]voiceLeadSpan)
 	for _, p := range s.Parts {
 		if !p.IsVocal() || len(p.Staves) == 0 {
 			continue
@@ -137,27 +167,46 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 			}
 			pos := barStarts[mIdx]
 			for _, ev := range m.Voices[0].Events {
-				if ev.IsNote() && ev.Pitch != nil && tiePrev[ev.EventID] == "" {
-					totalDur := ev.Duration
-					curID := ev.EventID
-					for nxt, ok := tieNext[curID]; ok; nxt, ok = tieNext[curID] {
-						if d, exists := durByID[nxt]; exists {
-							totalDur, _ = totalDur.Add(d)
-						}
-						curID = nxt
-					}
-					endBeat, _ := pos.Add(totalDur)
-					spansByRole[p.Role] = append(spansByRole[p.Role], vocalSpan{
-						partID:       string(p.PartID),
-						role:         p.Role,
-						headEventID:  ev.EventID,
-						measureID:    string(m.MeasureID),
-						measureIdx:   mIdx,
-						midi:         ev.Pitch.MIDI(),
-						startBeat:    pos,
-						endBeat:      endBeat,
-						durationBeat: totalDur,
+				if ev.IsPitched() {
+					top, _ := ev.TopPitch()
+					bot, _ := ev.BottomPitch()
+					evEnd, _ := pos.Add(ev.Duration)
+					leadByRole[p.Role] = append(leadByRole[p.Role], voiceLeadSpan{
+						partID:      string(p.PartID),
+						headEventID: ev.EventID,
+						measureID:   string(m.MeasureID),
+						measureIdx:  mIdx,
+						topMIDI:     top.MIDI(),
+						bottomMIDI:  bot.MIDI(),
+						startBeat:   pos,
+						endBeat:     evEnd,
 					})
+					for _, pt := range ev.AllPitches() {
+						midi := pt.MIDI()
+						if tiePrev[eventMIDIKey{eventID: ev.EventID, midi: midi}] != "" {
+							continue
+						}
+						totalDur := ev.Duration
+						curID := ev.EventID
+						for nxt, ok := tieNext[eventMIDIKey{eventID: curID, midi: midi}]; ok; nxt, ok = tieNext[eventMIDIKey{eventID: curID, midi: midi}] {
+							if d, exists := durByID[nxt]; exists {
+								totalDur, _ = totalDur.Add(d)
+							}
+							curID = nxt
+						}
+						endBeat, _ := pos.Add(totalDur)
+						spansByRole[p.Role] = append(spansByRole[p.Role], vocalSpan{
+							partID:       string(p.PartID),
+							role:         p.Role,
+							headEventID:  ev.EventID,
+							measureID:    string(m.MeasureID),
+							measureIdx:   mIdx,
+							midi:         midi,
+							startBeat:    pos,
+							endBeat:      endBeat,
+							durationBeat: totalDur,
+						})
+					}
 				}
 				pos, _ = pos.Add(ev.Duration)
 			}
@@ -167,7 +216,7 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 	var diags []Diagnostic
 	strainDur := measure.Fraction{Num: 3, Den: 4}
 
-	// 1. Tessitura & sustained strain checks (coalesced across ties).
+	// 1. Tessitura & sustained strain checks (coalesced across per-pitch ties).
 	for _, role := range []score.PartRole{score.RoleSoprano, score.RoleAlto, score.RoleTenor, score.RoleBass} {
 		bounds := satbTessitura[role]
 		for _, sp := range spansByRole[role] {
@@ -187,8 +236,8 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 		}
 	}
 
-	// 2. Build exact rational time grid across all vocal spans.
-	grid := collectRationalGrid(spansByRole)
+	// 2. Build exact rational time grid across all vocal voice-leading spans.
+	grid := collectRationalGrid(leadByRole)
 	if len(grid) >= 2 {
 		adjacentPairs := [][2]score.PartRole{
 			{score.RoleSoprano, score.RoleAlto},
@@ -197,16 +246,16 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 		}
 		seenCross := make(map[[2]string]bool)
 		for _, pair := range adjacentPairs {
-			uSpans := spansByRole[pair[0]]
-			lSpans := spansByRole[pair[1]]
+			uSpans := leadByRole[pair[0]]
+			lSpans := leadByRole[pair[1]]
 			if len(uSpans) == 0 || len(lSpans) == 0 {
 				continue
 			}
 			for i := 0; i < len(grid)-1; i++ {
 				a := grid[i]
-				u, okU := spanAt(uSpans, a)
-				l, okL := spanAt(lSpans, a)
-				if !okU || !okL || u.midi >= l.midi {
+				u, okU := leadSpanAt(uSpans, a)
+				l, okL := leadSpanAt(lSpans, a)
+				if !okU || !okL || u.bottomMIDI >= l.topMIDI {
 					continue
 				}
 				key := [2]string{u.headEventID, l.headEventID}
@@ -215,7 +264,7 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 				}
 				seenCross[key] = true
 				diags = append(diags, makeDiag(CodeVoiceCrossing, SeverityWarning,
-					fmt.Sprintf("voice crossing between %s (%d) and %s (%d)", pair[0], u.midi, pair[1], l.midi),
+					fmt.Sprintf("voice crossing between %s (%d) and %s (%d)", pair[0], u.bottomMIDI, pair[1], l.topMIDI),
 					[]string{u.headEventID, l.headEventID}, []string{u.partID, l.partID},
 					u.measureID, u.measureIdx, a))
 			}
@@ -231,27 +280,27 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 		}
 		seenPar := make(map[string]bool)
 		for _, pair := range allPairs {
-			uSpans := spansByRole[pair[0]]
-			lSpans := spansByRole[pair[1]]
+			uSpans := leadByRole[pair[0]]
+			lSpans := leadByRole[pair[1]]
 			if len(uSpans) == 0 || len(lSpans) == 0 {
 				continue
 			}
 			for i := 0; i < len(grid)-2; i++ {
 				t0, t1 := grid[i], grid[i+1]
-				u1, okU1 := spanAt(uSpans, t0)
-				l1, okL1 := spanAt(lSpans, t0)
-				u2, okU2 := spanAt(uSpans, t1)
-				l2, okL2 := spanAt(lSpans, t1)
+				u1, okU1 := leadSpanAt(uSpans, t0)
+				l1, okL1 := leadSpanAt(lSpans, t0)
+				u2, okU2 := leadSpanAt(uSpans, t1)
+				l2, okL2 := leadSpanAt(lSpans, t1)
 				if !okU1 || !okL1 || !okU2 || !okL2 {
 					continue
 				}
-				du := u2.midi - u1.midi
-				dl := l2.midi - l1.midi
+				du := u2.topMIDI - u1.topMIDI
+				dl := l2.bottomMIDI - l1.bottomMIDI
 				if !((du > 0 && dl > 0) || (du < 0 && dl < 0)) {
 					continue
 				}
-				d1 := absInt(u1.midi - l1.midi)
-				d2 := absInt(u2.midi - l2.midi)
+				d1 := absInt(u1.topMIDI - l1.bottomMIDI)
+				d2 := absInt(u2.topMIDI - l2.bottomMIDI)
 				var code LintCode
 				if d1 > 0 && d2 > 0 && d1%12 == 7 && d2%12 == 7 {
 					code = CodeParallelFifth
@@ -291,7 +340,7 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 	return diags
 }
 
-func collectRationalGrid(spansByRole map[score.PartRole][]vocalSpan) []measure.Fraction {
+func collectRationalGrid(spansByRole map[score.PartRole][]voiceLeadSpan) []measure.Fraction {
 	seen := make(map[string]measure.Fraction)
 	for _, list := range spansByRole {
 		for _, sp := range list {
@@ -307,19 +356,19 @@ func collectRationalGrid(spansByRole map[score.PartRole][]vocalSpan) []measure.F
 	return grid
 }
 
-func spanAt(list []vocalSpan, beat measure.Fraction) (vocalSpan, bool) {
+func leadSpanAt(list []voiceLeadSpan, beat measure.Fraction) (voiceLeadSpan, bool) {
 	// Spans are sorted by startBeat.
 	idx := sort.Search(len(list), func(i int) bool {
 		return list[i].startBeat.Cmp(beat) > 0
 	}) - 1
 	if idx < 0 {
-		return vocalSpan{}, false
+		return voiceLeadSpan{}, false
 	}
 	sp := list[idx]
 	if beat.Cmp(sp.startBeat) >= 0 && beat.Cmp(sp.endBeat) < 0 {
 		return sp, true
 	}
-	return vocalSpan{}, false
+	return voiceLeadSpan{}, false
 }
 
 func makeDiag(code LintCode, sev LintSeverity, msg string, eventIDs, partIDs []string, measureID string, mIdx int, beat measure.Fraction) Diagnostic {
