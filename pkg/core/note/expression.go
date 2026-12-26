@@ -185,6 +185,9 @@ func (e Event) ToggleArticulation(a ArticulationKind) (Event, error) {
 // WithFermata returns a copy of e with fermata f (allowed on notes, chords, and rests).
 // Returns changed=false when the effective fermata value is already identical.
 func (e Event) WithFermata(f *FermataKind) (Event, bool, error) {
+	if e.IsGrace() && f != nil {
+		return Event{}, false, fmt.Errorf("%w: cannot attach fermata to a grace event", ErrInvalidTarget)
+	}
 	if f != nil && !f.IsValid() {
 		return Event{}, false, fmt.Errorf("%w: invalid fermata %q", ErrInvalidEvent, *f)
 	}

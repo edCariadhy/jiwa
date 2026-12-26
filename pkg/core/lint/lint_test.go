@@ -265,6 +265,48 @@ func TestChoralLinterPositiveAndNegativeVectors(t *testing.T) {
 	})
 }
 
+func TestChoralLinterSkipsGraceNotes_F02D(t *testing.T) {
+	s, err := score.NewPreset(score.PresetSATBChoir, score.Config{Measures: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := session.NewFromScore(s)
+	q := measure.MustFraction(1, 4)
+	sIDs := putSATBNotes(t, sess, 0, []struct {
+		pitch note.Pitch
+		dur   measure.Fraction
+	}{{note.Pitch{Step: note.StepG, Octave: 4}, q}})
+	putSATBNotes(t, sess, 1, []struct {
+		pitch note.Pitch
+		dur   measure.Fraction
+	}{{note.Pitch{Step: note.StepE, Octave: 4}, q}})
+	putSATBNotes(t, sess, 2, []struct {
+		pitch note.Pitch
+		dur   measure.Fraction
+	}{{note.Pitch{Step: note.StepC, Octave: 4}, q}})
+	putSATBNotes(t, sess, 3, []struct {
+		pitch note.Pitch
+		dur   measure.Fraction
+	}{{note.Pitch{Step: note.StepC, Octave: 3}, q}})
+
+	// Insert an out-of-range low grace note (would trigger tessitura + voice crossing if not skipped).
+	snap := sess.Snapshot()
+	mID := snap.MeasureMap[0].MeasureID
+	sopVID := score.NodeID(snap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
+	lowGrace := note.Pitch{Step: note.StepC, Octave: 2}
+	if _, err := sess.Dispatch(score.InsertGraceNoteCommand{
+		MeasureID: mID, VoiceID: sopVID, TargetEventID: score.NodeID(sIDs[0]),
+		Kind: note.GraceAcciaccatura, Pitch: &lowGrace,
+	}); err != nil {
+		t.Fatalf("InsertGraceNote failed: %v", err)
+	}
+
+	diags := (lint.ChoralLinter{}).Analyze(sess.Snapshot())
+	if len(diags) != 0 {
+		t.Fatalf("F-02D: expected 0 diagnostics for grace note, got %+v", diags)
+	}
+}
+
 func BenchmarkLint(b *testing.B) {
 	s, _ := score.NewPreset(score.PresetSATBPiano, score.Config{Measures: 16})
 	sess := session.NewFromScore(s)

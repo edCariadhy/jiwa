@@ -9,6 +9,7 @@ import { KeySignatureSpec } from "../core/keySignature";
 import { MetricContext } from "../core/metricContext";
 import { RenderConfig } from "../core/renderConfig";
 import { SpanIndex, type EventLocation } from "../core/spanIndex";
+import { GraceTupletSpec, TupletGroupSpec, groupLayerItems } from "../core/tupletGrace";
 
 describe("Rational", () => {
   it("normalizes GCD, canonical zero, and rejects invalid denominators or non-integers", () => {
@@ -155,6 +156,30 @@ describe("MetricContext", () => {
     expect(
       ctx44.isWholeBarMRest([
         { eventId: "e_1", kind: "note", duration: { num: 1, den: 1 }, pitch: { step: "C", alter: 0, octave: 4 } },
+      ])
+    ).toBe(false);
+
+    // Tuplet rest and grace-note bar never collapse to <mRest> (F-09C, F-09N2, M-20)
+    expect(
+      ctx44.isWholeBarMRest([
+        {
+          eventId: "r_tup",
+          kind: "rest",
+          duration: { num: 1, den: 1 },
+          tuplet: { groupId: "g_bar", actualNotes: 3, normalNotes: 2, writtenDuration: { num: 3, den: 2 } },
+        },
+      ])
+    ).toBe(false);
+    expect(
+      ctx44.isWholeBarMRest([
+        {
+          eventId: "g_bar",
+          kind: "note",
+          duration: { num: 0, den: 1 },
+          pitch: { step: "C", alter: 0, octave: 5 },
+          grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+        },
+        { eventId: "r_full", kind: "rest", duration: { num: 1, den: 1 } },
       ])
     ).toBe(false);
   });
@@ -786,5 +811,400 @@ describe("EventExpressionSpec", () => {
         ornaments: ["turn", "trill"],
       }).join(" ")
     ).toContain("order");
+  });
+});
+
+describe("DurationSpec 64th & GraceTupletSpec / TupletGroupSpec (EM2)", () => {
+  it("supports plain, single-dotted, and double-dotted 64th durations and marks 64th as flagged", () => {
+    const d64 = DurationSpec.fromRational(Rational.of(1, 64));
+    expect(d64.dur).toBe("64");
+    expect(d64.dots).toBe(0);
+    expect(d64.isTuplet()).toBe(false);
+    expect(d64.isFlagged()).toBe(true);
+
+    const dotted64 = DurationSpec.fromRational(Rational.of(3, 128));
+    expect(dotted64.dur).toBe("64");
+    expect(dotted64.dots).toBe(1);
+    expect(dotted64.isTuplet()).toBe(false);
+    expect(dotted64.isFlagged()).toBe(true);
+
+    const doubleDotted64 = DurationSpec.fromRational(Rational.of(7, 256));
+    expect(doubleDotted64.dur).toBe("64");
+    expect(doubleDotted64.dots).toBe(2);
+    expect(doubleDotted64.isTuplet()).toBe(false);
+    expect(doubleDotted64.isFlagged()).toBe(true);
+  });
+
+  it("validates grace and tuplet events with Go-core parity (F-09N1)", () => {
+    const checkEv = (ev: ScoreDTO["parts"][0]["staves"][0]["measures"][0]["voices"][0]["events"][0]): string[] => {
+      const reasons: string[] = [];
+      GraceTupletSpec.validateEvent(ev, Rational.fromFraction(ev.duration), reasons);
+      return reasons;
+    };
+
+    // Valid grace note (acciaccatura & appoggiatura) across 1/4..1/64 + single-dotted
+    for (const kind of ["acciaccatura", "appoggiatura"] as const) {
+      for (const [num, den] of [[1, 4], [1, 8], [1, 16], [1, 32], [1, 64], [3, 16], [3, 8]] as const) {
+        expect(
+          checkEv({
+            eventId: `g_${kind}_${num}_${den}`,
+            kind: "note",
+            duration: { num: 0, den: 1 },
+            pitch: { step: "D", alter: 0, octave: 5 },
+            grace: { kind, displayDuration: { num, den } },
+          })
+        ).toEqual([]);
+      }
+    }
+
+    // Valid grace chord
+    expect(
+      checkEv({
+        eventId: "gc_1",
+        kind: "chord",
+        duration: { num: 0, den: 1 },
+        pitches: [
+          { step: "C", alter: 0, octave: 5 },
+          { step: "E", alter: 0, octave: 5 },
+        ],
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 16 } },
+      })
+    ).toEqual([]);
+
+    // Reject grace on rest
+    expect(
+      checkEv({
+        eventId: "g_rest",
+        kind: "rest",
+        duration: { num: 0, den: 1 },
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+      } as never).join(" ")
+    ).toContain("Rest event g_rest must not carry grace metadata");
+
+    // Reject non-zero grace duration
+    expect(
+      checkEv({
+        eventId: "g_nz",
+        kind: "note",
+        duration: { num: 1, den: 16 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+      }).join(" ")
+    ).toContain("zero metric duration");
+
+    // Reject invalid grace kind, double-dotted / non-dyadic displayDuration, lyrics, fermata, tuplet
+    expect(
+      checkEv({
+        eventId: "g_kind",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        grace: { kind: "mordent" as never, displayDuration: { num: 1, den: 8 } },
+      }).join(" ")
+    ).toContain("Invalid grace kind");
+    expect(
+      checkEv({
+        eventId: "g_disp_dd",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        grace: { kind: "acciaccatura", displayDuration: { num: 7, den: 32 } },
+      }).join(" ")
+    ).toContain("Invalid grace displayDuration");
+    expect(
+      checkEv({
+        eventId: "g_disp_half",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 2 } },
+      }).join(" ")
+    ).toContain("Invalid grace displayDuration");
+    expect(
+      checkEv({
+        eventId: "g_disp_tup",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 12 } },
+      }).join(" ")
+    ).toContain("Invalid grace displayDuration");
+    expect(
+      checkEv({
+        eventId: "g_lyr",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        lyrics: [{ verse: 1, text: "la", syllabic: "single" }],
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+      }).join(" ")
+    ).toContain("must not carry lyrics");
+    expect(
+      checkEv({
+        eventId: "g_fm",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        fermata: "normal",
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+      }).join(" ")
+    ).toContain("must not carry fermata");
+    expect(
+      checkEv({
+        eventId: "g_tup",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+        tuplet: {
+          groupId: "t1",
+          actualNotes: 3,
+          normalNotes: 2,
+          writtenDuration: { num: 1, den: 8 },
+        },
+      }).join(" ")
+    ).toContain("must not carry tuplet");
+
+    // Valid corpus tuplet ratios: 3:2 (1/12), 9:6 (1/24), 11:12 (3/88), 13:12 (3/104)
+    for (const [actual, normal, wNum, wDen, dNum, dDen] of [
+      [3, 2, 1, 8, 1, 12],
+      [9, 6, 1, 16, 1, 24],
+      [11, 12, 1, 32, 3, 88],
+      [13, 12, 1, 32, 3, 104],
+    ] as const) {
+      expect(
+        checkEv({
+          eventId: `t_${actual}_${normal}`,
+          kind: "note",
+          duration: { num: dNum, den: dDen },
+          pitch: { step: "C", alter: 0, octave: 5 },
+          tuplet: {
+            groupId: `grp_${actual}`,
+            actualNotes: actual,
+            normalNotes: normal,
+            writtenDuration: { num: wNum, den: wDen },
+            showNumber: "actual",
+          },
+        })
+      ).toEqual([]);
+    }
+
+    // Valid tuplet chord and rest
+    expect(
+      checkEv({
+        eventId: "t_rest",
+        kind: "rest",
+        duration: { num: 1, den: 12 },
+        tuplet: {
+          groupId: "grp_3",
+          actualNotes: 3,
+          normalNotes: 2,
+          writtenDuration: { num: 1, den: 8 },
+        },
+      })
+    ).toEqual([]);
+    expect(
+      checkEv({
+        eventId: "t_ch",
+        kind: "chord",
+        duration: { num: 1, den: 12 },
+        pitches: [
+          { step: "C", alter: 0, octave: 5 },
+          { step: "E", alter: 0, octave: 5 },
+        ],
+        tuplet: {
+          groupId: "grp_3",
+          actualNotes: 3,
+          normalNotes: 2,
+          writtenDuration: { num: 1, den: 8 },
+          bracket: true,
+          showNumber: "both",
+        },
+      })
+    ).toEqual([]);
+
+    // Reject quantized/mismatched tuplet duration (341/4096) and bad fields
+    expect(
+      checkEv({
+        eventId: "t_quant",
+        kind: "note",
+        duration: { num: 341, den: 4096 },
+        pitch: { step: "C", alter: 0, octave: 5 },
+        tuplet: {
+          groupId: "grp_q",
+          actualNotes: 3,
+          normalNotes: 2,
+          writtenDuration: { num: 1, den: 8 },
+        },
+      }).join(" ")
+    ).toContain("Tuplet duration mismatch");
+    expect(
+      checkEv({
+        eventId: "t_empty_gid",
+        kind: "note",
+        duration: { num: 1, den: 12 },
+        pitch: { step: "C", alter: 0, octave: 5 },
+        tuplet: {
+          groupId: "  ",
+          actualNotes: 3,
+          normalNotes: 2,
+          writtenDuration: { num: 1, den: 8 },
+        },
+      }).join(" ")
+    ).toContain("Invalid tuplet groupId");
+    expect(
+      checkEv({
+        eventId: "t_bad_actual",
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 5 },
+        tuplet: {
+          groupId: "g1",
+          actualNotes: 1,
+          normalNotes: 2,
+          writtenDuration: { num: 1, den: 8 },
+        },
+      }).join(" ")
+    ).toContain("Invalid tuplet actualNotes");
+    expect(
+      checkEv({
+        eventId: "t_bad_normal",
+        kind: "note",
+        duration: { num: 1, den: 8 },
+        pitch: { step: "C", alter: 0, octave: 5 },
+        tuplet: {
+          groupId: "g1",
+          actualNotes: 3,
+          normalNotes: 0,
+          writtenDuration: { num: 1, den: 8 },
+        },
+      }).join(" ")
+    ).toContain("Invalid tuplet normalNotes");
+    expect(
+      checkEv({
+        eventId: "t_bad_written",
+        kind: "note",
+        duration: { num: 1, den: 12 },
+        pitch: { step: "C", alter: 0, octave: 5 },
+        tuplet: {
+          groupId: "g1",
+          actualNotes: 3,
+          normalNotes: 2,
+          writtenDuration: { num: 1, den: 12 },
+        },
+      }).join(" ")
+    ).toContain("Invalid tuplet writtenDuration");
+    expect(
+      checkEv({
+        eventId: "t_bad_flags",
+        kind: "note",
+        duration: { num: 1, den: 12 },
+        pitch: { step: "C", alter: 0, octave: 5 },
+        tuplet: {
+          groupId: "g1",
+          actualNotes: 3,
+          normalNotes: 2,
+          writtenDuration: { num: 1, den: 8 },
+          bracket: "yes" as never,
+          showNumber: "fraction" as never,
+        },
+      }).join(" ")
+    ).toMatch(/Invalid tuplet bracket flag.*Invalid tuplet showNumber/);
+  });
+
+  it("validates voice tuplet groupId contiguity, ratio consistency, and builds TupletGroupSpec via groupLayerItems", () => {
+    const tNote = (id: string, groupId: string, actualNotes = 3, normalNotes = 2, writtenDen = 8) => ({
+      eventId: id,
+      kind: "note" as const,
+      duration: { num: normalNotes, den: actualNotes * writtenDen },
+      pitch: { step: "C" as const, alter: 0 as const, octave: 5 },
+      tuplet: {
+        groupId,
+        actualNotes,
+        normalNotes,
+        writtenDuration: { num: 1, den: writtenDen },
+      },
+    });
+    const plain = (id: string) => ({
+      eventId: id,
+      kind: "note" as const,
+      duration: { num: 1, den: 4 },
+      pitch: { step: "D" as const, alter: 0 as const, octave: 5 },
+    });
+
+    const nonContigReasons: string[] = [];
+    GraceTupletSpec.validateVoiceTupletGroups("v1", [tNote("e1", "g1"), plain("p1"), tNote("e2", "g1")], nonContigReasons);
+    expect(nonContigReasons.join(" ")).toContain("Non-contiguous tuplet groupId g1");
+
+    const mismatchReasons: string[] = [];
+    GraceTupletSpec.validateVoiceTupletGroups(
+      "v1",
+      [tNote("e1", "g1", 3, 2, 8), tNote("e2", "g1", 5, 4, 8)],
+      mismatchReasons
+    );
+    expect(mismatchReasons.join(" ")).toContain("mismatched ratio");
+
+    // Continuously beamed 3:2 eighth triplet -> bracket.visible="false"
+    const beamed = TupletGroupSpec.fromEvents([tNote("e1", "g1"), tNote("e2", "g1"), tNote("e3", "g1")]);
+    expect(beamed.innerItems).toHaveLength(1);
+    expect(beamed.innerItems[0]?.kind).toBe("beam");
+    expect(beamed.toMeiOpenAttrs()).toBe('num="3" numbase="2" bracket.visible="false" num.visible="true"');
+
+    // Triplet with rest breaks inner beam, keeps single <tuplet>, sets bracket.visible="true"
+    const withRest = groupLayerItems([
+      { kind: "single", event: tNote("e1", "g2") },
+      {
+        kind: "single",
+        event: {
+          eventId: "r1",
+          kind: "rest",
+          duration: { num: 1, den: 12 },
+          tuplet: { groupId: "g2", actualNotes: 3, normalNotes: 2, writtenDuration: { num: 1, den: 8 } },
+        },
+      },
+      { kind: "single", event: tNote("e3", "g2") },
+    ]);
+    expect(withRest).toHaveLength(1);
+    expect(withRest[0]?.kind).toBe("tuplet");
+    if (withRest[0]?.kind === "tuplet") {
+      expect(withRest[0].group.innerItems).toHaveLength(3);
+      expect(withRest[0].group.bracketVisible).toBe(true);
+    }
+
+    // Quarter-note triplet is never beamed; showNumber="both" / "none"
+    const q1 = {
+      ...tNote("q1", "gq", 3, 2, 4),
+      tuplet: {
+        groupId: "gq",
+        actualNotes: 3,
+        normalNotes: 2,
+        writtenDuration: { num: 1, den: 4 },
+        showNumber: "both" as const,
+      },
+    };
+    const qGrp = TupletGroupSpec.fromEvents([q1, tNote("q2", "gq", 3, 2, 4), tNote("q3", "gq", 3, 2, 4)]);
+    expect(qGrp.innerItems.every((i) => i.kind === "single")).toBe(true);
+    expect(qGrp.toMeiOpenAttrs()).toBe(
+      'num="3" numbase="2" bracket.visible="true" num.visible="true" num.format="ratio"'
+    );
+
+    const hiddenNum = TupletGroupSpec.fromEvents([
+      {
+        ...tNote("h1", "gh", 3, 2, 8),
+        tuplet: {
+          groupId: "gh",
+          actualNotes: 3,
+          normalNotes: 2,
+          writtenDuration: { num: 1, den: 8 },
+          bracket: true,
+          showNumber: "none",
+        },
+      },
+    ]);
+    expect(hiddenNum.toMeiOpenAttrs()).toBe('num="3" numbase="2" bracket.visible="true" num.visible="false"');
+
+    // Legacy non-dyadic event still requests legacy wrapper
+    expect(GraceTupletSpec.fromEvent(plain("p1")).shouldWrapLegacyTuplet()).toBe(true);
+    expect(GraceTupletSpec.fromEvent(tNote("e1", "g1")).shouldWrapLegacyTuplet()).toBe(false);
   });
 });

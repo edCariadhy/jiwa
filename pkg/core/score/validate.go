@@ -262,7 +262,7 @@ func (SpanIntegritySpec) IsSatisfiedBy(s *Score) error {
 			if !startSlot.event.IsPitched() || !endSlot.event.IsPitched() {
 				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s endpoints must be pitched events", sp.SpanID))
 			}
-			if startSlot.onsetBeat.Cmp(endSlot.onsetBeat) >= 0 {
+			if !slotBefore(startSlot, endSlot) {
 				return NewDomainError(ErrInvalidSpan, fmt.Sprintf("slur %s start must precede end", sp.SpanID))
 			}
 
@@ -302,6 +302,16 @@ func (SpanIntegritySpec) IsSatisfiedBy(s *Score) error {
 		}
 	}
 	return nil
+}
+
+func slotBefore(a, b eventTimelineSlot) bool {
+	if cmp := a.onsetBeat.Cmp(b.onsetBeat); cmp != 0 {
+		return cmp < 0
+	}
+	if a.measureIdx != b.measureIdx {
+		return a.measureIdx < b.measureIdx
+	}
+	return a.eventIdx < b.eventIdx
 }
 
 var scoreValidationSpec = CompositeSpec[*Score]{

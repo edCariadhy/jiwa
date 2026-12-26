@@ -129,6 +129,43 @@ func (m Measure) Validate(capacity measure.Fraction) error {
 		if !total.Equal(capacity) {
 			return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s voice %s duration %s != capacity %s", m.MeasureID, v.VoiceID, total, capacity))
 		}
+		if err := validateVoiceTupletGroups(m.MeasureID, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateVoiceTupletGroups(mID NodeID, v note.Voice) error {
+	closed := make(map[string]bool)
+	activeID := ""
+	var activeMeta *note.TupletMeta
+	for _, ev := range v.Events {
+		if ev.IsGrace() {
+			continue
+		}
+		if ev.Tuplet == nil {
+			if activeID != "" {
+				closed[activeID] = true
+				activeID = ""
+				activeMeta = nil
+			}
+			continue
+		}
+		if ev.Tuplet.GroupID == activeID {
+			if !activeMeta.SameRatio(ev.Tuplet) {
+				return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s voice %s tuplet group %q has mismatched ratios", mID, v.VoiceID, activeID))
+			}
+			continue
+		}
+		if activeID != "" {
+			closed[activeID] = true
+		}
+		if closed[ev.Tuplet.GroupID] {
+			return NewDomainError(ErrInvalidScore, fmt.Sprintf("measure %s voice %s tuplet group %q is not contiguous", mID, v.VoiceID, ev.Tuplet.GroupID))
+		}
+		activeID = ev.Tuplet.GroupID
+		activeMeta = ev.Tuplet
 	}
 	return nil
 }

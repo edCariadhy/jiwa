@@ -1,4 +1,3 @@
-import { Rational } from "../../contracts/rational";
 import type {
   ChordEventDTO,
   EventDTO,
@@ -11,15 +10,16 @@ import type {
   VoiceSlot,
 } from "../../contracts/score";
 import { BarAccidentalState, type ResolvedAccidental } from "./accidentals";
-import { MetricBeamPolicy } from "./beaming";
+import { MetricBeamPolicy, type VoiceBeamItem } from "./beaming";
 import { ClefSpec } from "./clef";
-import { DurationSpec } from "./duration";
+import type { DurationSpec } from "./duration";
 import { EngraverError, type MeiDocument } from "./errors";
 import { EventExpressionSpec } from "./expression";
 import { KeySignatureSpec } from "./keySignature";
 import { MetricContext } from "./metricContext";
 import type { BeamBucketPolicy, MeiSerializerPort } from "./ports";
 import { SpanIndex, chordNoteXmlId, type EventLocation } from "./spanIndex";
+import { GraceTupletSpec, groupLayerItems, type VoiceLayerItem } from "./tupletGrace";
 import { EngraverInputSpec } from "./validate";
 
 interface StaffEntry {
@@ -261,29 +261,23 @@ export class MeiSerializer implements MeiSerializerPort {
         const layerN = v + 1;
         const stemDir: "up" | "down" | null =
           voiceCount >= 2 ? (layerN % 2 === 1 ? "up" : "down") : null;
-        const layerItems: string[] = [];
+        const layerItemsXml: string[] = [];
 
         if (metricCtx.isWholeBarMRest(voice.events, voiceCount)) {
-          layerItems.push(`                  <mRest xml:id="${escapeXml(voice.events[0]!.eventId)}"/>`);
+          layerItemsXml.push(`                  <mRest xml:id="${escapeXml(voice.events[0]!.eventId)}"/>`);
         } else {
-          const partitioned = this.beamPolicy.partitionVoiceEvents(voice.events, metricCtx);
-          for (const item of partitioned) {
-            if (item.kind === "beam") {
-              const beamChildren = item.events.map(
-                (pitchedEv) =>
-                  `                    ${this.serializeEvent(pitchedEv, resolvedByEventId, resolvedChordByEventId, stemDir, spanIndex)}`
-              );
-              layerItems.push(`                  <beam>\n${beamChildren.join("\n")}\n                  </beam>`);
-            } else {
-              layerItems.push(
-                `                  ${this.serializeEvent(item.event, resolvedByEventId, resolvedChordByEventId, stemDir, spanIndex)}`
-              );
-            }
+          const layerItems = groupLayerItems(
+            this.beamPolicy.partitionVoiceEvents(voice.events, metricCtx)
+          );
+          for (const item of layerItems) {
+            layerItemsXml.push(
+              this.serializeLayerItem(item, resolvedByEventId, resolvedChordByEventId, stemDir, spanIndex)
+            );
           }
         }
 
         layerXmls.push(
-          [`                <layer n="${layerN}">`, ...layerItems, "                </layer>"].join("\n")
+          [`                <layer n="${layerN}">`, ...layerItemsXml, "                </layer>"].join("\n")
         );
       }
 
@@ -325,6 +319,54 @@ export class MeiSerializer implements MeiSerializerPort {
     }
   }
 
+  private serializeLayerItem(
+    item: VoiceLayerItem,
+    resolvedByEventId: ReadonlyMap<string, ResolvedAccidental>,
+    resolvedChordByEventId: ReadonlyMap<string, readonly ResolvedAccidental[]>,
+    stemDir: "up" | "down" | null,
+    spanIndex: SpanIndex
+  ): string {
+    if (item.kind === "tuplet") {
+      const innerLines = item.group.innerItems.map((inner) =>
+        this.serializeBeamOrSingle(
+          inner,
+          resolvedByEventId,
+          resolvedChordByEventId,
+          stemDir,
+          spanIndex,
+          "                    "
+        )
+      );
+      return `                  <tuplet ${item.group.toMeiOpenAttrs()}>\n${innerLines.join("\n")}\n                  </tuplet>`;
+    }
+    return this.serializeBeamOrSingle(
+      item,
+      resolvedByEventId,
+      resolvedChordByEventId,
+      stemDir,
+      spanIndex,
+      "                  "
+    );
+  }
+
+  private serializeBeamOrSingle(
+    item: VoiceBeamItem,
+    resolvedByEventId: ReadonlyMap<string, ResolvedAccidental>,
+    resolvedChordByEventId: ReadonlyMap<string, readonly ResolvedAccidental[]>,
+    stemDir: "up" | "down" | null,
+    spanIndex: SpanIndex,
+    indent: string
+  ): string {
+    if (item.kind === "beam") {
+      const beamChildren = item.events.map(
+        (pitchedEv) =>
+          `${indent}  ${this.serializeEvent(pitchedEv, resolvedByEventId, resolvedChordByEventId, stemDir, spanIndex)}`
+      );
+      return `${indent}<beam>\n${beamChildren.join("\n")}\n${indent}</beam>`;
+    }
+    return `${indent}${this.serializeEvent(item.event, resolvedByEventId, resolvedChordByEventId, stemDir, spanIndex)}`;
+  }
+
   private serializeEvent(
     ev: EventDTO,
     resolvedByEventId: ReadonlyMap<string, ResolvedAccidental>,
@@ -333,11 +375,20 @@ export class MeiSerializer implements MeiSerializerPort {
     spanIndex: SpanIndex
   ): string {
     const id = escapeXml(ev.eventId);
-    const durSpec = DurationSpec.fromRational(Rational.fromFraction(ev.duration));
+    const gtSpec = GraceTupletSpec.fromEvent(ev);
+    const durSpec = gtSpec.resolveDurationSpec();
+    const wrap = (xml: string): string => (gtSpec.shouldWrapLegacyTuplet() ? durSpec.wrapXml(xml) : xml);
 
     if (ev.kind === "rest") {
-      return durSpec.wrapXml(`<rest xml:id="${id}" ${durSpec.toMeiAttrs()}/>`);
+      return wrap(`<rest xml:id="${id}" ${durSpec.toMeiAttrs()}/>`);
     }
+
+    const graceAttr =
+      ev.grace !== undefined
+        ? ev.grace.kind === "acciaccatura"
+          ? ' grace="acc"'
+          : ' grace="unacc"'
+        : "";
 
     if (ev.kind === "chord") {
       const resolvedTones = resolvedChordByEventId.get(ev.eventId);
@@ -347,7 +398,7 @@ export class MeiSerializer implements MeiSerializerPort {
           `Missing accidental resolution for chord ${ev.eventId}`
         );
       }
-      return this.serializeChordEvent(ev, resolvedTones, durSpec, stemDir, spanIndex);
+      return wrap(this.serializeChordEvent(ev, resolvedTones, durSpec, graceAttr, stemDir, spanIndex));
     }
 
     const resolved = resolvedByEventId.get(ev.eventId);
@@ -358,7 +409,7 @@ export class MeiSerializer implements MeiSerializerPort {
     const accidAttr = resolved.accid ? ` accid="${resolved.accid}"` : "";
     const accidGesAttr = resolved.accidGes ? ` accid.ges="${resolved.accidGes}"` : "";
     const pname = ev.pitch.step.toLowerCase();
-    const attrs = `xml:id="${id}" pname="${pname}" oct="${ev.pitch.octave}" ${durSpec.toMeiAttrs()}${stemAttr}${accidAttr}${accidGesAttr}`;
+    const attrs = `xml:id="${id}" pname="${pname}" oct="${ev.pitch.octave}" ${durSpec.toMeiAttrs()}${graceAttr}${stemAttr}${accidAttr}${accidGesAttr}`;
 
     const articXml = serializeArticXml(ev);
     const hasLyrics =
@@ -369,13 +420,14 @@ export class MeiSerializer implements MeiSerializerPort {
         ? `<note ${attrs}>${articXml}${lyricsXml}</note>`
         : `<note ${attrs}/>`;
 
-    return durSpec.wrapXml(noteXml);
+    return wrap(noteXml);
   }
 
   private serializeChordEvent(
     ev: ChordEventDTO,
     resolvedTones: readonly ResolvedAccidental[],
     durSpec: DurationSpec,
+    graceAttr: string,
     stemDir: "up" | "down" | null,
     spanIndex: SpanIndex
   ): string {
@@ -393,7 +445,6 @@ export class MeiSerializer implements MeiSerializerPort {
     const hasLyrics =
       !spanIndex.isTiedContinuation(ev.eventId) && ev.lyrics !== undefined && ev.lyrics.length > 0;
     const lyricsXml = hasLyrics ? serializeLyricsXml(ev.lyrics!) : "";
-    const chordXml = `<chord xml:id="${id}" ${durSpec.toMeiAttrs()}${stemAttr}>${childNotes.join("")}${articXml}${lyricsXml}</chord>`;
-    return durSpec.wrapXml(chordXml);
+    return `<chord xml:id="${id}" ${durSpec.toMeiAttrs()}${graceAttr}${stemAttr}>${childNotes.join("")}${articXml}${lyricsXml}</chord>`;
   }
 }

@@ -165,7 +165,7 @@ func (sp Span) Equal(other Span) bool {
 
 // ResolveTieMIDI returns the canonical sounding MIDI pitch connected by a SpanTie.
 func (sp Span) ResolveTieMIDI(startEv, endEv note.Event) (int, error) {
-	if sp.Kind != SpanTie || !startEv.IsPitched() || !endEv.IsPitched() {
+	if sp.Kind != SpanTie || !startEv.IsPitched() || !endEv.IsPitched() || startEv.IsGrace() || endEv.IsGrace() {
 		return 0, NewDomainError(ErrInvalidSpan, "tie endpoints must be pitched events on SpanTie")
 	}
 	if sp.TiePitch != nil {
@@ -441,7 +441,7 @@ func (s *Score) reconcileSpans() []strippedMeasureRef {
 			if !okEnd || endSlot.staffID != sp.StaffID ||
 				startSlot.voiceSlot != sp.VoiceSlot || endSlot.voiceSlot != sp.VoiceSlot ||
 				!startSlot.event.IsPitched() || !endSlot.event.IsPitched() ||
-				startSlot.onsetBeat.Cmp(endSlot.onsetBeat) >= 0 {
+				!slotBefore(startSlot, endSlot) {
 				continue
 			}
 			kept = append(kept, sp)

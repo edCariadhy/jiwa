@@ -35,6 +35,7 @@ export interface MeasureVoiceAccidentalResult {
 
 interface ChronologicalPitchedEntry {
   readonly onset: Rational;
+  readonly graceRank: -1 | 1;
   readonly layerIdx: number;
   readonly seqIdx: number;
   readonly event: NoteEventDTO | ChordEventDTO;
@@ -146,14 +147,24 @@ export class BarAccidentalState {
       for (let seqIdx = 0; seqIdx < voice.events.length; seqIdx++) {
         const ev = voice.events[seqIdx]!;
         if (ev.kind === "note" || ev.kind === "chord") {
-          entries.push({ onset, layerIdx, seqIdx, event: ev });
+          entries.push({
+            onset,
+            graceRank: ev.grace !== undefined ? -1 : 1,
+            layerIdx,
+            seqIdx,
+            event: ev,
+          });
         }
         onset = onset.add(Rational.fromFraction(ev.duration));
       }
     }
 
     entries.sort(
-      (a, b) => a.onset.compare(b.onset) || a.layerIdx - b.layerIdx || a.seqIdx - b.seqIdx
+      (a, b) =>
+        a.onset.compare(b.onset) ||
+        a.graceRank - b.graceRank ||
+        a.layerIdx - b.layerIdx ||
+        a.seqIdx - b.seqIdx
     );
 
     const resolvedByEventId = new Map<string, ResolvedAccidental>();

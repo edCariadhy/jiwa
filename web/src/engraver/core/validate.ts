@@ -18,6 +18,7 @@ import {
   isValidPitchInRange,
   type EventLocation,
 } from "./spanIndex";
+import { GraceTupletSpec } from "./tupletGrace";
 
 export {
   HitMapCoverageSpec,
@@ -344,9 +345,7 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
 
               try {
                 const dur = Rational.fromFraction(ev.duration);
-                if (!dur.isPositive()) {
-                  reasons.push(`Non-positive duration on event ${ev.eventId}`);
-                }
+                GraceTupletSpec.validateEvent(ev, dur, reasons);
                 sumDuration = sumDuration.add(dur);
               } catch (err) {
                 reasons.push(err instanceof Error ? err.message : `Invalid duration on ${ev.eventId}`);
@@ -355,6 +354,7 @@ export class EngraverInputSpec implements Specification<ScoreDTO> {
               validateEventPayload(ev, reasons);
             }
 
+            GraceTupletSpec.validateVoiceTupletGroups(voice.voiceId, voice.events, reasons);
             if (ctx && !sumDuration.equals(ctx.effectiveCapacity())) {
               reasons.push(
                 `Measure ${meta.measureId} staff ${staff.staffId} voice ${voice.voiceId} sum ${sumDuration.num}/${sumDuration.den} !== capacity ${ctx.effectiveCapacity().num}/${ctx.effectiveCapacity().den}`

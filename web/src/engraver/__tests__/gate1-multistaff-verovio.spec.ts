@@ -629,6 +629,232 @@ function buildGoldenExpressionScore(): ScoreDTO {
   };
 }
 
+function buildGoldenGraceTupletScore(): ScoreDTO {
+  const tupletNote = (
+    eventId: string,
+    groupId: string,
+    actualNotes: number,
+    normalNotes: number,
+    wDen: number,
+    dNum: number,
+    dDen: number,
+    step: "C" | "D" | "E" | "F" | "G" | "A" | "B" = "D"
+  ) => ({
+    eventId,
+    kind: "note" as const,
+    duration: { num: dNum, den: dDen },
+    pitch: { step, alter: 0 as const, octave: 5 },
+    tuplet: {
+      groupId,
+      actualNotes,
+      normalNotes,
+      writtenDuration: { num: 1, den: wDen },
+    },
+  });
+  const steps = ["C", "D", "E", "F", "G", "A", "B"] as const;
+
+  return {
+    schemaVersion: "2.0",
+    nextId: 500,
+    metadata: { title: "Golden Grace & Tuplet", composer: "Test" },
+    measureMap: [
+      {
+        measureId: "m_gt_1",
+        index: 0,
+        timeSignature: { beats: 4, beatType: 4 },
+        keySignature: { fifths: 0, mode: "major" },
+        tempo: { beatUnit: { num: 1, den: 4 }, bpm: 120 },
+      },
+      { measureId: "m_gt_2", index: 1 },
+      { measureId: "m_gt_3", index: 2 },
+      { measureId: "m_gt_4", index: 3 },
+      { measureId: "m_gt_5", index: 4 },
+    ],
+    parts: [
+      {
+        partId: "p_gt_1",
+        name: "Clarinet",
+        shortName: "Cl",
+        role: "melody",
+        staves: [
+          {
+            staffId: "s_gt_1",
+            clef: "treble",
+            measures: [
+              {
+                measureId: "m_gt_1",
+                voices: [
+                  {
+                    voiceId: "v_gt_1_1",
+                    events: [
+                      {
+                        eventId: "gt_g_acc",
+                        kind: "note",
+                        duration: { num: 0, den: 1 },
+                        pitch: { step: "E", alter: 0, octave: 5 },
+                        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 64 } },
+                      },
+                      {
+                        eventId: "gt_m1",
+                        kind: "note",
+                        duration: { num: 1, den: 4 },
+                        pitch: { step: "F", alter: 1, octave: 4 },
+                      },
+                      {
+                        eventId: "gt_g_unacc",
+                        kind: "note",
+                        duration: { num: 0, den: 1 },
+                        pitch: { step: "G", alter: 0, octave: 5 },
+                        grace: { kind: "appoggiatura", displayDuration: { num: 1, den: 8 } },
+                      },
+                      {
+                        eventId: "gt_m2",
+                        kind: "note",
+                        duration: { num: 1, den: 4 },
+                        pitch: { step: "E", alter: 0, octave: 5 },
+                      },
+                      {
+                        eventId: "gt_gb1",
+                        kind: "note",
+                        duration: { num: 0, den: 1 },
+                        pitch: { step: "F", alter: 0, octave: 5 },
+                        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 16 } },
+                      },
+                      {
+                        eventId: "gt_gb2",
+                        kind: "note",
+                        duration: { num: 0, den: 1 },
+                        pitch: { step: "E", alter: 0, octave: 5 },
+                        grace: { kind: "appoggiatura", displayDuration: { num: 1, den: 16 } },
+                      },
+                      {
+                        eventId: "gt_m3",
+                        kind: "note",
+                        duration: { num: 1, den: 4 },
+                        pitch: { step: "D", alter: 0, octave: 5 },
+                      },
+                      {
+                        eventId: "gt_gc",
+                        kind: "chord",
+                        duration: { num: 0, den: 1 },
+                        pitches: [
+                          { step: "C", alter: 0, octave: 5 },
+                          { step: "E", alter: 0, octave: 5 },
+                        ],
+                        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+                      },
+                      { eventId: "gt_r1", kind: "rest", duration: { num: 1, den: 4 } },
+                      {
+                        eventId: "gt_trail",
+                        kind: "note",
+                        duration: { num: 0, den: 1 },
+                        pitch: { step: "C", alter: 0, octave: 5 },
+                        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+                      },
+                    ],
+                  },
+                  {
+                    voiceId: "v_gt_1_2",
+                    events: [
+                      {
+                        eventId: "gt_v2_gf",
+                        kind: "note",
+                        duration: { num: 0, den: 1 },
+                        pitch: { step: "F", alter: 1, octave: 4 },
+                        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+                      },
+                      { eventId: "gt_v2_r", kind: "rest", duration: { num: 1, den: 1 } },
+                    ],
+                  },
+                ],
+              },
+              {
+                measureId: "m_gt_2",
+                voices: [
+                  {
+                    voiceId: "v_gt_2",
+                    events: [
+                      tupletNote("gt_tb1", "grp_b", 3, 2, 8, 1, 12, "C"),
+                      tupletNote("gt_tb2", "grp_b", 3, 2, 8, 1, 12, "D"),
+                      tupletNote("gt_tb3", "grp_b", 3, 2, 8, 1, 12, "E"),
+                      tupletNote("gt_tq1", "grp_q", 3, 2, 4, 1, 6, "F"),
+                      tupletNote("gt_tq2", "grp_q", 3, 2, 4, 1, 6, "G"),
+                      tupletNote("gt_tq3", "grp_q", 3, 2, 4, 1, 6, "A"),
+                      tupletNote("gt_tr1", "grp_r", 3, 2, 8, 1, 12, "G"),
+                      {
+                        eventId: "gt_tr_rest",
+                        kind: "rest",
+                        duration: { num: 1, den: 12 },
+                        tuplet: {
+                          groupId: "grp_r",
+                          actualNotes: 3,
+                          normalNotes: 2,
+                          writtenDuration: { num: 1, den: 8 },
+                        },
+                      },
+                      tupletNote("gt_tr3", "grp_r", 3, 2, 8, 1, 12, "F"),
+                    ],
+                  },
+                ],
+              },
+              {
+                measureId: "m_gt_3",
+                voices: [
+                  {
+                    voiceId: "v_gt_3",
+                    events: [
+                      ...Array.from({ length: 9 }, (_, i) =>
+                        tupletNote(`gt_9_${i}`, "grp_9", 9, 6, 16, 1, 24, steps[i % steps.length]!)
+                      ),
+                      { eventId: "gt_r_m3a", kind: "rest", duration: { num: 1, den: 2 } },
+                      { eventId: "gt_r_m3b", kind: "rest", duration: { num: 1, den: 8 } },
+                    ],
+                  },
+                ],
+              },
+              {
+                measureId: "m_gt_4",
+                voices: [
+                  {
+                    voiceId: "v_gt_4",
+                    events: [
+                      ...Array.from({ length: 11 }, (_, i) =>
+                        tupletNote(`gt_11_${i}`, "grp_11", 11, 12, 32, 3, 88, steps[i % steps.length]!)
+                      ),
+                      { eventId: "gt_r_m4a", kind: "rest", duration: { num: 1, den: 2 } },
+                      { eventId: "gt_r_m4b", kind: "rest", duration: { num: 1, den: 8 } },
+                    ],
+                  },
+                ],
+              },
+              {
+                measureId: "m_gt_5",
+                voices: [
+                  {
+                    voiceId: "v_gt_5",
+                    events: [
+                      ...Array.from({ length: 13 }, (_, i) =>
+                        tupletNote(`gt_13_${i}`, "grp_13", 13, 12, 32, 3, 104, steps[i % steps.length]!)
+                      ),
+                      { eventId: "gt_r_m5a", kind: "rest", duration: { num: 1, den: 2 } },
+                      { eventId: "gt_r_m5b", kind: "rest", duration: { num: 1, den: 8 } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    spans: [
+      { spanId: "gt_sl_g2m", kind: "slur", staffId: "s_gt_1", voiceSlot: 0, startEventId: "gt_g_acc", endEventId: "gt_m1" },
+      { spanId: "gt_sl_g2g", kind: "slur", staffId: "s_gt_1", voiceSlot: 0, startEventId: "gt_gb1", endEventId: "gt_gb2" },
+      { spanId: "gt_sl_m2g", kind: "slur", staffId: "s_gt_1", voiceSlot: 0, startEventId: "gt_m3", endEventId: "gt_trail" },
+    ],
+  };
+}
+
 function p95(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
@@ -752,9 +978,19 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   const fiveClefScore = buildAll5ClefsAndNonDyadicPickupScore();
   const fourVoiceChordScore = buildFourVoiceChordPartialTieScore();
   const expressionScore = buildGoldenExpressionScore();
+  const graceTupletScore = buildGoldenGraceTupletScore();
 
   const report = await page.evaluate(
-    async ({ abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore, expressionScore }) => {
+    async ({
+      abideScore,
+      tenorBar4ContId,
+      satbPianoScore,
+      stress32Score,
+      fiveClefScore,
+      fourVoiceChordScore,
+      expressionScore,
+      graceTupletScore,
+    }) => {
       const factory = (window as unknown as {
         __createVerovioEngraver: () => {
           init(): Promise<void>;
@@ -944,6 +1180,39 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         /^(fm_|tr_|tu_|mo_)/.test(id)
       );
 
+      // Fixture 7: Golden Grace Notes & Tuplets Fixture (AC-9, AC-10, F-09N4, F-10A, M-19..M-21)
+      const gtRes = verifyRendered(graceTupletScore, "continuous");
+      const gtSvg = gtRes.pages.map((p) => p.svgMarkup).join("\n");
+      const gtHost = document.createElement("div");
+      gtHost.style.position = "fixed";
+      gtHost.style.left = "-100000px";
+      gtHost.style.visibility = "hidden";
+      gtHost.innerHTML = gtSvg;
+      document.body.appendChild(gtHost);
+      const countPositiveBBox = (selector: string): number => {
+        const els = Array.from(gtHost.querySelectorAll(selector));
+        let valid = 0;
+        for (const el of els) {
+          const box = (el as unknown as SVGGraphicsElement).getBBox();
+          if (box.width > 0 && box.height > 0) valid += 1;
+        }
+        return valid;
+      };
+      const gtTupletVisible = countPositiveBBox("g.tuplet");
+      const gtTupletNumVisible = countPositiveBBox("g.tupletNum");
+      const gtGraceSlurCount = gtHost.querySelectorAll("g.slur").length;
+      const gtAccNoteBox = gtHost.querySelector("#gt_g_acc")
+        ? (gtHost.querySelector("#gt_g_acc") as unknown as SVGGraphicsElement).getBBox()
+        : null;
+      const gtGraceChordEl = gtHost.querySelector("#gt_gc");
+      const gtMainFSharpEl = gtHost.querySelector("#gt_m1");
+      const gtCrossVoiceAccidOnGrace = gtHost.querySelector("#gt_v2_gf g.accid use, #gt_v2_gf g.accid path") !== null;
+      const gtMainFSharpHasAccid = gtMainFSharpEl?.querySelector("g.accid use, g.accid path") !== null;
+      gtHost.remove();
+      const gtAnchorLeadingOk = gtRes.events.get("gt_g_acc")!.anchorX < gtRes.events.get("gt_m1")!.anchorX;
+      const gtAnchorTrailingOk = gtRes.events.get("gt_m3")!.anchorX < gtRes.events.get("gt_trail")!.anchorX;
+      const gtPollutedKeys = Array.from(gtRes.events.keys()).filter((id) => id.includes("__p"));
+
       engraver.dispose();
 
       // Lifecycle check: 10 sequential init -> render -> dispose cycles
@@ -985,10 +1254,21 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         exprTurnVisible,
         exprMordentVisible,
         exprPollutedKeys,
+        gtEventsCount: gtRes.events.size,
+        gtTupletVisible,
+        gtTupletNumVisible,
+        gtGraceSlurCount,
+        gtGraceNoteVisible: gtAccNoteBox !== null && gtAccNoteBox.width > 0 && gtAccNoteBox.height > 0,
+        gtGraceChordPresent: gtGraceChordEl !== null,
+        gtCrossVoiceAccidOnGrace,
+        gtMainFSharpHasAccid,
+        gtAnchorLeadingOk,
+        gtAnchorTrailingOk,
+        gtPollutedKeys,
         leakedHosts,
       };
     },
-    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore, expressionScore }
+    { abideScore, tenorBar4ContId, satbPianoScore, stress32Score, fiveClefScore, fourVoiceChordScore, expressionScore, graceTupletScore }
   );
 
   expect(externalUrls).toEqual([]);
@@ -1033,5 +1313,16 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   expect(report.exprTurnVisible).toBe(1);
   expect(report.exprMordentVisible).toBe(1);
   expect(report.exprPollutedKeys).toEqual([]);
+  expect(report.gtEventsCount).toBe(60);
+  expect(report.gtTupletVisible).toBe(6);
+  expect(report.gtTupletNumVisible).toBe(6);
+  expect(report.gtGraceSlurCount).toBe(3);
+  expect(report.gtGraceNoteVisible).toBe(true);
+  expect(report.gtGraceChordPresent).toBe(true);
+  expect(report.gtCrossVoiceAccidOnGrace).toBe(true);
+  expect(report.gtMainFSharpHasAccid).toBe(false);
+  expect(report.gtAnchorLeadingOk).toBe(true);
+  expect(report.gtAnchorTrailingOk).toBe(true);
+  expect(report.gtPollutedKeys).toEqual([]);
   expect(report.leakedHosts).toBe(0);
 });

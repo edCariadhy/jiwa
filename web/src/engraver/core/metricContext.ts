@@ -87,7 +87,7 @@ export class MetricContext {
       return false;
     }
     const only = events[0];
-    if (!only || only.kind !== "rest") {
+    if (!only || only.kind !== "rest" || only.tuplet !== undefined) {
       return false;
     }
     return Rational.fromFraction(only.duration).equals(this.effectiveCapacity());

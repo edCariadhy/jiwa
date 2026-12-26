@@ -244,7 +244,7 @@ func (s *Score) applyVoicingTransform(c ApplyVoicingTransformCommand) (*Score, P
 			}
 			pos := cur
 			for eIdx, ev := range m.Voices[0].Events {
-				if pos.Cmp(startBeat) >= 0 && pos.Cmp(endBeat) <= 0 && ev.IsNote() && ev.Pitch != nil && !tieStops[ev.EventID] {
+				if pos.Cmp(startBeat) >= 0 && pos.Cmp(endBeat) <= 0 && ev.IsNote() && !ev.IsGrace() && ev.Pitch != nil && !tieStops[ev.EventID] {
 					k := pos.String()
 					beatMap[k] = pos
 					slicesByBeat[k] = append(slicesByBeat[k], sliceNoteRef{

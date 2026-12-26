@@ -1,7 +1,7 @@
 import { Rational } from "../../contracts/rational";
 import { EngraverError } from "./errors";
 
-export type MeiDur = "1" | "2" | "4" | "8" | "16" | "32";
+export type MeiDur = "1" | "2" | "4" | "8" | "16" | "32" | "64";
 
 export interface TupletRatio {
   readonly num: number;
@@ -15,6 +15,7 @@ const DYADIC_DENOMINATORS: readonly (readonly [number, MeiDur])[] = [
   [8, "8"],
   [16, "16"],
   [32, "32"],
+  [64, "64"],
 ];
 
 const DEN_TO_DUR: ReadonlyMap<number, MeiDur> = new Map(DYADIC_DENOMINATORS);
@@ -39,7 +40,7 @@ export class DurationSpec {
       });
     }
 
-    // 1. Plain dyadic: 1 / 2^k (k in 0..5)
+    // 1. Plain dyadic: 1 / 2^k (k in 0..6)
     if (duration.num === 1) {
       const dur = DEN_TO_DUR.get(duration.den);
       if (dur) {
@@ -47,7 +48,7 @@ export class DurationSpec {
       }
     }
 
-    // 2. Single-dotted dyadic: 3 / 2^(k+1) -> baseDen = den / 2 in {1..32}
+    // 2. Single-dotted dyadic: 3 / 2^(k+1) -> baseDen = den / 2 in {1..64}
     if (duration.num === 3 && duration.den % 2 === 0) {
       const dur = DEN_TO_DUR.get(duration.den / 2);
       if (dur) {
@@ -55,7 +56,7 @@ export class DurationSpec {
       }
     }
 
-    // 3. Double-dotted dyadic: 7 / 2^(k+2) -> baseDen = den / 4 in {1..32}
+    // 3. Double-dotted dyadic: 7 / 2^(k+2) -> baseDen = den / 4 in {1..64}
     if (duration.num === 7 && duration.den % 4 === 0) {
       const dur = DEN_TO_DUR.get(duration.den / 4);
       if (dur) {
@@ -63,7 +64,7 @@ export class DurationSpec {
       }
     }
 
-    // 4. Non-dyadic fallback: smallest dyadic base b = 1 / 2^k >= duration (k in 0..5).
+    // 4. Non-dyadic fallback: smallest dyadic base b = 1 / 2^k >= duration (k in 0..6).
     let chosenDen = 1;
     let chosenDur: MeiDur = "1";
     for (const [den, label] of DYADIC_DENOMINATORS) {
@@ -84,7 +85,10 @@ export class DurationSpec {
   }
 
   isFlagged(): boolean {
-    return this.tuplet === null && (this.dur === "8" || this.dur === "16" || this.dur === "32");
+    return (
+      this.tuplet === null &&
+      (this.dur === "8" || this.dur === "16" || this.dur === "32" || this.dur === "64")
+    );
   }
 
   toMeiAttrs(): string {

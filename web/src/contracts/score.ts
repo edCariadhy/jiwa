@@ -21,6 +21,22 @@ export type HairpinDirection = "cresc" | "dim";
 export type ArticulationKind = "staccato" | "accent" | "marcato" | "tenuto";
 export type FermataKind = "normal" | "angled" | "square";
 export type OrnamentKind = "trill" | "turn" | "mordent";
+export type GraceKind = "acciaccatura" | "appoggiatura";
+export type TupletShowNumber = "actual" | "both" | "none";
+
+export interface GraceMetaDTO {
+  readonly kind: GraceKind;
+  readonly displayDuration: Fraction;
+}
+
+export interface TupletMetaDTO {
+  readonly groupId: string;
+  readonly actualNotes: number;
+  readonly normalNotes: number;
+  readonly writtenDuration: Fraction;
+  readonly bracket?: boolean;
+  readonly showNumber?: TupletShowNumber;
+}
 
 export interface LyricDTO {
   readonly verse: 1 | 2 | 3 | 4;
@@ -63,6 +79,8 @@ export interface NoteEventDTO {
   readonly articulations?: readonly ArticulationKind[];
   readonly fermata?: FermataKind;
   readonly ornaments?: readonly OrnamentKind[];
+  readonly grace?: GraceMetaDTO;
+  readonly tuplet?: TupletMetaDTO;
 }
 
 export interface ChordEventDTO {
@@ -74,6 +92,8 @@ export interface ChordEventDTO {
   readonly articulations?: readonly ArticulationKind[];
   readonly fermata?: FermataKind;
   readonly ornaments?: readonly OrnamentKind[];
+  readonly grace?: GraceMetaDTO;
+  readonly tuplet?: TupletMetaDTO;
 }
 
 export interface RestEventDTO {
@@ -81,6 +101,7 @@ export interface RestEventDTO {
   readonly kind: "rest";
   readonly duration: Fraction;
   readonly fermata?: FermataKind;
+  readonly tuplet?: TupletMetaDTO;
 }
 
 export type EventDTO = NoteEventDTO | ChordEventDTO | RestEventDTO;

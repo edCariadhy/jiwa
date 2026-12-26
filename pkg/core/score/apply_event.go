@@ -216,6 +216,12 @@ func (s *Score) applyDeleteEvent(c DeleteEventCommand) (*Score, Patch, []string,
 	if origVoice.Events[evIdx].IsRest() {
 		return s, Patch{}, nil, false, nil
 	}
+	if origVoice.Events[evIdx].IsGrace() {
+		return s.applyDeleteGraceEvent(pIdx, sIdx, mIdx, vIdx, evIdx, origMeasure, origVoice)
+	}
+	if origVoice.Events[evIdx].IsPitched() && origVoice.Events[evIdx].IsTuplet() {
+		return s.applyDeleteTupletNote(pIdx, sIdx, mIdx, vIdx, evIdx, origMeasure, origVoice)
+	}
 
 	next := cloneScoreShallow(s)
 	beforeNextID := next.NextID
@@ -395,7 +401,7 @@ func collectSurvivingNotes(v note.Voice, exclStart, exclEnd measure.Fraction, sk
 	cur := measure.Fraction{Num: 0, Den: 1}
 	for _, ev := range v.Events {
 		evEnd, _ := cur.Add(ev.Duration)
-		if (ev.IsPitched() || ev.Fermata != nil) && ev.EventID != skipID {
+		if (ev.IsPitched() || ev.Fermata != nil || ev.Tuplet != nil) && ev.EventID != skipID {
 			overlaps := hasExcl && cur.Cmp(exclEnd) < 0 && exclStart.Cmp(evEnd) < 0
 			if !overlaps {
 				pinned = append(pinned, note.PinnedSpan{Offset: cur, Event: ev.Clone()})
@@ -410,6 +416,9 @@ func collectSurvivingWithinCapacity(v note.Voice, cap measure.Fraction) []note.P
 	pinned := collectSurvivingNotes(v, measure.Fraction{}, measure.Fraction{}, "")
 	out := make([]note.PinnedSpan, 0, len(pinned))
 	for _, p := range pinned {
+		if p.Event.IsGrace() && p.Offset.Cmp(cap) > 0 {
+			continue
+		}
 		if p.Event.IsRest() {
 			end, _ := p.Offset.Add(p.Event.Duration)
 			if end.Cmp(cap) > 0 {

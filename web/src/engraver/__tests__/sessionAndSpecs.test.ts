@@ -548,6 +548,110 @@ describe("EngraverInputSpec & HitMapCoverageSpec", () => {
     );
     expect(spec.failureReasons(collideSpan).join(" ")).toContain("mo_e1");
   });
+
+  it("validates grace/tuplet invariants end-to-end, rejects SpanTie on grace, and allows all 3 grace-slur shapes", () => {
+    const spec = new EngraverInputSpec();
+    const baseScore = (
+      events: ScoreDTO["parts"][0]["staves"][0]["measures"][0]["voices"][0]["events"],
+      spans: ScoreDTO["spans"] = []
+    ): ScoreDTO => ({
+      schemaVersion: "2.0",
+      nextId: 50,
+      metadata: { title: "Grace & Tuplet", composer: "Test" },
+      measureMap: [
+        {
+          measureId: "m_1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          keySignature: { fifths: 0, mode: "major" },
+        },
+      ],
+      parts: [
+        {
+          partId: "p_1",
+          name: "Clarinet",
+          shortName: "Cl",
+          role: "melody",
+          staves: [{ staffId: "s_1", clef: "treble", measures: [{ measureId: "m_1", voices: [{ voiceId: "v_1", events }] }] }],
+        },
+      ],
+      spans,
+    });
+
+    const events: ScoreDTO["parts"][0]["staves"][0]["measures"][0]["voices"][0]["events"] = [
+      {
+        eventId: "g1",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 16 } },
+      },
+      {
+        eventId: "g2",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "E", alter: 0, octave: 5 },
+        grace: { kind: "appoggiatura", displayDuration: { num: 1, den: 16 } },
+      },
+      { eventId: "n1", kind: "note", duration: { num: 1, den: 4 }, pitch: { step: "C", alter: 0, octave: 5 } },
+      {
+        eventId: "t1",
+        kind: "note",
+        duration: { num: 1, den: 12 },
+        pitch: { step: "D", alter: 0, octave: 5 },
+        tuplet: { groupId: "tup_1", actualNotes: 3, normalNotes: 2, writtenDuration: { num: 1, den: 8 } },
+      },
+      {
+        eventId: "t2",
+        kind: "rest",
+        duration: { num: 1, den: 12 },
+        tuplet: { groupId: "tup_1", actualNotes: 3, normalNotes: 2, writtenDuration: { num: 1, den: 8 } },
+      },
+      {
+        eventId: "t3",
+        kind: "note",
+        duration: { num: 1, den: 12 },
+        pitch: { step: "E", alter: 0, octave: 5 },
+        tuplet: { groupId: "tup_1", actualNotes: 3, normalNotes: 2, writtenDuration: { num: 1, den: 8 } },
+      },
+      { eventId: "r_end", kind: "rest", duration: { num: 1, den: 2 } },
+      {
+        eventId: "g_trail",
+        kind: "note",
+        duration: { num: 0, den: 1 },
+        pitch: { step: "F", alter: 0, octave: 5 },
+        grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+      },
+    ];
+
+    // All 3 grace-slur topologies accepted (grace-to-main, grace-to-grace, main-to-trailing-grace)
+    const validWithSlurs = baseScore(events, [
+      { spanId: "sl_g2m", kind: "slur", staffId: "s_1", voiceSlot: 0, startEventId: "g2", endEventId: "n1" },
+      { spanId: "sl_g2g", kind: "slur", staffId: "s_1", voiceSlot: 0, startEventId: "g1", endEventId: "g2" },
+      { spanId: "sl_m2g", kind: "slur", staffId: "s_1", voiceSlot: 0, startEventId: "t3", endEventId: "g_trail" },
+    ]);
+    expect(spec.failureReasons(validWithSlurs)).toEqual([]);
+
+    // Tie targeting grace event rejected (start or end)
+    const tieFromGrace = baseScore(events, [
+      { spanId: "ti_1", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "g1", endEventId: "n1" },
+    ]);
+    expect(spec.failureReasons(tieFromGrace).join(" ")).toContain("cannot target a grace event");
+
+    const tieToGrace = baseScore(events, [
+      { spanId: "ti_2", kind: "tie", staffId: "s_1", voiceSlot: 0, startEventId: "t3", endEventId: "g_trail" },
+    ]);
+    expect(spec.failureReasons(tieToGrace).join(" ")).toContain("cannot target a grace event");
+
+    // Non-contiguous tuplet groupId rejected end-to-end
+    const nonContig = baseScore([
+      events[3]!,
+      { eventId: "mid", kind: "rest", duration: { num: 3, den: 4 } },
+      events[4]!,
+      events[5]!,
+    ]);
+    expect(spec.failureReasons(nonContig).join(" ")).toContain("Non-contiguous tuplet groupId tup_1");
+  });
 });
 
 describe("EngravingSession State Machine", () => {

@@ -8,6 +8,8 @@ export type {
   EventDTO,
   FermataKind,
   Fraction,
+  GraceKind,
+  GraceMetaDTO,
   HairpinDirection,
   KeySignature,
   LyricDTO,
@@ -27,6 +29,8 @@ export type {
   Tempo,
   TieSpanDTO,
   TimeSignature,
+  TupletMetaDTO,
+  TupletShowNumber,
   VoiceDTO,
   VoiceSlot,
 } from "./score";

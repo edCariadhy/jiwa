@@ -159,6 +159,11 @@ function resolveTieTarget(
       span,
     });
   }
+  if (startEv.grace !== undefined || endEv.grace !== undefined) {
+    throw new EngraverError("ErrInvalidScoreInput", `Tie ${span.spanId} cannot target a grace event`, {
+      span,
+    });
+  }
 
   const { tieMidi, startIdx, endIdx } = resolveTieMidiPair(span, startEv, endEv);
   const startXmlId =

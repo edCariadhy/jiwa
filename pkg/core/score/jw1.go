@@ -74,6 +74,7 @@ func serializeJW1(s *Score) string {
 		}
 	}
 	encodeJW1Expressions(&b, s, evSeqMap)
+	encodeJW1GraceTuplet(&b, s, evSeqMap)
 	for _, sp := range s.Spans {
 		sSeq := staffSeqMap[sp.StaffID]
 		e1 := evSeqMap[sp.StartEventID]
@@ -195,6 +196,14 @@ func parseJW1(raw string) (*Score, error) {
 			})
 		case "E":
 			if err := parseJW1Expression(s, cols, evLocBySeq); err != nil {
+				return nil, err
+			}
+		case "G":
+			if err := parseJW1Grace(s, cols, evLocBySeq); err != nil {
+				return nil, err
+			}
+		case "T":
+			if err := parseJW1Tuplet(s, cols, evLocBySeq); err != nil {
 				return nil, err
 			}
 		case "S":
@@ -350,9 +359,17 @@ func decodeJW1Event(s *Score, tok string) (note.Event, error) {
 			}
 			ps[i] = p
 		}
-		ev, err = note.NewChord(evID, d, ps)
-		if err != nil {
-			return note.Event{}, ToDomainError(err)
+		if d.IsZero() {
+			norm, err := note.NormalizeChordPitches(ps)
+			if err != nil {
+				return note.Event{}, ToDomainError(err)
+			}
+			ev = note.Event{EventID: evID, Kind: note.KindChord, Duration: d, Pitches: norm}
+		} else {
+			ev, err = note.NewChord(evID, d, ps)
+			if err != nil {
+				return note.Event{}, ToDomainError(err)
+			}
 		}
 	default:
 		return note.Event{}, NewDomainError(ErrInvalidScore, "invalid JW1 event token")
