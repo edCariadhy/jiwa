@@ -1,9 +1,15 @@
+// @vitest-environment jsdom
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CustomTimbrePreset, HistoryMeta, ScoreDTO } from "../contracts";
 import { BUILTIN_TIMBRE_PRESETS } from "../playback/core/timbrePresets";
-import { FakePlayback, FakeTimbreStorage } from "./__tests__/fakes";
+import { FakeEngraver, FakeFiles, FakePlayback, FakeScoreCore, FakeTimbreStorage } from "./__tests__/fakes";
+import { ChromeHeaderView } from "./adapters/chromeHeaderView";
+import { CommandPaletteView } from "./adapters/commandPaletteView";
+import { DomFocusAdapter, NativeControlKeyGuard } from "./adapters/domFocusAdapter";
+import { EditorShell } from "./adapters/editorShell";
+import { TimbrePanelView, TimbrePanelViewModel } from "./adapters/timbrePanelView";
 import { CUSTOM_TIMBRES_STORAGE_KEY, TimbreStorageAdapter } from "./adapters/timbreStorageAdapter";
 import { EditorSession, EditorSessionFactory } from "./domain/editorSession";
 import {
@@ -534,5 +540,279 @@ describe("ETD-04: static domain purity guards", () => {
       const src = readFileSync(join(domainDir, entry.name), "utf8");
       expect(src, `localStorage found in ${entry.name}`).not.toMatch(/\blocalStorage\b/);
     }
+  });
+});
+
+describe("TU4-01: TimbrePanelView & TimbrePanelViewModel", () => {
+  it("exposes all 16 data-testid hooks, 14 built-in + custom options, readouts, and always-enabled vowel morph", () => {
+    const dispatch = vi.fn();
+    const view = new TimbrePanelView({ dispatch });
+    document.body.appendChild(view.root);
+
+    const customPreset: CustomTimbrePreset = {
+      id: "warm-rehearsal",
+      name: "Warm Rehearsal",
+      basePresetId: "choir-aah",
+      shape: { warmthPct: 80, brightnessPct: 50 },
+    };
+    const score = makeScoreWithCustom();
+    const session = makeBootedSession(score);
+    session.applyAction({ type: "HydrateStoredCustomTimbres", presets: [customPreset] });
+    session.applyAction({ type: "ToggleTimbrePanel", open: true });
+    view.render(session.snapshot());
+
+    const expectedTestIds = [
+      "timbre-panel",
+      "timbre-close-btn",
+      "timbre-part-select",
+      "timbre-preset-select",
+      "timbre-slider-brightness",
+      "timbre-slider-attack",
+      "timbre-slider-release",
+      "timbre-slider-vibrato-depth",
+      "timbre-slider-warmth",
+      "timbre-slider-vowel-morph",
+      "timbre-reset-btn",
+      "timbre-save-custom-name",
+      "timbre-save-custom-btn",
+      "timbre-delete-custom-btn",
+      "timbre-validation-feedback",
+    ];
+    for (const tid of expectedTestIds) {
+      const el = tid === "timbre-panel" ? view.root : view.root.querySelector(`[data-testid="${tid}"]`);
+      expect(el, `missing data-testid=${tid}`).not.toBeNull();
+    }
+
+    const presetSelect = view.root.querySelector('[data-testid="timbre-preset-select"]') as HTMLSelectElement;
+    expect(presetSelect.querySelectorAll('optgroup[label="Built-In"] option').length).toBe(14);
+    expect(presetSelect.querySelectorAll('optgroup[label="Custom"] option').length).toBe(1);
+    expect(presetSelect.value).toBe("choir-aah");
+
+    const outputs = Array.from(view.root.querySelectorAll("output")).map((o) => o.textContent ?? "");
+    expect(outputs.some((t) => t.endsWith("%"))).toBe(true);
+    expect(outputs.some((t) => t.endsWith(" ms"))).toBe(true);
+    expect(outputs.some((t) => t.endsWith(" ct"))).toBe(true);
+    expect(outputs.some((t) => t.includes("Aah (67%)"))).toBe(true);
+    expect(TimbrePanelViewModel.formatVowelMorph(0)).toBe("Hum (0%)");
+    expect(TimbrePanelViewModel.formatVowelMorph(33)).toBe("Ooh (33%)");
+    expect(TimbrePanelViewModel.formatVowelMorph(67)).toBe("Aah (67%)");
+    expect(TimbrePanelViewModel.formatVowelMorph(100)).toBe("Eeh (100%)");
+
+    // Vowel morph stays enabled even on non-vocal presets
+    const fluteScore = withPartTimbre(score, "p_s", "flute");
+    const fluteSession = makeBootedSession(fluteScore);
+    fluteSession.applyAction({ type: "ToggleTimbrePanel", open: true });
+    view.render(fluteSession.snapshot());
+    const vowelSlider = view.root.querySelector('[data-testid="timbre-slider-vowel-morph"]') as HTMLInputElement;
+    expect(vowelSlider.disabled).toBe(false);
+
+    view.root.remove();
+  });
+
+  it("preserves focus across re-renders, handles Escape, read-only #s= lock, and custom name validation", () => {
+    const dispatch = vi.fn();
+    const view = new TimbrePanelView({ dispatch });
+    document.body.appendChild(view.root);
+
+    const session = makeBootedSession();
+    session.applyAction({ type: "ToggleTimbrePanel", open: true });
+    view.render(session.snapshot());
+
+    const briSlider = view.root.querySelector('[data-testid="timbre-slider-brightness"]') as HTMLInputElement;
+    briSlider.focus();
+    briSlider.value = "85";
+    briSlider.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "UpdatePartTimbreShape",
+      partId: "p_s",
+      patch: { brightnessPct: 85 },
+    });
+
+    // Re-rendering updates in place without dropping focus
+    view.render(session.snapshot());
+    expect(document.activeElement).toBe(briSlider);
+
+    // Invalid custom preset name displays inline feedback with zero dispatch
+    dispatch.mockClear();
+    const nameInput = view.root.querySelector('[data-testid="timbre-save-custom-name"]') as HTMLInputElement;
+    const saveBtn = view.root.querySelector('[data-testid="timbre-save-custom-btn"]') as HTMLButtonElement;
+    const feedback = view.root.querySelector('[data-testid="timbre-validation-feedback"]') as HTMLElement;
+    nameInput.value = "!!!";
+    saveBtn.click();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(feedback.textContent).toBe("Preset name must contain at least one letter or digit.");
+    expect(nameInput.getAttribute("aria-invalid")).toBe("true");
+
+    // Valid name clears input & feedback and dispatches SaveCustomTimbre
+    nameInput.value = "  Warm Choir  ";
+    nameInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "SaveCustomTimbre",
+      partId: "p_s",
+      name: "Warm Choir",
+    });
+    expect(nameInput.value).toBe("");
+    expect(feedback.textContent).toBe("");
+
+    // Escape closes drawer and stops propagation
+    dispatch.mockClear();
+    const escEv = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    nameInput.dispatchEvent(escEv);
+    expect(escEv.defaultPrevented).toBe(true);
+    expect(dispatch).toHaveBeenCalledWith({ type: "CloseTimbrePanel" });
+
+    // Read-only #s= lock disables all mutating controls
+    const lockedSession = makeBootedSession(makeScoreWithCustom(), true);
+    lockedSession.applyAction({ type: "ToggleTimbrePanel", open: true });
+    view.render(lockedSession.snapshot());
+    expect((view.root.querySelector('[data-testid="timbre-preset-select"]') as HTMLSelectElement).disabled).toBe(true);
+    expect((view.root.querySelector('[data-testid="timbre-reset-btn"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((view.root.querySelector('[data-testid="timbre-save-custom-name"]') as HTMLInputElement).disabled).toBe(true);
+    expect((view.root.querySelector('[data-testid="timbre-save-custom-btn"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((view.root.querySelector('[data-testid="timbre-delete-custom-btn"]') as HTMLButtonElement).disabled).toBe(true);
+    expect((view.root.querySelector('[data-testid="timbre-slider-vowel-morph"]') as HTMLInputElement).disabled).toBe(true);
+
+    view.root.remove();
+  });
+});
+
+describe("TU4-02: ChromeHeaderView trigger & CommandPaletteView timbre entries", () => {
+  it("mounts timbre-trigger inside palette group, keeps transport=1 and header<=6, and toggles visibility", () => {
+    const dispatch = vi.fn();
+    const header = new ChromeHeaderView({ dispatch, focusCanvas: vi.fn() });
+    const palette = new CommandPaletteView(dispatch);
+
+    expect(header.root.querySelectorAll(".jiwa-header-control").length).toBeLessThanOrEqual(6);
+    expect(header.root.querySelectorAll('[data-control-group="transport"] button').length).toBe(1);
+    const trigger = header.root.querySelector('[data-control-group="palette"] [data-testid="timbre-trigger"]') as HTMLButtonElement;
+    expect(trigger).not.toBeNull();
+    expect(trigger.hidden).toBe(true);
+
+    const session = makeBootedSession();
+    header.render(session.snapshot());
+    expect(trigger.hidden).toBe(false);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    trigger.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "ToggleTimbrePanel" });
+
+    session.applyAction({ type: "SetPosture", posture: "rehearse" });
+    session.applyAction({ type: "ToggleTimbrePanel", open: true });
+    header.render(session.snapshot());
+    expect(trigger.hidden).toBe(false);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(trigger.getAttribute("aria-pressed")).toBe("true");
+
+    palette.focus();
+    const text = palette.root.textContent ?? "";
+    expect(text).toContain("Toggle Timbre Panel");
+    expect(text).toContain("Reset Active Part Timbre");
+  });
+});
+
+describe("TU4-03: DomFocusAdapter & NativeControlKeyGuard isolation matrix", () => {
+  it("distinguishes text-entry controls from range/select/button controls", () => {
+    const canvas = document.createElement("div");
+    const adapter = new DomFocusAdapter(canvas);
+
+    for (const type of ["", "text", "search", "email", "url", "tel", "password", "number"]) {
+      const input = document.createElement("input");
+      if (type) input.type = type;
+      expect(adapter.isEditingTextInput(input), `input[type=${type}]`).toBe(true);
+    }
+    expect(adapter.isEditingTextInput(document.createElement("textarea"))).toBe(true);
+    expect(NativeControlKeyGuard.isTextEntryDescriptor("DIV", "", true)).toBe(true);
+
+    for (const type of ["range", "checkbox", "radio", "button", "submit", "reset"]) {
+      const input = document.createElement("input");
+      input.type = type;
+      expect(adapter.isEditingTextInput(input), `input[type=${type}]`).toBe(false);
+    }
+    expect(adapter.isEditingTextInput(document.createElement("select"))).toBe(false);
+    expect(adapter.isEditingTextInput(document.createElement("button"))).toBe(false);
+  });
+
+  it("forwards Space & Cmd/Ctrl+Z/Y/K from sliders/selects while keeping native navigation and button Enter", () => {
+    const plain = { ctrlKey: false, metaKey: false, altKey: false };
+    const ctrl = { ctrlKey: true, metaKey: false, altKey: false };
+
+    for (const [tag, type] of [["INPUT", "range"], ["SELECT", ""]] as const) {
+      expect(NativeControlKeyGuard.classifyCanvasTargetKey(tag, type, { key: " ", code: "Space", ...plain })).toBe("forward");
+      expect(NativeControlKeyGuard.classifyCanvasTargetKey(tag, type, { key: "z", code: "KeyZ", ...ctrl })).toBe("forward");
+      expect(NativeControlKeyGuard.classifyCanvasTargetKey(tag, type, { key: "y", code: "KeyY", ...ctrl })).toBe("forward");
+      expect(NativeControlKeyGuard.classifyCanvasTargetKey(tag, type, { key: "k", code: "KeyK", ...ctrl })).toBe("forward");
+      expect(NativeControlKeyGuard.classifyCanvasTargetKey(tag, type, { key: "ArrowRight", code: "ArrowRight", ...plain })).toBe("passthrough");
+      expect(NativeControlKeyGuard.classifyCanvasTargetKey(tag, type, { key: "Home", code: "Home", ...plain })).toBe("passthrough");
+      expect(NativeControlKeyGuard.classifyCanvasTargetKey(tag, type, { key: "End", code: "End", ...plain })).toBe("passthrough");
+      expect(NativeControlKeyGuard.classifyCanvasTargetKey(tag, type, { key: "Enter", code: "Enter", ...plain })).toBe("passthrough");
+      expect(NativeControlKeyGuard.classifyCanvasTargetKey(tag, type, { key: "c", code: "KeyC", ...plain })).toBe("passthrough");
+    }
+
+    expect(NativeControlKeyGuard.classifyCanvasTargetKey("BUTTON", "", { key: "Enter", code: "Enter", ...plain })).toBe("passthrough");
+    expect(NativeControlKeyGuard.classifyCanvasTargetKey("BUTTON", "", { key: " ", code: "Space", ...plain })).toBe("forward");
+  });
+});
+
+describe("TU4-04: EditorShell timbre hydration, persistence, audition & keyboard routing", () => {
+  it("hydrates cleanly without dirtying, persists custom presets, forwards audition timbre, and isolates keys", async () => {
+    const preset: CustomTimbrePreset = { id: "warm-rehearsal", name: "Warm Rehearsal", basePresetId: "choir-aah", shape: { warmthPct: 80 } };
+    const core = new FakeScoreCore();
+    const engraver = new FakeEngraver();
+    const playback = new FakePlayback();
+    const files = new FakeFiles();
+    const storage = new FakeTimbreStorage([preset]);
+
+    const shell = new EditorShell({
+      coreLife: core,
+      coreCmd: core,
+      coreQuery: core,
+      corePersist: core,
+      coreInterop: core,
+      engraver,
+      pbCtrl: playback,
+      pbPlan: playback,
+      pbRehearse: playback,
+      pbAudition: playback,
+      pbObs: playback,
+      pbDispose: playback,
+      files,
+      timbreStorage: storage,
+      config: { initialPreset: "satb-choir" },
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    await shell.mount(container);
+
+    // Non-dirty hydration
+    expect(shell.snapshot().storedCustomTimbres).toEqual([preset]);
+    expect(shell.snapshot().history.isDirty).toBe(false);
+
+    // Open drawer & save a new custom preset -> PersistCustomTimbres runs
+    shell.dispatch({ type: "ToggleTimbrePanel", open: true });
+    core.score = {
+      ...core.score,
+      customTimbres: [{ id: "bright-soprano", name: "Bright Soprano", basePresetId: "choir-aah", shape: { brightnessPct: 88 } }],
+    };
+    shell.dispatch({ type: "SaveCustomTimbre", partId: "p_s", name: "Bright Soprano" });
+    expect(storage.saveCount).toBeGreaterThanOrEqual(1);
+    expect(storage.presets.some((p) => p.id === "bright-soprano")).toBe(true);
+
+    // AuditionChord forwards resolved PartTimbrePlan to playback
+    shell.dispatch({ type: "AddChordInterval", interval: 3 });
+    expect(playback.lastAuditionTimbre).toBeDefined();
+    expect(playback.lastAuditionTimbre?.partId).toBe("p_s");
+
+    // Keyboard isolation: Space inside text input does NOT toggle playback; Space inside slider DOES
+    const nameInput = container.querySelector('[data-testid="timbre-save-custom-name"]') as HTMLInputElement;
+    const slider = container.querySelector('[data-testid="timbre-slider-brightness"]') as HTMLInputElement;
+    nameInput.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }));
+    expect(shell.snapshot().transport).toBe("Stopped");
+
+    slider.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true }));
+    expect(shell.snapshot().transport).toBe("Playing");
+
+    shell.dispose();
+    container.remove();
   });
 });

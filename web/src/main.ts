@@ -3,6 +3,7 @@ import type { EngraverLayoutMode, EnsemblePreset } from "./contracts";
 import { WasmScoreCoreClient } from "./core-client";
 import { BrowserFileAdapter } from "./editor/adapters/browserFileAdapter";
 import { EditorShell, type EditorConfig } from "./editor/adapters/editorShell";
+import { TimbreStorageAdapter } from "./editor/adapters/timbreStorageAdapter";
 import { createVerovioEngraver } from "./engraver";
 import { createWebAudioPlayer } from "./playback";
 
@@ -56,6 +57,7 @@ async function bootstrap(): Promise<void> {
     pbObs: playback,
     pbDispose: playback,
     files: new BrowserFileAdapter(),
+    timbreStorage: new TimbreStorageAdapter(),
     config,
   });
 

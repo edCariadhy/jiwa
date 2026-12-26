@@ -26,6 +26,7 @@ export class ChromeHeaderView {
   private readonly barReadout: HTMLSpanElement;
   private readonly shareBtn: HTMLButtonElement;
   private readonly paletteBtn: HTMLButtonElement;
+  private readonly timbreBtn: HTMLButtonElement;
   private readonly helpBtn: HTMLButtonElement;
   private readonly politeLive: HTMLSpanElement;
   private readonly assertiveLive: HTMLSpanElement;
@@ -117,12 +118,20 @@ export class ChromeHeaderView {
     });
     shareGroup.appendChild(this.shareBtn);
 
-    // 5. Cmd+K
+    // 5. Cmd+K & Timbre Trigger
     const paletteGroup = this.group("palette");
     this.paletteBtn = this.btn("Cmd+K", "Open Command Palette", () => {
       this.cb.dispatch({ type: "OpenFocusScope", scope: "CommandPalette" });
     });
-    paletteGroup.appendChild(this.paletteBtn);
+    this.timbreBtn = this.btn("Timbre", "Playback Timbre", () => {
+      this.cb.dispatch({ type: "ToggleTimbrePanel" });
+    });
+    this.timbreBtn.dataset.testid = "timbre-trigger";
+    this.timbreBtn.setAttribute("aria-controls", "jiwa-timbre-panel");
+    this.timbreBtn.setAttribute("aria-expanded", "false");
+    this.timbreBtn.setAttribute("aria-pressed", "false");
+    this.timbreBtn.hidden = true;
+    paletteGroup.append(this.paletteBtn, this.timbreBtn);
 
     // 6. ?
     const helpGroup = this.group("help");
@@ -168,6 +177,11 @@ export class ChromeHeaderView {
 
     this.playBtn.textContent = snap.transport === "Playing" ? "❚❚ Pause" : "▶ Play";
     this.playBtn.setAttribute("aria-pressed", String(snap.transport === "Playing"));
+
+    this.timbreBtn.hidden = snap.score === null;
+    this.timbreBtn.setAttribute("aria-expanded", String(snap.timbrePanelOpen));
+    this.timbreBtn.setAttribute("aria-pressed", String(snap.timbrePanelOpen));
+    this.timbreBtn.classList.toggle("is-active", snap.timbrePanelOpen);
 
     const mId = snap.activePlayheadFrame?.activeMeasureId ?? snap.cursor.measureId;
     const mIdx = snap.score && mId ? snap.score.measureMap.findIndex((m) => m.measureId === mId) : 0;
