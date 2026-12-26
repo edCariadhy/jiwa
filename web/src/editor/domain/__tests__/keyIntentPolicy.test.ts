@@ -145,4 +145,50 @@ describe("KeyIntentPolicy (4-scope collision-free keymap)", () => {
     expect(KeyIntentPolicy.resolve(key("q", { altKey: true }), ARRANGE_CANVAS)).toBeNull();
     expect(KeyIntentPolicy.resolve(key("3", { code: "Digit3", shiftKey: true, altKey: true }), ARRANGE_CANVAS)).toBeNull();
   });
+
+  it("F-12A/F-12N1: maps collision-free expression shortcuts without clobbering S, T, R, Cmd+S, Cmd+O, or A-G", () => {
+    expect(KeyIntentPolicy.resolve(key("S", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleArticulation",
+      articulation: "staccato",
+    });
+    expect(KeyIntentPolicy.resolve(key("u"), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleArticulation",
+      articulation: "accent",
+    });
+    expect(KeyIntentPolicy.resolve(key("U", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleArticulation",
+      articulation: "marcato",
+    });
+    expect(KeyIntentPolicy.resolve(key("T", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleArticulation",
+      articulation: "tenuto",
+    });
+    expect(KeyIntentPolicy.resolve(key("h"), ARRANGE_CANVAS)).toEqual({ type: "ToggleFermata" });
+    expect(KeyIntentPolicy.resolve(key("H", { shiftKey: true }), ARRANGE_CANVAS)).toBeNull();
+    expect(KeyIntentPolicy.resolve(key("R", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleOrnament",
+      ornament: "trill",
+    });
+    expect(KeyIntentPolicy.resolve(key("o"), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleOrnament",
+      ornament: "turn",
+    });
+    expect(KeyIntentPolicy.resolve(key("O", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "ToggleOrnament",
+      ornament: "mordent",
+    });
+
+    // Preserved bindings
+    expect(KeyIntentPolicy.resolve(key("s"), ARRANGE_CANVAS)).toEqual({ type: "ToggleSlur" });
+    expect(KeyIntentPolicy.resolve(key("t"), ARRANGE_CANVAS)).toEqual({ type: "ToggleTie" });
+    expect(KeyIntentPolicy.resolve(key("r"), ARRANGE_CANVAS)).toEqual({ type: "EnterRest" });
+    expect(KeyIntentPolicy.resolve(key("s", { metaKey: true }), ARRANGE_CANVAS)).toEqual({ type: "SaveJsonRequested" });
+    expect(KeyIntentPolicy.resolve(key("o", { ctrlKey: true }), ARRANGE_CANVAS)).toEqual({ type: "OpenJsonRequested" });
+
+    // Non-Canvas isolation & Rehearse rejection
+    const dslCtx: KeyIntentContext = { ...ARRANGE_CANVAS, focusScope: "MiniDslStrip" };
+    expect(KeyIntentPolicy.resolve(key("h"), dslCtx)).toBeNull();
+    expect(KeyIntentPolicy.resolve(key("u"), dslCtx)).toBeNull();
+    expect(KeyIntentPolicy.resolve(key("h"), REHEARSE_CANVAS)).toMatchObject({ type: "RejectedInRehearse" });
+  });
 });

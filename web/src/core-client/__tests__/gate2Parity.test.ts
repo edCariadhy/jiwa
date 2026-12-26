@@ -9,6 +9,8 @@ import type { Command, DslStripRequest, EnsemblePreset, MusicXMLWarning, ScoreDT
 import type { WasmCallArg, WasmCommandBridge, WasmMethod, WasmRuntimeLoader } from "../types";
 import { WasmScoreCoreClient } from "../wasmClient";
 import { clearGoRuntimeTimeouts, type GoRuntimeTimers } from "../wasmLoader";
+import { ValidatedPlaybackPlan } from "../../playback/core/validatedPlan";
+import type { PlaybackPlan } from "../../contracts/playback";
 
 const WEB_ROOT = path.resolve(__dirname, "../../..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "..");
@@ -486,6 +488,76 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       ],
     };
 
+    // Slice 3 Fixture #6: Articulations, Fermatas (note/chord/rest/clear), Ornaments, BatchCommand & Undo/Redo
+    client.newPreset("single-melody");
+    const eBase = client.getScore();
+    const em0 = eBase.measureMap[0]!.measureId;
+    const es0 = eBase.parts[0]!.staves[0]!.staffId;
+    const ev0 = eBase.parts[0]!.staves[0]!.measures[0]!.voices[0]!.voiceId;
+    expect(
+      client.dispatch({
+        type: "PutEvent",
+        partId: eBase.parts[0]!.partId,
+        staffId: es0,
+        measureId: em0,
+        voiceId: ev0,
+        offset: { num: 0, den: 1 },
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+      }).ok,
+    ).toBe(true);
+    expect(
+      client.dispatch({
+        type: "PutChord",
+        partId: eBase.parts[0]!.partId,
+        staffId: es0,
+        measureId: em0,
+        voiceId: ev0,
+        offset: { num: 1, den: 4 },
+        duration: { num: 1, den: 4 },
+        pitches: [
+          { step: "D", alter: 0, octave: 4 },
+          { step: "F", alter: 0, octave: 4 },
+          { step: "A", alter: 0, octave: 4 },
+        ],
+      }).ok,
+    ).toBe(true);
+    const exprSeedScore = client.getScore();
+    const exprEvents = exprSeedScore.parts[0]!.staves[0]!.measures[0]!.voices[0]!.events;
+    const eNoteId = exprEvents[0]!.eventId;
+    const eChordId = exprEvents[1]!.eventId;
+    const eRestId = exprEvents[2]!.eventId;
+    const exprParityScript: ReplayScript = {
+      initialScore: exprSeedScore,
+      ops: [
+        { op: "dispatch", command: { type: "ToggleArticulation", measureId: em0, voiceId: ev0, eventId: eNoteId, articulation: "staccato" } },
+        { op: "dispatch", command: { type: "ToggleArticulation", measureId: em0, voiceId: ev0, eventId: eNoteId, articulation: "accent" } },
+        { op: "dispatch", command: { type: "ToggleArticulation", measureId: em0, voiceId: ev0, eventId: eChordId, articulation: "marcato" } },
+        { op: "dispatch", command: { type: "ToggleArticulation", measureId: em0, voiceId: ev0, eventId: eChordId, articulation: "tenuto" } },
+        { op: "dispatch", command: { type: "SetFermata", measureId: em0, voiceId: ev0, eventId: eNoteId, fermata: "normal" } },
+        { op: "dispatch", command: { type: "SetFermata", measureId: em0, voiceId: ev0, eventId: eChordId, fermata: "angled" } },
+        { op: "dispatch", command: { type: "SetFermata", measureId: em0, voiceId: ev0, eventId: eRestId, fermata: "square" } },
+        { op: "dispatch", command: { type: "SetFermata", measureId: em0, voiceId: ev0, eventId: eRestId, fermata: null } },
+        { op: "dispatch", command: { type: "ToggleOrnament", measureId: em0, voiceId: ev0, eventId: eNoteId, ornament: "trill" } },
+        { op: "dispatch", command: { type: "ToggleOrnament", measureId: em0, voiceId: ev0, eventId: eChordId, ornament: "turn" } },
+        { op: "dispatch", command: { type: "ToggleOrnament", measureId: em0, voiceId: ev0, eventId: eChordId, ornament: "mordent" } },
+        {
+          op: "dispatch",
+          command: {
+            type: "BatchCommand",
+            label: "Toggle staccato",
+            commands: [
+              { type: "ToggleArticulation", measureId: em0, voiceId: ev0, eventId: eNoteId, articulation: "staccato" },
+              { type: "ToggleArticulation", measureId: em0, voiceId: ev0, eventId: eChordId, articulation: "staccato" },
+            ],
+          },
+        },
+        { op: "undo" },
+        { op: "redo" },
+      ],
+    };
+
     for (const [name, script] of [
       ["Epic 1 C-Major Scale", { initialScore: base, ops: ep1CMajorOps } satisfies ReplayScript],
       ["Epic 2 Fixture #1 (Abide With Me SATB)", abideScript],
@@ -493,6 +565,7 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       ["Epic 2 Fixture #3 (Voicing Transforms & Lint)", voicingLintScript],
       ["Epic 2 Fixture #4 (MusicXML & Rehearsal Link)", musicXmlLinkScript],
       ["Epic 3 Fixture #5 (Chords, 4-Voice & Partial Tie)", chordParityScript],
+      ["Slice 3 Fixture #6 (Articulations, Fermatas & Ornaments)", exprParityScript],
     ] as const) {
       const cliOut = runReplayViaCli(cliBin, script);
       const wasmOut = runReplayViaWasm(client, script);
@@ -648,6 +721,7 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
 
     for (const relPath of [
       "choral/bach-bwv1.6.mxl",
+      "choral/bach-bwv10.7.mxl",
       "chamber/mozart-k155-mvt1.mxl",
       "keyboard-vocal/joplin-maple-leaf-rag.mxl",
       "ensemble/weber-concertino-clarinet.mxl",
@@ -664,11 +738,17 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       for (const w of wasmRes.warnings ?? []) {
         expect(w.code, `${relPath} forbidden warning`).not.toBe("WarnChordTruncated");
         expect(w.code, `${relPath} forbidden warning`).not.toBe("WarnExtraVoiceDropped");
+        if (relPath === "choral/bach-bwv10.7.mxl" || relPath === "ensemble/weber-concertino-clarinet.mxl") {
+          expect(w.element, `${relPath} forbidden expression warning`).not.toMatch(/articulation|fermata|ornament/i);
+        }
       }
       const wasmJson = client.exportJson();
       expect(wasmJson, `${relPath} .jiwa.json parity`).toBe(cliOut.json);
-      expect(core.compilePlayback(JSON.stringify({ humanize: true })), `${relPath} humanized playback parity`).toBe(cliOut.playbackHuman);
-      expect(core.compilePlayback(JSON.stringify({ humanize: false })), `${relPath} clean playback parity`).toBe(cliOut.playbackClean);
+      const wasmPlaybackHuman = core.compilePlayback(JSON.stringify({ humanize: true }));
+      const wasmPlaybackClean = core.compilePlayback(JSON.stringify({ humanize: false }));
+      expect(wasmPlaybackHuman, `${relPath} humanized playback parity`).toBe(cliOut.playbackHuman);
+      expect(wasmPlaybackClean, `${relPath} clean playback parity`).toBe(cliOut.playbackClean);
+      expect(() => ValidatedPlaybackPlan.fromDTO(JSON.parse(wasmPlaybackClean) as PlaybackPlan), `${relPath} ValidatedPlaybackPlan`).not.toThrow();
       expect(core.lint(), `${relPath} lint parity`).toBe(cliOut.lintJson);
       expect(core.exportMusicXml(), `${relPath} exportMusicXml parity`).toBe(cliOut.musicXml);
 

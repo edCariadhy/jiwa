@@ -6,6 +6,7 @@ import { ChordVoicePolicy } from "./chordVoicePolicy";
 import { CursorPosition, getActiveKeySignature, getTimeSignatureAt } from "./cursor";
 import { DurationSelection } from "./durationSelection";
 import type { EditorEffect } from "./effects";
+import { ExpressionPolicy } from "./expressionPolicy";
 import { RehearsalState } from "./rehearsalState";
 import { Selection2D } from "./selection2d";
 import { ShadowRhythmPolicy } from "./shadowRhythm";
@@ -312,6 +313,12 @@ export class EditorSession {
         if (!tieCmd) return this.commit(next, effects);
         next = this.stopIfPaused(next, effects);
         return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: tieCmd }]);
+      }
+      case "ToggleArticulation": case "ToggleFermata": case "ToggleOrnament": {
+        const cmd = score ? ExpressionPolicy.buildCommand(action, score, next.cursor, next.selection, next.lastEnteredEventId) : null;
+        if (!cmd) return this.commit(next, [{ type: "AnnouncePolite", message: ExpressionPolicy.rejectionMessage(action) }]);
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: cmd }]);
       }
       case "SetAccidental": {
         const evId = next.selection?.primaryEventId ?? next.lastEnteredEventId ?? (score ? next.cursor.resolveEventAt(score)?.event.eventId : undefined);

@@ -11,6 +11,7 @@ import { ImportErrorBannerView } from "../importErrorBannerView";
 import { ImportWarningBannerView } from "../importWarningBannerView";
 import { MiniDslStripView } from "../miniDslStripView";
 import { OnCanvasTokenView } from "../onCanvasTokenView";
+import { ShortcutModalView } from "../shortcutModalView";
 
 const HIST: HistoryMeta = { revision: 1, cleanRevision: 1, isDirty: false, canUndo: false, canRedo: false };
 
@@ -233,5 +234,93 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(text).toContain("Remove Active Voice (V2–V4)");
     expect(text).toContain("Switch to Voice 1");
     expect(text).toContain("Switch to Voice 4");
+  });
+
+  it("F-12B/F-12C/F-12N4: exposes all 8 expression palette/shortcut items, renders Micro-HUD badges, and preserves header cap", () => {
+    const dispatch = vi.fn();
+    const header = new ChromeHeaderView({ dispatch, focusCanvas: vi.fn() });
+    expect(header.root.querySelectorAll(".jiwa-header-control").length).toBeLessThanOrEqual(6);
+
+    const palette = new CommandPaletteView(dispatch);
+    palette.focus();
+    const expectedLabels = [
+      "Toggle Staccato",
+      "Toggle Accent",
+      "Toggle Marcato",
+      "Toggle Tenuto",
+      "Toggle Fermata",
+      "Toggle Trill",
+      "Toggle Turn",
+      "Toggle Mordent",
+    ];
+    for (const label of expectedLabels) {
+      expect(palette.root.textContent).toContain(label);
+    }
+    const turnBtn = Array.from(palette.root.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Toggle Turn"),
+    ) as HTMLButtonElement;
+    turnBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "ToggleOrnament", ornament: "turn" });
+
+    const shortcuts = new ShortcutModalView(dispatch);
+    for (const token of ["Shift+S", "Shift+U", "Shift+T", "H", "Shift+R", "Shift+O"]) {
+      expect(shortcuts.root.textContent).toContain(token);
+    }
+
+    const hud = new CursorMicroHudView();
+    const exprScore: ScoreDTO = {
+      ...makeScore(),
+      parts: [
+        {
+          ...makeScore().parts[0]!,
+          staves: [
+            {
+              staffId: "s_s",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m1",
+                  voices: [
+                    {
+                      voiceId: "v_s1",
+                      events: [
+                        {
+                          eventId: "e_expr",
+                          kind: "note",
+                          duration: { num: 1, den: 4 },
+                          pitch: { step: "C", alter: 0, octave: 4 },
+                          articulations: ["staccato", "accent"],
+                          fermata: "normal",
+                          ornaments: ["trill"],
+                        },
+                        { eventId: "e_rest", kind: "rest", duration: { num: 3, den: 4 } },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: exprScore, history: HIST, diagnostics: [] });
+    session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "edit",
+      score: exprScore,
+      history: { ...HIST, revision: 2, isDirty: true },
+      diagnostics: [],
+      createdEventId: "e_expr",
+    });
+    hud.render(session.snapshot());
+    expect(hud.root.textContent).toContain("stacc, acc, fermata, trill");
+
+    // Selecting clean rest clears badges.
+    session.applyAction({ type: "PointerClickEvent", eventId: "e_rest" });
+    hud.render(session.snapshot());
+    expect(hud.root.textContent).not.toContain("stacc");
+    expect(hud.root.textContent).not.toContain("fermata");
   });
 });

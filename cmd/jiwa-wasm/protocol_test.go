@@ -378,3 +378,108 @@ func TestWasmProtocolChordsFourVoicesAndMxlCorpus(t *testing.T) {
 		}
 	}
 }
+
+func TestWasmProtocolExpressionsAndUndoRedo(t *testing.T) {
+	h := NewBridgeHandler()
+	snap := h.session.Snapshot()
+	mID := string(snap.MeasureMap[0].MeasureID)
+	vID := snap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+
+	// Put a note at beat 0 and a chord at beat 1; leave trailing gap rest at beat 2.
+	putNoteRaw := h.Dispatch(`{"type":"PutEvent","measureId":"` + mID + `","voiceId":"` + vID + `","offset":{"num":0,"den":1},"kind":"note","duration":{"num":1,"den":4},"pitch":{"step":"C","alter":0,"octave":4}}`)
+	var putNoteResp DispatchResponse
+	if err := json.Unmarshal([]byte(putNoteRaw), &putNoteResp); err != nil || !putNoteResp.Ok {
+		t.Fatalf("PutEvent note failed: %s (%v)", putNoteRaw, err)
+	}
+	noteID := putNoteResp.CreatedEventID
+
+	putChordRaw := h.Dispatch(`{"type":"PutChord","measureId":"` + mID + `","voiceId":"` + vID + `","offset":{"num":1,"den":4},"duration":{"num":1,"den":4},"pitches":[{"step":"C","alter":0,"octave":4},{"step":"E","alter":0,"octave":4},{"step":"G","alter":0,"octave":4}]}`)
+	var putChordResp DispatchResponse
+	if err := json.Unmarshal([]byte(putChordRaw), &putChordResp); err != nil || !putChordResp.Ok {
+		t.Fatalf("PutChord failed: %s (%v)", putChordRaw, err)
+	}
+	chordID := putChordResp.CreatedEventID
+
+	events := h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].Events
+	if len(events) < 3 || !events[2].IsRest() {
+		t.Fatalf("expected trailing rest at index 2, got %+v", events)
+	}
+	restID := string(events[2].EventID)
+
+	// ToggleArticulation & ToggleOrnament on note and chord.
+	for _, cmd := range []string{
+		`{"type":"ToggleArticulation","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + noteID + `","articulation":"staccato"}`,
+		`{"type":"ToggleOrnament","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + noteID + `","ornament":"trill"}`,
+		`{"type":"SetFermata","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + noteID + `","fermata":"normal"}`,
+		`{"type":"SetFermata","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + chordID + `","fermata":"angled"}`,
+		`{"type":"SetFermata","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + restID + `","fermata":"square"}`,
+	} {
+		raw := h.Dispatch(cmd)
+		var resp DispatchResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil || !resp.Ok {
+			t.Fatalf("expression command failed: %s -> %s (%v)", cmd, raw, err)
+		}
+	}
+
+	evAfter := h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].Events
+	if len(evAfter[0].Articulations) != 1 || evAfter[0].Articulations[0] != "staccato" {
+		t.Fatalf("expected staccato on note, got %+v", evAfter[0].Articulations)
+	}
+	if len(evAfter[0].Ornaments) != 1 || evAfter[0].Ornaments[0] != "trill" {
+		t.Fatalf("expected trill on note, got %+v", evAfter[0].Ornaments)
+	}
+	if evAfter[0].Fermata == nil || *evAfter[0].Fermata != "normal" {
+		t.Fatalf("expected normal fermata on note, got %+v", evAfter[0].Fermata)
+	}
+	if evAfter[1].Fermata == nil || *evAfter[1].Fermata != "angled" {
+		t.Fatalf("expected angled fermata on chord, got %+v", evAfter[1].Fermata)
+	}
+	if evAfter[2].Fermata == nil || *evAfter[2].Fermata != "square" {
+		t.Fatalf("expected square fermata on rest, got %+v", evAfter[2].Fermata)
+	}
+
+	// Clear fermata on rest via null.
+	clearRaw := h.Dispatch(`{"type":"SetFermata","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + restID + `","fermata":null}`)
+	if !strings.Contains(clearRaw, `"ok":true`) {
+		t.Fatalf("SetFermata null clear failed: %s", clearRaw)
+	}
+	if got := h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].Events[2].Fermata; got != nil {
+		t.Fatalf("expected cleared fermata on rest, got %+v", got)
+	}
+
+	// Undo/Redo restores byte-identically.
+	afterClearJSON := h.ExportJSON()
+	undoRaw := h.Undo()
+	if !strings.Contains(undoRaw, `"ok":true`) {
+		t.Fatalf("Undo failed: %s", undoRaw)
+	}
+	if got := h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].Events[2].Fermata; got == nil || *got != "square" {
+		t.Fatalf("expected square fermata restored after Undo, got %+v", got)
+	}
+	redoRaw := h.Redo()
+	if !strings.Contains(redoRaw, `"ok":true`) {
+		t.Fatalf("Redo failed: %s", redoRaw)
+	}
+	if got := h.ExportJSON(); got != afterClearJSON {
+		t.Fatalf("expected byte-identical JSON after Redo")
+	}
+
+	// Rest rejects ToggleArticulation and ToggleOrnament with ErrInvalidTarget without mutating state.
+	beforeRejectJSON := h.ExportJSON()
+	for _, badCmd := range []string{
+		`{"type":"ToggleArticulation","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + restID + `","articulation":"accent"}`,
+		`{"type":"ToggleOrnament","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + restID + `","ornament":"turn"}`,
+	} {
+		raw := h.Dispatch(badCmd)
+		var resp DispatchResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+			t.Fatalf("unmarshal bad expression resp: %v (%s)", err, raw)
+		}
+		if resp.Ok || resp.Error == nil || resp.Error.Code != score.ErrInvalidTarget {
+			t.Fatalf("expected ErrInvalidTarget for %s, got %s", badCmd, raw)
+		}
+		if got := h.ExportJSON(); got != beforeRejectJSON {
+			t.Fatalf("session mutated after rejected rest expression %s", badCmd)
+		}
+	}
+}

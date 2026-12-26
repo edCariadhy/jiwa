@@ -506,4 +506,95 @@ describe("HotSwapReconciler & LookaheadWindowPolicy", () => {
     expect(rec.keepIds.has("v_e4")).toBe(true);
     expect(rec.fadeOutIds).toEqual([]);
   });
+
+  it("F-11B: validates fermata-stretched multi-part plans, staccato gates, and multi-slice diatonic ornaments", () => {
+    // 4/4 at 120 BPM -> base quarter = 0.5s, base bar = 2.0s.
+    // Bar 1: beat 0 (0.5s) normal, beat 1 (0.5s -> 1.0s normal fermata 2x), beat 2 (0.5s), beat 3 (0.5s) => 2.5s wall time, written beat = 1.
+    // Bar 2: beat 0 (0.5s -> staccato 0.25s gate), beat 1 (0.5s -> 8-slice trill sharing e_p1_2_2), beats 2-3 (1.0s) => 2.0s wall time.
+    const measureSpans: MeasureSpan[] = [
+      {
+        measureId: "m_1",
+        measureIndex: 0,
+        measureNumber: 1,
+        startBeat: { num: 0, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: 0,
+        durationSec: 2.5,
+        beatDurationSec: 0.5,
+      },
+      {
+        measureId: "m_2",
+        measureIndex: 1,
+        measureNumber: 2,
+        startBeat: { num: 1, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: 2.5,
+        durationSec: 2.0,
+        beatDurationSec: 0.5,
+      },
+    ];
+
+    const playheadSpans: PlayheadSpan[] = [
+      // Part 1
+      { eventId: "e_p1_1_1", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 4 }, startSec: 0, durationSec: 0.5 },
+      { eventId: "e_p1_1_2", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 1, den: 4 }, durationBeat: { num: 1, den: 4 }, startSec: 0.5, durationSec: 1.0 },
+      { eventId: "e_p1_1_3", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 1, den: 2 }, durationBeat: { num: 1, den: 2 }, startSec: 1.5, durationSec: 1.0 },
+      { eventId: "e_p1_2_1", partId: "p_1", staffId: "s_1", measureId: "m_2", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 4 }, startSec: 2.5, durationSec: 0.5 },
+      { eventId: "e_p1_2_2", partId: "p_1", staffId: "s_1", measureId: "m_2", startBeat: { num: 5, den: 4 }, durationBeat: { num: 1, den: 4 }, startSec: 3.0, durationSec: 0.5 },
+      { eventId: "e_p1_2_3", partId: "p_1", staffId: "s_1", measureId: "m_2", startBeat: { num: 3, den: 2 }, durationBeat: { num: 1, den: 2 }, startSec: 3.5, durationSec: 1.0 },
+      // Part 2 (sustains across fermata on rest/note with identical stretched bar boundary)
+      { eventId: "e_p2_1_1", partId: "p_2", staffId: "s_2", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5 },
+      { eventId: "e_p2_2_1", partId: "p_2", staffId: "s_2", measureId: "m_2", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 2.5, durationSec: 2.0 },
+    ];
+
+    const trillSlices: TimedEvent[] = Array.from({ length: 8 }, (_, idx) => ({
+      eventId: "e_p1_2_2",
+      partId: "p_1",
+      staffId: "s_1",
+      voiceSlot: 0 as const,
+      measureId: "m_2",
+      instrument: "piano" as const,
+      startBeat: { num: 5, den: 4 },
+      durationBeat: { num: 1, den: 32 },
+      startSec: 3.0 + idx * 0.0625,
+      durationSec: 0.0625,
+      timingOffsetUs: 0,
+      midiPitch: idx % 2 === 0 ? 64 : 65,
+      velocity: 80,
+      endVelocity: 80,
+    }));
+
+    const events: TimedEvent[] = (
+      [
+        // Fermata-stretched note (2x hold)
+        { eventId: "e_p1_1_2", partId: "p_1", staffId: "s_1", voiceSlot: 0, measureId: "m_1", instrument: "piano", startBeat: { num: 1, den: 4 }, durationBeat: { num: 1, den: 4 }, startSec: 0.5, durationSec: 1.0, timingOffsetUs: 0, midiPitch: 60, velocity: 82, endVelocity: 82 },
+        { eventId: "e_p2_1_1", partId: "p_2", staffId: "s_2", voiceSlot: 0, measureId: "m_1", instrument: "piano", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 0, durationSec: 2.5, timingOffsetUs: 0, midiPitch: 48, velocity: 78, endVelocity: 78 },
+        // Staccato-shortened gate (durationSec 0.25 < playheadSpan durationSec 0.5)
+        { eventId: "e_p1_2_1", partId: "p_1", staffId: "s_1", voiceSlot: 0, measureId: "m_2", instrument: "piano", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 4 }, startSec: 2.5, durationSec: 0.25, timingOffsetUs: 0, midiPitch: 62, velocity: 90, endVelocity: 90 },
+        { eventId: "e_p2_2_1", partId: "p_2", staffId: "s_2", voiceSlot: 0, measureId: "m_2", instrument: "piano", startBeat: { num: 1, den: 1 }, durationBeat: { num: 1, den: 1 }, startSec: 2.5, durationSec: 2.0, timingOffsetUs: 0, midiPitch: 50, velocity: 78, endVelocity: 78 },
+        ...trillSlices,
+      ] as TimedEvent[]
+    ).sort((a, b) => a.startSec - b.startSec);
+
+    const plan = ValidatedPlaybackPlan.fromDTO({
+      scoreRevision: 13,
+      tempoBpm: 120,
+      totalDurationBeat: { num: 2, den: 1 },
+      totalDurationSec: 4.5,
+      measureSpans,
+      playheadSpans,
+      events,
+    });
+
+    expect(plan.totalDurationSec).toBeCloseTo(4.5, 6);
+    expect(plan.playheadSpans.filter((s) => s.eventId === "e_p1_2_2")).toHaveLength(1);
+    expect(plan.events.filter((e) => e.eventId === "e_p1_2_2")).toHaveLength(8);
+
+    // LookaheadWindowPolicy assigns globally unique voiceIds across all rapid trill slices.
+    const cursor = PlayheadCursor.initial(10000).anchorAt(3.0, 10.0, 10000, 0);
+    const col = DEFAULT_LOOKAHEAD_WINDOW_POLICY.collectDueNotes(plan, cursor, 10.0, 0.5, 4.5);
+    const trillCmds = col.commands.filter((c) => c.eventId === "e_p1_2_2");
+    expect(trillCmds).toHaveLength(8);
+    expect(new Set(trillCmds.map((c) => c.voiceId)).size).toBe(8);
+  });
 });

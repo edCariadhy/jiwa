@@ -186,3 +186,9 @@ export class CanPopChordToneSpec extends BaseSpec<EventDTO | null> {
     return event !== null && event.kind === "chord" && event.pitches.length >= 2;
   }
 }
+
+export class CanApplyPitchedExpressionSpec extends BaseSpec<EventDTO> {
+  public isSatisfiedBy(event: EventDTO): boolean {
+    return event.kind === "note" || event.kind === "chord";
+  }
+}

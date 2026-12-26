@@ -466,4 +466,63 @@ describe("EditorSession Aggregate Root Reducer", () => {
     const cycHint = session.applyAction({ type: "CycleVoiceSlot" });
     expect(cycHint.effects.some((e) => e.type === "AnnouncePolite")).toBe(true);
   });
+
+  it("F-12A/F-13A/B: handles expression commands in NoteEntry, rest fermata, rest rejection, and Rehearse block", () => {
+    const session = EditorSessionFactory.createBooting();
+    const score = makeScore();
+    session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+
+    // Simulate NoteEntry auto-advancing cursor onto trailing event while lastEnteredEventId points to e_s1.
+    session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "edit",
+      score,
+      history: { ...CLEAN_HIST, revision: 2, isDirty: true },
+      diagnostics: [],
+      createdEventId: "e_s1",
+    });
+
+    const stacc = session.applyAction({ type: "ToggleArticulation", articulation: "staccato" });
+    expect(stacc.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "ToggleArticulation", eventId: "e_s1", articulation: "staccato" },
+    });
+
+    const ferm = session.applyAction({ type: "ToggleFermata" });
+    expect(ferm.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "SetFermata", eventId: "e_s1", fermata: "normal" },
+    });
+
+    const trill = session.applyAction({ type: "ToggleOrnament", ornament: "trill" });
+    expect(trill.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "ToggleOrnament", eventId: "e_s1", ornament: "trill" },
+    });
+
+    // Selected rest (Alto e_a1): articulation/ornament reject politely, fermata succeeds.
+    session.applyAction({ type: "PointerClickEvent", eventId: "e_a1" });
+    const badArt = session.applyAction({ type: "ToggleArticulation", articulation: "accent" });
+    expect(badArt.effects.some((e) => e.type === "DispatchCommand")).toBe(false);
+    expect(badArt.effects.some((e) => e.type === "AnnouncePolite")).toBe(true);
+
+    const badOrn = session.applyAction({ type: "ToggleOrnament", ornament: "turn" });
+    expect(badOrn.effects.some((e) => e.type === "DispatchCommand")).toBe(false);
+    expect(badOrn.effects.some((e) => e.type === "AnnouncePolite")).toBe(true);
+
+    const restFerm = session.applyAction({ type: "ToggleFermata" });
+    expect(restFerm.effects.find((e) => e.type === "DispatchCommand")).toMatchObject({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "SetFermata", eventId: "e_a1", fermata: "normal" },
+    });
+
+    // Rehearse posture blocks expression mutations.
+    session.applyAction({ type: "SetPosture", posture: "rehearse" });
+    const blocked = session.applyAction({ type: "ToggleFermata" });
+    expect(blocked.effects.some((e) => e.type === "DispatchCommand")).toBe(false);
+  });
 });

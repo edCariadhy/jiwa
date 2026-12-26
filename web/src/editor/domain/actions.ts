@@ -1,4 +1,5 @@
 import type {
+  ArticulationKind,
   ClefKind,
   Command,
   DomainError,
@@ -6,11 +7,13 @@ import type {
   DynamicLevel,
   EngraverLayoutMode,
   EnsemblePreset,
+  FermataKind,
   Fraction,
   HistoryMeta,
   LintDiagnostic,
   LoopBracket,
   MusicXMLWarning,
+  OrnamentKind,
   PartRole,
   PitchStep,
   PlayheadFrame,
@@ -95,6 +98,9 @@ export type EditorAction =
   | { readonly type: "DeleteSelection" }
   | { readonly type: "ToggleTie" }
   | { readonly type: "ToggleSlur" }
+  | { readonly type: "ToggleArticulation"; readonly articulation: ArticulationKind }
+  | { readonly type: "ToggleFermata"; readonly fermata?: FermataKind }
+  | { readonly type: "ToggleOrnament"; readonly ornament: OrnamentKind }
   | { readonly type: "AddDynamic"; readonly level: DynamicLevel }
   | { readonly type: "AddHairpin"; readonly direction: "cresc" | "dim" }
   | { readonly type: "ApplyVoicing"; readonly kind: VoicingTransformKind }

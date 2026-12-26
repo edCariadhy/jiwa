@@ -1,11 +1,14 @@
 import type {
+  ArticulationKind,
   ClefKind,
   DynamicLevel,
   EnsemblePreset,
+  FermataKind,
   Fraction,
   HairpinDirection,
   KeySignature,
   LyricDTO,
+  OrnamentKind,
   PartRole,
   Pitch,
   PitchStep,
@@ -183,4 +186,25 @@ export type Command =
       readonly duration: Fraction;
       readonly pitches: readonly Pitch[];
       readonly autoTie?: boolean;
+    }
+  | {
+      readonly type: "ToggleArticulation";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly articulation: ArticulationKind;
+    }
+  | {
+      readonly type: "SetFermata";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly fermata: FermataKind | null;
+    }
+  | {
+      readonly type: "ToggleOrnament";
+      readonly measureId: string;
+      readonly voiceId: string;
+      readonly eventId: string;
+      readonly ornament: OrnamentKind;
     };
