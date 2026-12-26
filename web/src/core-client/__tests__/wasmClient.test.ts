@@ -8,9 +8,9 @@ import type {
   RehearsalLinkEncodeResult,
   ScoreDTO,
 } from "../../contracts";
-import type { WasmCommandBridge, WasmMethod, WasmRuntimeLoader } from "../types";
+import type { WasmCallArg, WasmCommandBridge, WasmMethod, WasmRuntimeLoader } from "../types";
 import { WasmScoreCoreClient } from "../wasmClient";
-import { appendVersionQuery } from "../wasmLoader";
+import { appendVersionQuery, clearGoRuntimeTimeouts } from "../wasmLoader";
 
 const baseScore: ScoreDTO = {
   schemaVersion: "2.0",
@@ -54,7 +54,7 @@ const baseScore: ScoreDTO = {
 };
 
 function createMockLoader() {
-  const calls: Array<{ method: WasmMethod; arg?: string }> = [];
+  const calls: Array<{ method: WasmMethod; arg?: WasmCallArg }> = [];
   let ready = true;
 
   const bridge: WasmCommandBridge = {
@@ -62,7 +62,7 @@ function createMockLoader() {
     release: () => {
       ready = false;
     },
-    call: (method: WasmMethod, arg?: string): string => {
+    call: (method: WasmMethod, arg?: WasmCallArg): string => {
       calls.push({ method, arg });
       switch (method) {
         case "newSession":
@@ -90,7 +90,7 @@ function createMockLoader() {
           return JSON.stringify(res);
         }
         case "dispatch": {
-          const parsed = JSON.parse(arg ?? "{}") as Command;
+          const parsed = JSON.parse(typeof arg === "string" ? arg : "{}") as Command;
           if (parsed.type === "PutEvent" && parsed.offset.num === 3) {
             const fail: DispatchResult = {
               ok: false,
@@ -142,7 +142,7 @@ function createMockLoader() {
           return JSON.stringify(okRes);
         }
         case "parseDslAndApply": {
-          if (arg?.includes("g4:3")) {
+          if (typeof arg === "string" && arg.includes("g4:3")) {
             const fail: DispatchResult = {
               ok: false,
               error: { code: "ErrDslSyntax", message: "invalid duration" },
@@ -190,6 +190,20 @@ function createMockLoader() {
           return JSON.stringify(res);
         }
         case "importMusicXml":
+          if (arg instanceof Uint8Array && arg[0] === 0x50 && arg[4] === 0xde) {
+            return JSON.stringify({
+              ok: false,
+              history: { revision: 1, cleanRevision: 0, isDirty: true, canUndo: true, canRedo: false },
+              diagnostics: [],
+              error: { code: "ErrUnsupportedMusicXML", message: "corrupt archive" },
+            });
+          }
+          if (arg instanceof Uint8Array && arg[0] === 0x00) {
+            return JSON.stringify({
+              ok: false,
+              error: { code: "ErrUnsupportedMusicXML", message: "wasm bridge disposed" },
+            });
+          }
           return JSON.stringify({
             ok: true,
             history: { revision: 0, cleanRevision: 0, isDirty: false, canUndo: false, canRedo: false },
@@ -285,10 +299,78 @@ describe("WasmScoreCoreClient", () => {
     expect(disposeSpy).toHaveBeenCalledTimes(1);
   });
 
+  it("forwards Uint8Array untouched on importMusicXml and preserves state on failure", async () => {
+    const { loader, calls } = createMockLoader();
+    const client = new WasmScoreCoreClient(loader);
+    await client.init();
+
+    // Advance revision so we can verify failed imports never wipe history or active score.
+    const edited = client.dispatch({
+      type: "PutEvent",
+      measureId: "m_1",
+      voiceId: "v_7",
+      offset: { num: 0, den: 1 },
+      kind: "note",
+      duration: { num: 1, den: 4 },
+      pitchInput: { step: "C" },
+    });
+    expect(edited.ok).toBe(true);
+    const scoreBefore = client.getScore();
+    const historyBefore = client.getHistoryMeta();
+
+    const payload = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00]);
+    const okRes = client.importMusicXml(payload);
+    expect(okRes.ok).toBe(true);
+    const lastOkArg = calls.at(-1)?.arg;
+    expect(lastOkArg).toBe(payload);
+    expect(lastOkArg).toBeInstanceOf(Uint8Array);
+    expect(Array.from(lastOkArg as Uint8Array)).toEqual([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00]);
+
+    // Restore edited state, then exercise failed import with and without history field.
+    client.dispatch({
+      type: "PutEvent",
+      measureId: "m_1",
+      voiceId: "v_7",
+      offset: { num: 0, den: 1 },
+      kind: "note",
+      duration: { num: 1, den: 4 },
+      pitchInput: { step: "C" },
+    });
+    const corrupt = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xde, 0xad]);
+    const failRes = client.importMusicXml(corrupt);
+    expect(failRes.ok).toBe(false);
+    if (!failRes.ok) {
+      expect(failRes.error.code).toBe("ErrUnsupportedMusicXML");
+    }
+    expect(client.getScore()).toEqual(scoreBefore);
+    expect(client.getHistoryMeta()).toEqual(historyBefore);
+
+    const noHistoryFail = client.importMusicXml(new Uint8Array([0x00]));
+    expect(noHistoryFail.ok).toBe(false);
+    expect(client.getHistoryMeta()).toEqual(historyBefore);
+    expect(client.getScore()).toEqual(scoreBefore);
+  });
+
   it("appends content hash query param for WASM cache busting when non-dev hash is present", () => {
     expect(appendVersionQuery("./jiwa-core.wasm", "a1b2c3d4e5f6")).toBe("./jiwa-core.wasm?v=a1b2c3d4e5f6");
     expect(appendVersionQuery("./jiwa-core.wasm?foo=1", "a1b2c3d4e5f6")).toBe("./jiwa-core.wasm?foo=1&v=a1b2c3d4e5f6");
     expect(appendVersionQuery("./jiwa-core.wasm", "dev")).toBe("./jiwa-core.wasm");
     expect(appendVersionQuery("./jiwa-core.wasm", undefined)).toBe("./jiwa-core.wasm");
+  });
+
+  it("cancels leaked Go runtime timeouts via clearGoRuntimeTimeouts", async () => {
+    let fired = false;
+    const timer = setTimeout(() => {
+      fired = true;
+    }, 10);
+    const goStub = {
+      exited: true,
+      _scheduledTimeouts: new Map([[1, timer]]),
+    };
+    clearGoRuntimeTimeouts(goStub);
+    expect(goStub._scheduledTimeouts.size).toBe(0);
+    clearGoRuntimeTimeouts({});
+    await new Promise<void>((r) => setTimeout(r, 30));
+    expect(fired).toBe(false);
   });
 });

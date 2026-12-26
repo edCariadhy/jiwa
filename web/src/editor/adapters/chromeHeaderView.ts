@@ -56,7 +56,7 @@ export class ChromeHeaderView {
       ["Load Demo: Abide With Me", { type: "LoadDemoRequested" }],
       ["Open .jiwa.json…", { type: "OpenJsonRequested" }],
       ["Save .jiwa.json", { type: "SaveJsonRequested" }],
-      ["Import .musicxml…", { type: "ImportMusicXmlRequested" }],
+      ["Import .musicxml / .mxl…", { type: "ImportMusicXmlRequested" }],
       ["Export .musicxml", { type: "ExportMusicXmlRequested" }],
       ["Print / Paginated View", { type: "SetLayoutMode", layoutMode: "paginated" }],
       ["Continuous Flow View", { type: "SetLayoutMode", layoutMode: "continuous" }],
@@ -69,6 +69,7 @@ export class ChromeHeaderView {
       item.textContent = label;
       if (act.type === "SaveJsonRequested") item.dataset.testid = "save-btn";
       if (act.type === "OpenJsonRequested") item.dataset.testid = "open-btn";
+      if (act.type === "ImportMusicXmlRequested") item.dataset.testid = "import-musicxml-btn";
       item.addEventListener("click", () => {
         this.fileMenu.hidden = true;
         this.cb.dispatch(act);

@@ -108,8 +108,10 @@ export class WasmScoreCoreClient implements ScoreCorePort {
     return this.applyDispatchResponse(raw);
   }
 
-  public importMusicXml(rawXml: string): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] } {
-    const raw = this.requireBridge().call("importMusicXml", rawXMLString(rawXml));
+  public importMusicXml(
+    rawXml: string | Uint8Array,
+  ): DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] } {
+    const raw = this.requireBridge().call("importMusicXml", rawXml);
     return this.applyDispatchResponse(raw) as DispatchResult & { readonly warnings?: readonly MusicXMLWarning[] };
   }
 
@@ -160,7 +162,9 @@ export class WasmScoreCoreClient implements ScoreCorePort {
 
   private applyDispatchResponse(raw: string): DispatchResult {
     const res = JSON.parse(raw) as DispatchResult;
-    this.historyMeta = res.history;
+    if (res.history) {
+      this.historyMeta = res.history;
+    }
     if (res.ok) {
       if (res.fullScore) {
         this.cache.replace(res.fullScore);
@@ -170,8 +174,4 @@ export class WasmScoreCoreClient implements ScoreCorePort {
     }
     return res;
   }
-}
-
-function rawXMLString(s: string): string {
-  return s;
 }

@@ -1,4 +1,4 @@
-import type { WasmCommandBridge, WasmMethod, WasmRuntimeConfig, WasmRuntimeLoader } from "./types";
+import type { WasmCallArg, WasmCommandBridge, WasmMethod, WasmRuntimeConfig, WasmRuntimeLoader } from "./types";
 
 declare const __JIWA_WASM_HASH__: string | undefined;
 declare const __JIWA_WASM_EXEC_HASH__: string | undefined;
@@ -21,7 +21,23 @@ function defaultWasmExecUrl(): string {
   return appendVersionQuery("./wasm_exec.js", hash);
 }
 
-interface GoRuntimeInstance {
+export interface GoRuntimeTimers {
+  readonly exited?: boolean;
+  readonly _scheduledTimeouts?: Map<number, ReturnType<typeof setTimeout>>;
+}
+
+// Clear timers leaked by Go's wasm_exec.js after runtime.wasmExit sets exited=true;
+// otherwise pending scheduleTimeoutEvent callbacks throw "Go program has already exited".
+export function clearGoRuntimeTimeouts(go: GoRuntimeTimers): void {
+  const timeouts = go._scheduledTimeouts;
+  if (!timeouts) return;
+  for (const timer of timeouts.values()) {
+    clearTimeout(timer);
+  }
+  timeouts.clear();
+}
+
+interface GoRuntimeInstance extends GoRuntimeTimers {
   importObject: WebAssembly.Imports;
   run(instance: WebAssembly.Instance): Promise<void>;
 }
@@ -30,7 +46,7 @@ interface GoConstructor {
   new (): GoRuntimeInstance;
 }
 
-type RawGlobalBridge = Record<WasmMethod, (arg?: string) => string>;
+type RawGlobalBridge = Record<WasmMethod, (arg?: WasmCallArg) => string>;
 
 function getGlobalScope(): Record<string, unknown> {
   return globalThis as unknown as Record<string, unknown>;
@@ -44,7 +60,7 @@ class GlobalWasmCommandBridge implements WasmCommandBridge {
     return Boolean(getGlobalScope()["__jiwaCore"]);
   }
 
-  public call(method: WasmMethod, arg?: string): string {
+  public call(method: WasmMethod, arg?: WasmCallArg): string {
     if (this.disposed) {
       throw new Error("WasmCommandBridge has been disposed");
     }
@@ -69,6 +85,7 @@ export class BrowserWasmLoader implements WasmRuntimeLoader {
   private readonly wasmUrl: string;
   private readonly wasmExecUrl: string;
   private bridge: WasmCommandBridge | null = null;
+  private activeGo: GoRuntimeTimers | null = null;
   private loadPromise: Promise<WasmCommandBridge> | null = null;
 
   public constructor(config: WasmRuntimeConfig = {}) {
@@ -93,6 +110,10 @@ export class BrowserWasmLoader implements WasmRuntimeLoader {
       this.bridge.release();
       this.bridge = null;
     }
+    if (this.activeGo?.exited) {
+      clearGoRuntimeTimeouts(this.activeGo);
+      this.activeGo = null;
+    }
   }
 
   private async bootRuntime(): Promise<WasmCommandBridge> {
@@ -103,6 +124,7 @@ export class BrowserWasmLoader implements WasmRuntimeLoader {
     }
 
     const go = new GoCtor();
+    this.activeGo = go;
     const response = await fetch(this.wasmUrl);
     if (!response.ok) {
       throw new Error(`Failed to fetch ${this.wasmUrl}: HTTP ${response.status}`);
@@ -121,7 +143,12 @@ export class BrowserWasmLoader implements WasmRuntimeLoader {
       instantiated = await WebAssembly.instantiate(bytes, go.importObject);
     }
 
-    void go.run(instantiated.instance);
+    void go.run(instantiated.instance).finally(() => {
+      clearGoRuntimeTimeouts(go);
+      if (this.activeGo === go) {
+        this.activeGo = null;
+      }
+    });
     await this.awaitGlobalBridgeReady();
 
     const bridge = new GlobalWasmCommandBridge();

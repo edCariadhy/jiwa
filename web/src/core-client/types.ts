@@ -18,13 +18,15 @@ export type WasmMethod =
   | "markClean"
   | "dispose";
 
+export type WasmCallArg = string | Uint8Array;
+
 export interface WasmRuntimeConfig {
   readonly wasmUrl?: string;
   readonly wasmExecUrl?: string;
 }
 
 export interface WasmCommandBridge {
-  call(method: WasmMethod, arg?: string): string;
+  call(method: WasmMethod, arg?: WasmCallArg): string;
   isReady(): boolean;
   release(): void;
 }

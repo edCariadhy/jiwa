@@ -5,6 +5,9 @@ import { EditorSessionFactory } from "../../domain/editorSession";
 import { ChoralLinterRailView } from "../choralLinterRailView";
 import { ChromeHeaderView } from "../chromeHeaderView";
 import { CommandPaletteView } from "../commandPaletteView";
+import { EmptyPresetView } from "../emptyPresetView";
+import { ImportErrorBannerView } from "../importErrorBannerView";
+import { ImportWarningBannerView } from "../importWarningBannerView";
 import { MiniDslStripView } from "../miniDslStripView";
 import { OnCanvasTokenView } from "../onCanvasTokenView";
 
@@ -97,5 +100,69 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     const palInput = palette.root.querySelector("input")!;
     palInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(dispatch).toHaveBeenCalledWith({ type: "CancelFocusScope" });
+  });
+
+  it("separates fatal error banner from dismissible warning banner and exposes .mxl import selectors (FX-9.1–FX-9.3)", () => {
+    const dispatch = vi.fn();
+    const errBanner = new ImportErrorBannerView(dispatch);
+    const warnBanner = new ImportWarningBannerView(dispatch);
+    const header = new ChromeHeaderView({ dispatch, focusCanvas: vi.fn() });
+    const empty = new EmptyPresetView(dispatch);
+
+    expect(errBanner.root.dataset.testid).toBe("import-error-banner");
+    expect(errBanner.root.getAttribute("role")).toBe("alert");
+    expect(warnBanner.root.dataset.testid).toBe("import-warning-banner");
+    expect(warnBanner.root.getAttribute("role")).toBe("status");
+    expect(warnBanner.root.getAttribute("aria-live")).toBe("polite");
+
+    const session = EditorSessionFactory.createBooting();
+    const score = makeScore();
+    session.applyAction({ type: "BootSucceeded", score, history: HIST, diagnostics: [] });
+
+    // FX-9.1: clean state -> both hidden
+    errBanner.render(session.snapshot());
+    warnBanner.render(session.snapshot());
+    expect(errBanner.root.hidden).toBe(true);
+    expect(warnBanner.root.hidden).toBe(true);
+
+    // FX-9.2: warnings only -> error hidden, warning visible
+    const w1 = { code: "WarnUnclosedSpan" as const, measureNumber: 1, element: "dynamic", message: "Deferred dynamic" };
+    const w2 = { code: "WarnUnclosedSpan" as const, measureNumber: 2, element: "wedge", message: "Unclosed wedge" };
+    session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "load",
+      score,
+      history: HIST,
+      diagnostics: [],
+      warnings: [w1, w2],
+    });
+    errBanner.render(session.snapshot());
+    warnBanner.render(session.snapshot());
+    expect(errBanner.root.hidden).toBe(true);
+    expect(warnBanner.root.hidden).toBe(false);
+    expect(warnBanner.root.textContent).toContain("2");
+    expect(warnBanner.root.textContent).toContain("Deferred dynamic");
+
+    const dismissWarnBtn = warnBanner.root.querySelector('[data-testid="dismiss-warnings-btn"]') as HTMLButtonElement;
+    dismissWarnBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "DismissWarnings" });
+
+    // FX-9.3: fatal error only -> error visible, warning hidden
+    session.applyAction({ type: "DismissWarnings" });
+    session.applyAction({
+      type: "DispatchFailed",
+      error: { code: "ErrUnsupportedMusicXML", message: "Unsupported MusicXML" },
+    });
+    errBanner.render(session.snapshot());
+    warnBanner.render(session.snapshot());
+    expect(errBanner.root.hidden).toBe(false);
+    expect(errBanner.root.textContent).toContain("Unsupported MusicXML");
+    expect(warnBanner.root.hidden).toBe(true);
+
+    // Entry-point copy & testids
+    const menuImportBtn = header.root.querySelector('[data-testid="import-musicxml-btn"]') as HTMLButtonElement;
+    expect(menuImportBtn.textContent).toBe("Import .musicxml / .mxl…");
+    const emptyImportBtn = empty.root.querySelector('[data-testid="empty-import-musicxml-btn"]') as HTMLButtonElement;
+    expect(emptyImportBtn.textContent).toBe("Import .musicxml / .mxl");
   });
 });

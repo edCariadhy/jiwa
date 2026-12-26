@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -194,5 +195,106 @@ func TestWasmProtocolDeleteMeasureUndoRedoOver16Measures(t *testing.T) {
 	redoBar0Raw := h.Redo()
 	if !strings.Contains(redoBar0Raw, `"ok":true`) {
 		t.Fatalf("Redo DeleteMeasure(m0) failed: %s", redoBar0Raw)
+	}
+}
+
+func TestImportPayloadPolicyValidateLength(t *testing.T) {
+	policy := DefaultImportPayloadPolicy()
+	if policy.MinBytes != MinWasmImportBytes || policy.MaxBytes != MaxWasmImportBytes {
+		t.Fatalf("unexpected policy bounds: %+v", policy)
+	}
+	if MinWasmImportBytes != 1 || MaxWasmImportBytes != 32<<20 {
+		t.Fatalf("unexpected constants: min=%d max=%d", MinWasmImportBytes, MaxWasmImportBytes)
+	}
+
+	cases := []struct {
+		name    string
+		size    int
+		wantErr bool
+	}{
+		{name: "zero", size: 0, wantErr: true},
+		{name: "negative", size: -1, wantErr: true},
+		{name: "min bound", size: 1, wantErr: false},
+		{name: "max bound", size: 32 << 20, wantErr: false},
+		{name: "over max", size: (32 << 20) + 1, wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := policy.ValidateLength(tc.size)
+			if !tc.wantErr {
+				if err != nil {
+					t.Fatalf("ValidateLength(%d) unexpected error: %v", tc.size, err)
+				}
+				return
+			}
+			var domErr *score.DomainError
+			if !errors.As(err, &domErr) || domErr.Code != score.ErrUnsupportedMusicXML {
+				t.Fatalf("ValidateLength(%d) want ErrUnsupportedMusicXML, got %v", tc.size, err)
+			}
+		})
+	}
+}
+
+func TestBridgeImportMusicXMLBytesAndRejectImportPreserveSession(t *testing.T) {
+	h := NewBridgeHandler()
+	mID := h.session.Snapshot().MeasureMap[0].MeasureID
+	vID := h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+
+	// Mutate session so history is non-trivial (revision=1, isDirty=true, canUndo=true).
+	dispRaw := h.Dispatch(`{"type":"PutEvent","measureId":"` + string(mID) + `","voiceId":"` + vID + `","offset":{"num":0,"den":1},"kind":"note","duration":{"num":1,"den":4},"pitchInput":{"step":"C"}}`)
+	if !strings.Contains(dispRaw, `"ok":true`) {
+		t.Fatalf("setup Dispatch failed: %s", dispRaw)
+	}
+	beforeJSON := h.ExportJSON()
+	beforeHistory := h.session.HistoryMeta()
+
+	invalidCases := []struct {
+		name string
+		call func() string
+	}{
+		{name: "nil bytes", call: func() string { return h.ImportMusicXMLBytes(nil) }},
+		{name: "empty bytes", call: func() string { return h.ImportMusicXMLBytes([]byte{}) }},
+		{name: "corrupt bytes", call: func() string { return h.ImportMusicXMLBytes([]byte("PK\x03\x04\xff\x00\xfe")) }},
+		{name: "reject import", call: func() string { return h.RejectImport("bad payload type") }},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := tc.call()
+			var resp DispatchResponse
+			if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+				t.Fatalf("unmarshal response: %v (raw=%s)", err, raw)
+			}
+			if resp.Ok || resp.Error == nil || resp.Error.Code != score.ErrUnsupportedMusicXML {
+				t.Fatalf("expected ErrUnsupportedMusicXML, got %s", raw)
+			}
+			if resp.History != beforeHistory {
+				t.Fatalf("expected live history %+v, got %+v", beforeHistory, resp.History)
+			}
+			if resp.Diagnostics == nil {
+				t.Fatalf("expected non-nil diagnostics slice in %s", raw)
+			}
+			if got := h.ExportJSON(); got != beforeJSON {
+				t.Fatalf("active session score mutated after failed import")
+			}
+		})
+	}
+
+	// Valid bytes import succeeds and string ImportMusicXML remains backward-compatible.
+	validXML := h.ExportMusicXML()
+	byteRespRaw := h.ImportMusicXMLBytes([]byte(validXML))
+	var byteResp DispatchResponse
+	if err := json.Unmarshal([]byte(byteRespRaw), &byteResp); err != nil {
+		t.Fatalf("unmarshal ImportMusicXMLBytes success: %v", err)
+	}
+	if !byteResp.Ok || byteResp.FullScore == nil || byteResp.Diagnostics == nil {
+		t.Fatalf("expected ok FullScore from ImportMusicXMLBytes, got %s", byteRespRaw)
+	}
+
+	strRespRaw := h.ImportMusicXML(validXML)
+	var strResp DispatchResponse
+	if err := json.Unmarshal([]byte(strRespRaw), &strResp); err != nil || !strResp.Ok || strResp.FullScore == nil {
+		t.Fatalf("expected ok FullScore from ImportMusicXML string, got %s (%v)", strRespRaw, err)
 	}
 }

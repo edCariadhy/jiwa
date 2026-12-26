@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jiwa/jiwa/pkg/core/dsl"
@@ -45,19 +46,60 @@ type RehearsalDecodeBridgeResponse struct {
 	Error       *score.DomainError        `json:"error,omitempty"`
 }
 
+const (
+	// MinWasmImportBytes is the smallest permitted payload length for importMusicXml.
+	MinWasmImportBytes = 1
+	// MaxWasmImportBytes caps raw import payloads at 32 MiB before Go allocation.
+	MaxWasmImportBytes = 32 << 20
+)
+
+// ImportPayloadPolicy enforces bounded byte lengths at the JS<->WASM import boundary.
+type ImportPayloadPolicy struct {
+	MinBytes int
+	MaxBytes int
+}
+
+// DefaultImportPayloadPolicy returns the canonical 1 B..32 MiB import policy.
+func DefaultImportPayloadPolicy() ImportPayloadPolicy {
+	return ImportPayloadPolicy{
+		MinBytes: MinWasmImportBytes,
+		MaxBytes: MaxWasmImportBytes,
+	}
+}
+
+// ValidateLength rejects payload lengths outside [MinBytes, MaxBytes].
+func (p ImportPayloadPolicy) ValidateLength(n int) error {
+	if n < p.MinBytes || n > p.MaxBytes {
+		return score.NewDomainError(
+			score.ErrUnsupportedMusicXML,
+			fmt.Sprintf("import payload size %d exceeds %d..%d byte limit", n, p.MinBytes, p.MaxBytes),
+		)
+	}
+	return nil
+}
+
+// ValidateBytes validates a Go byte slice length against the policy bounds.
+func (p ImportPayloadPolicy) ValidateBytes(raw []byte) error {
+	return p.ValidateLength(len(raw))
+}
+
 // BridgeHandler encapsulates a single-threaded *session.Session with pure JSON envelope routing.
 type BridgeHandler struct {
-	session  *session.Session
-	compiler playback.DefaultPlaybackCompiler
-	linter   lint.ChoralLinter
-	dsl      dsl.DslParser
-	xml      musicxml.MusicXMLCodec
-	links    score.RehearsalLinkCodec
+	session      *session.Session
+	compiler     playback.DefaultPlaybackCompiler
+	linter       lint.ChoralLinter
+	dsl          dsl.DslParser
+	xml          musicxml.MusicXMLCodec
+	links        score.RehearsalLinkCodec
+	importPolicy ImportPayloadPolicy
 }
 
 // NewBridgeHandler creates a BridgeHandler initialized with the default 4-bar 4/4 score.
 func NewBridgeHandler() *BridgeHandler {
-	return &BridgeHandler{session: session.New()}
+	return &BridgeHandler{
+		session:      session.New(),
+		importPolicy: DefaultImportPayloadPolicy(),
+	}
 }
 
 // NewSession resets the active session and returns the initial Score + HistoryMeta JSON.
@@ -197,9 +239,12 @@ func (h *BridgeHandler) LoadJSON(rawJSON string) string {
 	})
 }
 
-// ImportMusicXML imports MusicXML v1, replaces active score on success, and returns sorted warnings.
-func (h *BridgeHandler) ImportMusicXML(rawXML string) string {
-	res, err := h.xml.Import([]byte(rawXML))
+// ImportMusicXMLBytes imports raw MusicXML/MXL bytes, replaces active score on success, and returns sorted warnings.
+func (h *BridgeHandler) ImportMusicXMLBytes(raw []byte) string {
+	if err := h.importPolicy.ValidateBytes(raw); err != nil {
+		return h.errorResponse(err)
+	}
+	res, err := h.xml.Import(raw)
 	if err != nil {
 		return h.errorResponse(err)
 	}
@@ -215,6 +260,16 @@ func (h *BridgeHandler) ImportMusicXML(rawXML string) string {
 		Diagnostics:        h.nonNilDiagnostics(),
 		Warnings:           res.Warnings,
 	})
+}
+
+// ImportMusicXML imports MusicXML text, delegating to ImportMusicXMLBytes for identical bounds and semantics.
+func (h *BridgeHandler) ImportMusicXML(rawXML string) string {
+	return h.ImportMusicXMLBytes([]byte(rawXML))
+}
+
+// RejectImport returns an ErrUnsupportedMusicXML envelope carrying live session history and diagnostics.
+func (h *BridgeHandler) RejectImport(reason string) string {
+	return h.errorResponse(score.NewDomainError(score.ErrUnsupportedMusicXML, reason))
 }
 
 // ExportMusicXML exports the active score as MusicXML v1 <score-partwise>.

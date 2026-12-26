@@ -11,6 +11,15 @@ import { Rational } from "../../../contracts";
 import { ChordStackSession } from "../chordStack";
 import { CursorPosition } from "../cursor";
 import { DurationSelection } from "../durationSelection";
+import {
+  ImportFileDescriptor,
+  ImportFilePolicy,
+  ImportFileRejectedError,
+  JIWA_JSON_FILE_ACCEPT,
+  MAX_MXL_IMPORT_BYTES,
+  MAX_TEXT_IMPORT_BYTES,
+  MUSICXML_FILE_ACCEPT,
+} from "../importFilePolicy";
 import type {
   CommandDispatcherPort,
   PlaybackControlPort,
@@ -31,6 +40,7 @@ import {
   IsArrangeOnlyOverlayVisibleSpec,
   IsGhostEndAppendSpec,
   IsValidCustomMeterSpec,
+  IsValidImportFileSpec,
   RequiresDirtyDiscardConfirmSpec,
   RequiresStopBeforeEditSpec,
 } from "../specifications";
@@ -449,5 +459,69 @@ describe("editor-ui pure multistaff value objects & specifications", () => {
         .filter((l) => /^[a-zA-Z_]\w*\s*\(/.test(l));
       expect(methodLines.length, `ISP violation in ${block.slice(0, 40)}`).toBeLessThanOrEqual(4);
     }
+  });
+
+  it("validates ImportFileDescriptor, ImportFilePolicy, and IsValidImportFileSpec boundaries (FX-8.1)", () => {
+    expect(MAX_MXL_IMPORT_BYTES).toBe(16 * 1024 * 1024);
+    expect(MAX_TEXT_IMPORT_BYTES).toBe(32 * 1024 * 1024);
+    expect(MUSICXML_FILE_ACCEPT).toContain(".mxl");
+    expect(MUSICXML_FILE_ACCEPT).toContain(".musicxml");
+    expect(MUSICXML_FILE_ACCEPT).toContain(".xml");
+    expect(JIWA_JSON_FILE_ACCEPT).toBe(".json,.jiwa.json");
+
+    const spec = new IsValidImportFileSpec();
+
+    // Case-insensitive .MXL classification and 16 MiB exact boundary
+    const mxlExact = ImportFileDescriptor.fromMetadata({ name: "MOZART.MXL", size: MAX_MXL_IMPORT_BYTES });
+    expect(mxlExact.kind()).toBe("mxl");
+    expect(mxlExact.maxBytes()).toBe(MAX_MXL_IMPORT_BYTES);
+    expect(mxlExact.isEmpty()).toBe(false);
+    expect(mxlExact.exceedsLimit()).toBe(false);
+    expect(mxlExact.toRejectionError()).toBeNull();
+    expect(spec.isSatisfiedBy({ name: "MOZART.MXL", size: MAX_MXL_IMPORT_BYTES })).toBe(true);
+
+    const mxlOver = ImportFilePolicy.validateMetadata({ name: "big.mxl", size: MAX_MXL_IMPORT_BYTES + 1 });
+    expect(mxlOver.ok).toBe(false);
+    if (!mxlOver.ok) {
+      expect(mxlOver.error.code).toBe("ErrUnsupportedMusicXML");
+      expect(mxlOver.error.message).toContain("16 MiB");
+    }
+    expect(spec.isSatisfiedBy({ name: "big.mxl", size: MAX_MXL_IMPORT_BYTES + 1 })).toBe(false);
+
+    // .musicxml, .xml, .json, and unknown 32 MiB boundaries
+    expect(ImportFileDescriptor.fromMetadata({ name: "a.MUSICXML", size: 10 }).kind()).toBe("musicxml");
+    expect(ImportFileDescriptor.fromMetadata({ name: "a.xml", size: 10 }).kind()).toBe("musicxml");
+    expect(ImportFileDescriptor.fromMetadata({ name: "a.jiwa.json", size: 10 }).kind()).toBe("json");
+    expect(ImportFileDescriptor.fromMetadata({ name: "a.bin", size: 10 }).kind()).toBe("unknown");
+
+    expect(spec.isSatisfiedBy({ name: "a.musicxml", size: MAX_TEXT_IMPORT_BYTES })).toBe(true);
+    expect(spec.isSatisfiedBy({ name: "a.musicxml", size: MAX_TEXT_IMPORT_BYTES + 1 })).toBe(false);
+    expect(spec.isSatisfiedBy({ name: "a.xml", size: MAX_TEXT_IMPORT_BYTES })).toBe(true);
+    expect(spec.isSatisfiedBy({ name: "a.xml", size: MAX_TEXT_IMPORT_BYTES + 1 })).toBe(false);
+    expect(spec.isSatisfiedBy({ name: "a.jiwa.json", size: MAX_TEXT_IMPORT_BYTES })).toBe(true);
+    expect(spec.isSatisfiedBy({ name: "a.jiwa.json", size: MAX_TEXT_IMPORT_BYTES + 1 })).toBe(false);
+
+    // 0 B, negative, NaN, Infinity
+    const empty = ImportFilePolicy.validateMetadata({ name: "empty.mxl", size: 0 });
+    expect(empty.ok).toBe(false);
+    if (!empty.ok) {
+      expect(empty.error.code).toBe("ErrUnsupportedMusicXML");
+      expect(empty.error.message).toBe("Cannot import empty file.");
+    }
+    expect(spec.isSatisfiedBy({ name: "neg.mxl", size: -1 })).toBe(false);
+    expect(spec.isSatisfiedBy({ name: "nan.mxl", size: Number.NaN })).toBe(false);
+    expect(spec.isSatisfiedBy({ name: "inf.mxl", size: Number.POSITIVE_INFINITY })).toBe(false);
+
+    // toDomainError normalization
+    const rejected = new ImportFileRejectedError({ code: "ErrUnsupportedMusicXML", message: "Too big" });
+    expect(ImportFilePolicy.toDomainError(rejected)).toEqual({ code: "ErrUnsupportedMusicXML", message: "Too big" });
+    expect(ImportFilePolicy.toDomainError(new Error("boom"), "ErrInvalidScore")).toEqual({
+      code: "ErrInvalidScore",
+      message: "boom",
+    });
+    expect(ImportFilePolicy.toDomainError("weird", "ErrUnsupportedMusicXML")).toEqual({
+      code: "ErrUnsupportedMusicXML",
+      message: "weird",
+    });
   });
 });

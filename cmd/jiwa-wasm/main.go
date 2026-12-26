@@ -3,12 +3,48 @@
 package main
 
 import (
+	"fmt"
 	"sync"
 	"syscall/js"
+
+	"github.com/jiwa/jiwa/pkg/core/score"
 )
+
+func extractImportBytes(arg, uint8ArrayCtor, objectCtor js.Value, policy ImportPayloadPolicy) ([]byte, error) {
+	if arg.Type() == js.TypeObject && !arg.IsNull() && arg.InstanceOf(uint8ArrayCtor) {
+		byteLen := arg.Get("byteLength").Int()
+		if err := policy.ValidateLength(byteLen); err != nil {
+			return nil, err
+		}
+		buf := make([]byte, byteLen)
+		if copied := js.CopyBytesToGo(buf, arg); copied != byteLen {
+			return nil, score.NewDomainError(
+				score.ErrUnsupportedMusicXML,
+				fmt.Sprintf("short Uint8Array copy: got %d of %d bytes", copied, byteLen),
+			)
+		}
+		return buf, nil
+	}
+	if arg.Type() == js.TypeString {
+		// Box string via Object(arg) because syscall/js panics on Value.Length/Value.Get for primitive strings.
+		// This reads UTF-16 length in O(1) under strict CSP before calling arg.String() to copy bytes into Go.
+		strLen := objectCtor.Invoke(arg).Get("length").Int()
+		if err := policy.ValidateLength(strLen); err != nil {
+			return nil, err
+		}
+		raw := []byte(arg.String())
+		if err := policy.ValidateBytes(raw); err != nil {
+			return nil, err
+		}
+		return raw, nil
+	}
+	return nil, score.NewDomainError(score.ErrUnsupportedMusicXML, "importMusicXml expects string or Uint8Array")
+}
 
 func main() {
 	handler := NewBridgeHandler()
+	uint8ArrayCtor := js.Global().Get("Uint8Array")
+	objectCtor := js.Global().Get("Object")
 	var funcs []js.Func
 	var disposeOnce sync.Once
 	done := make(chan struct{})
@@ -87,10 +123,17 @@ func main() {
 		return handler.LoadJSON(args[0].String())
 	})
 	register(bridge, "importMusicXml", func(_ js.Value, args []js.Value) any {
-		if handler == nil || len(args) < 1 {
-			return `{"ok":false,"error":{"code":"ErrUnsupportedMusicXML","message":"missing xml argument"}}`
+		if handler == nil {
+			return `{"ok":false,"error":{"code":"ErrUnsupportedMusicXML","message":"wasm bridge disposed"}}`
 		}
-		return handler.ImportMusicXML(args[0].String())
+		if len(args) < 1 {
+			return handler.RejectImport("missing musicxml payload")
+		}
+		raw, err := extractImportBytes(args[0], uint8ArrayCtor, objectCtor, handler.importPolicy)
+		if err != nil {
+			return handler.RejectImport(err.Error())
+		}
+		return handler.ImportMusicXMLBytes(raw)
 	})
 	register(bridge, "exportMusicXml", func(_ js.Value, _ []js.Value) any {
 		if handler == nil {

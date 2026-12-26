@@ -9,6 +9,7 @@ import type {
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { EditorSession, EditorSessionFactory } from "../domain/editorSession";
 import type { EditorEffect } from "../domain/effects";
+import { ImportFilePolicy, JIWA_JSON_FILE_ACCEPT, MUSICXML_FILE_ACCEPT } from "../domain/importFilePolicy";
 import { KeyIntentPolicy } from "../domain/keyIntentPolicy";
 import { OverlayProjector, PlayheadInterpolationStrategy } from "../domain/overlayProjector";
 import type {
@@ -35,6 +36,7 @@ import { CursorMicroHudView } from "./cursorMicroHudView";
 import { DomFocusAdapter } from "./domFocusAdapter";
 import { EmptyPresetView } from "./emptyPresetView";
 import { ImportErrorBannerView } from "./importErrorBannerView";
+import { ImportWarningBannerView } from "./importWarningBannerView";
 import { MiniDslStripView } from "./miniDslStripView";
 import { RehearseDockView } from "./rehearseDockView";
 import { SheetViewport } from "./sheetViewport";
@@ -100,6 +102,7 @@ export class EditorShell {
 
   private header!: ChromeHeaderView;
   private banner!: ImportErrorBannerView;
+  private warningBanner!: ImportWarningBannerView;
   private tokenView!: import("./onCanvasTokenView").OnCanvasTokenView;
   private emptyView!: EmptyPresetView;
   private viewport!: SheetViewport;
@@ -144,6 +147,7 @@ export class EditorShell {
     const { OnCanvasTokenView } = await import("./onCanvasTokenView");
     this.header = new ChromeHeaderView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
     this.banner = new ImportErrorBannerView(dispatch);
+    this.warningBanner = new ImportWarningBannerView(dispatch);
     this.tokenView = new OnCanvasTokenView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
     this.emptyView = new EmptyPresetView(dispatch);
     this.linterRail = new ChoralLinterRailView();
@@ -169,6 +173,7 @@ export class EditorShell {
     app.append(
       this.header.root,
       this.banner.root,
+      this.warningBanner.root,
       main,
       this.microHud.root,
       this.dslStrip.root,
@@ -383,23 +388,12 @@ export class EditorShell {
         case "PickAndLoadJson":
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
           this.deps.pbCtrl.stop();
-          void this.deps.files.pickTextFile(".json,.jiwa.json").then((f) => {
-            if (f) {
-              this.recordCoreCall();
-              this.handleCoreResult("load", this.deps.corePersist.loadJson(f.content));
-            }
-          });
+          void this.handlePickedJson();
           break;
         case "PickAndImportMusicXml":
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
           this.deps.pbCtrl.stop();
-          void this.deps.files.pickTextFile(".musicxml,.xml").then((f) => {
-            if (f) {
-              this.recordCoreCall();
-              const res = this.deps.coreInterop.importMusicXml(f.content);
-              this.handleCoreResult("load", res, res.warnings);
-            }
-          });
+          void this.handlePickedMusicXml();
           break;
         case "EncodeAndCopyRehearsalLink": {
           this.recordCoreCall();
@@ -510,6 +504,38 @@ export class EditorShell {
     }
   }
 
+  private async handlePickedJson(): Promise<void> {
+    try {
+      const f = await this.deps.files.pickBinaryFile(JIWA_JSON_FILE_ACCEPT);
+      if (!f || this.disposed) return;
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(f.bytes);
+      this.recordCoreCall();
+      this.handleCoreResult("load", this.deps.corePersist.loadJson(content));
+    } catch (err: unknown) {
+      this.dispatchFileError(err, "ErrInvalidScore");
+    }
+  }
+
+  private async handlePickedMusicXml(): Promise<void> {
+    try {
+      const f = await this.deps.files.pickBinaryFile(MUSICXML_FILE_ACCEPT);
+      if (!f || this.disposed) return;
+      this.recordCoreCall();
+      const res = this.deps.coreInterop.importMusicXml(f.bytes);
+      this.handleCoreResult("load", res, res.warnings);
+    } catch (err: unknown) {
+      this.dispatchFileError(err, "ErrUnsupportedMusicXML");
+    }
+  }
+
+  private dispatchFileError(err: unknown, fallbackCode: "ErrInvalidScore" | "ErrUnsupportedMusicXML"): void {
+    if (this.disposed) return;
+    this.dispatch({
+      type: "DispatchFailed",
+      error: ImportFilePolicy.toDomainError(err, fallbackCode),
+    });
+  }
+
   private handleCoreResult(
     origin: "edit" | "chord-stack" | "dsl" | "preset" | "load",
     res: ReturnType<ScoreCorePort["dispatch"]>,
@@ -558,11 +584,18 @@ export class EditorShell {
     if (this.activeInSpotlight) this.metrics.verovioRendersOnSpotlight += 1;
     const vw = this.config.viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 1200);
     const scale = this.config.scale ?? (vw <= 767 ? 32 : 40);
-    const rendered = this.deps.engraver.render(snap.score, {
-      pageWidthPx: this.config.pageWidthPx ?? Math.min(1000, vw - 48),
-      scale,
-      layoutMode,
-    });
+    let rendered: RenderedScore;
+    try {
+      rendered = this.deps.engraver.render(snap.score, {
+        pageWidthPx: this.config.pageWidthPx ?? Math.min(1000, vw - 48),
+        scale,
+        layoutMode,
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.dispatch({ type: "DispatchFailed", error: { code: "ErrInvalidScore", message } });
+      return;
+    }
     this.rendered = rendered;
     this.metrics.lastRenderDurationMs = rendered.renderDurationMs;
     this.viewport.mountPages(rendered);
@@ -576,6 +609,7 @@ export class EditorShell {
   private renderViews(snap: EditorSnapshot): void {
     this.header.render(snap);
     this.banner.render(snap);
+    this.warningBanner.render(snap);
     this.tokenView.render(snap);
     this.emptyView.render(snap);
     this.linterRail.render(snap);

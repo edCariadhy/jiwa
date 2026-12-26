@@ -5,9 +5,10 @@ import path from "node:path";
 import vm from "node:vm";
 import { gzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Command, DslStripRequest, EnsemblePreset, ScoreDTO } from "../../contracts";
-import type { WasmCommandBridge, WasmMethod, WasmRuntimeLoader } from "../types";
+import type { Command, DslStripRequest, EnsemblePreset, MusicXMLWarning, ScoreDTO } from "../../contracts";
+import type { WasmCallArg, WasmCommandBridge, WasmMethod, WasmRuntimeLoader } from "../types";
 import { WasmScoreCoreClient } from "../wasmClient";
+import { clearGoRuntimeTimeouts, type GoRuntimeTimers } from "../wasmLoader";
 
 const WEB_ROOT = path.resolve(__dirname, "../../..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "..");
@@ -15,6 +16,8 @@ const WASM_PATH = path.join(WEB_ROOT, "public", "jiwa-core.wasm");
 const WASM_EXEC_PATH = path.join(WEB_ROOT, "public", "wasm_exec.js");
 const EP1_FIXTURES_DIR = path.join(REPO_ROOT, "docs", "epics", "single-score-mvp", "fixtures");
 const EP2_FIXTURES_DIR = path.join(REPO_ROOT, "docs", "epics", "satb-choir", "fixtures");
+const CORPUS_DIR = path.join(REPO_ROOT, "testdata", "corpus");
+const MAX_WASM_IMPORT_BYTES = 32 * 1024 * 1024;
 
 interface ReplayOp {
   op: "dispatch" | "dsl" | "preset" | "undo" | "redo";
@@ -40,10 +43,11 @@ async function bootRealWasmClient(): Promise<{
   client: WasmScoreCoreClient;
   bootMs: number;
   exitPromise: Promise<void>;
+  pendingTimeouts(): number;
 }> {
   loadWasmExec();
   const g = globalThis as Record<string, unknown>;
-  const GoCtor = g["Go"] as new () => {
+  const GoCtor = g["Go"] as new () => GoRuntimeTimers & {
     importObject: WebAssembly.Imports;
     run(inst: WebAssembly.Instance): Promise<void>;
   };
@@ -52,7 +56,9 @@ async function bootRealWasmClient(): Promise<{
   const t0 = performance.now();
   const go = new GoCtor();
   const { instance } = await WebAssembly.instantiate(wasmBytes, go.importObject);
-  const exitPromise = go.run(instance);
+  const exitPromise = go.run(instance).finally(() => {
+    clearGoRuntimeTimeouts(go);
+  });
 
   while (!g["__jiwaCore"]) {
     await new Promise<void>((r) => setTimeout(r, 1));
@@ -64,27 +70,34 @@ async function bootRealWasmClient(): Promise<{
       let alive = true;
       return {
         isReady: () => alive && Boolean(g["__jiwaCore"]),
-        call(method: WasmMethod, arg?: string): string {
-          const raw = g["__jiwaCore"] as Record<WasmMethod, (a?: string) => string>;
+        call(method: WasmMethod, arg?: WasmCallArg): string {
+          const raw = g["__jiwaCore"] as Record<WasmMethod, (a?: WasmCallArg) => string>;
           return raw[method](arg);
         },
         release() {
           if (!alive) return;
-          const raw = g["__jiwaCore"] as Record<WasmMethod, (a?: string) => string> | undefined;
+          const raw = g["__jiwaCore"] as Record<WasmMethod, (a?: WasmCallArg) => string> | undefined;
           raw?.dispose();
+          if (go.exited) clearGoRuntimeTimeouts(go);
           alive = false;
         },
       };
     },
     dispose() {
-      const raw = g["__jiwaCore"] as Record<WasmMethod, (a?: string) => string> | undefined;
+      const raw = g["__jiwaCore"] as Record<WasmMethod, (a?: WasmCallArg) => string> | undefined;
       raw?.dispose();
+      if (go.exited) clearGoRuntimeTimeouts(go);
     },
   };
 
   const client = new WasmScoreCoreClient(loader);
   await client.init();
-  return { client, bootMs, exitPromise };
+  return {
+    client,
+    bootMs,
+    exitPromise,
+    pendingTimeouts: () => go._scheduledTimeouts?.size ?? 0,
+  };
 }
 
 function runReplayViaWasm(
@@ -141,6 +154,47 @@ function runReplayViaWasm(
     lintJson: core.lint(),
     musicXml: core.exportMusicXml(),
     rehearsalHash: (JSON.parse(core.encodeRehearsalLink(JSON.stringify({ mode: "rehearse", focus: "all" }))) as { hash: string }).hash,
+  };
+}
+
+const CLI_MAX_BUFFER = 64 * 1024 * 1024;
+
+function runEncodeLinkViaCli(cliBin: string, json: string): { ok: true; hash: string } | { ok: false; code: string; message: string } {
+  try {
+    const out = execFileSync(cliBin, ["encode-link", "--focus=all", "-"], {
+      input: json,
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "pipe"],
+      maxBuffer: CLI_MAX_BUFFER,
+    });
+    const parsed = JSON.parse(out) as { ok: true; hash: string };
+    return { ok: true, hash: parsed.hash };
+  } catch (err) {
+    const stderr = (err as { stderr?: string | Buffer }).stderr?.toString() ?? "";
+    const parsed = JSON.parse(stderr) as { code: string; message: string };
+    return { ok: false, code: parsed.code, message: parsed.message };
+  }
+}
+
+function runMxlImportViaCli(cliBin: string, mxlPath: string) {
+  const importOut = execFileSync(cliBin, ["import-xml", mxlPath], { encoding: "utf8", maxBuffer: CLI_MAX_BUFFER });
+  const importRes = JSON.parse(importOut) as { ok: boolean; score: ScoreDTO; warnings?: MusicXMLWarning[] };
+  expect(importRes.ok).toBe(true);
+  const script: ReplayScript = { initialScore: importRes.score, ops: [] };
+  const json = execFileSync(cliBin, ["replay", "-"], { input: JSON.stringify(script), encoding: "utf8", maxBuffer: CLI_MAX_BUFFER });
+  const playbackHuman = execFileSync(cliBin, ["compile-playback", "-"], { input: json, encoding: "utf8", maxBuffer: CLI_MAX_BUFFER }).replace(/\n$/, "");
+  const playbackClean = execFileSync(cliBin, ["compile-playback", "--no-humanize", "-"], { input: json, encoding: "utf8", maxBuffer: CLI_MAX_BUFFER }).replace(/\n$/, "");
+  const lintJson = execFileSync(cliBin, ["lint", "-"], { input: json, encoding: "utf8", maxBuffer: CLI_MAX_BUFFER }).replace(/\n$/, "");
+  const musicXml = execFileSync(cliBin, ["export-xml", "-"], { input: json, encoding: "utf8", maxBuffer: CLI_MAX_BUFFER });
+  const linkOutcome = runEncodeLinkViaCli(cliBin, json);
+  return {
+    warnings: importRes.warnings ?? [],
+    json,
+    playbackHuman,
+    playbackClean,
+    lintJson,
+    musicXml,
+    linkOutcome,
   };
 }
 
@@ -421,5 +475,152 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
 
     client.dispose();
     await exitPromise;
+  });
+
+  it("5. AC-6 binary Uint8Array, string compat, OOM guards, invalid JS args & non-poisoning recovery", async () => {
+    const { client, exitPromise, pendingTimeouts } = await bootRealWasmClient();
+    const rawBridge = (globalThis as Record<string, unknown>)["__jiwaCore"] as {
+      importMusicXml(arg?: unknown): string;
+    };
+
+    // FX-6.1: Valid Uint8Array .mxl import
+    const bachBytes = new Uint8Array(readFileSync(path.join(CORPUS_DIR, "choral", "bach-bwv1.6.mxl")));
+    expect(bachBytes.byteLength).toBe(7187);
+    const bachRes = client.importMusicXml(bachBytes);
+    expect(bachRes.ok).toBe(true);
+    expect(client.getScore().parts.length).toBeGreaterThanOrEqual(4);
+    const bachJson = client.exportJson();
+
+    // FX-6.2: Backward-compatible minimal MusicXML string import
+    const minimalXml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Melody</part-name></score-part></part-list>
+  <part id="P1"><measure number="1">
+    <attributes><divisions>1</divisions><key><fifths>0</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef></attributes>
+    <note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><type>whole</type></note>
+  </measure></part>
+</score-partwise>`;
+    const strRes = client.importMusicXml(minimalXml);
+    expect(strRes.ok).toBe(true);
+    expect(client.getScore().parts).toHaveLength(1);
+    expect(client.getScore().measureMap).toHaveLength(1);
+    const firstEv = client.getScore().parts[0]!.staves[0]!.measures[0]!.voices[0]!.events[0]!;
+    expect(firstEv.kind).toBe("note");
+    if (firstEv.kind === "note") {
+      expect(firstEv.pitch).toEqual({ step: "C", alter: 0, octave: 4 });
+    }
+
+    // Snapshot active score & history to prove all subsequent rejections preserve session state.
+    const edited = client.dispatch({
+      type: "SetMetadata",
+      title: "Sentinel",
+    });
+    expect(edited.ok).toBe(true);
+    const sentinelJson = client.exportJson();
+    const sentinelHistory = client.getHistoryMeta();
+
+    // FX-6.3: Empty Uint8Array(0)
+    const emptyRes = client.importMusicXml(new Uint8Array(0));
+    expect(emptyRes.ok).toBe(false);
+    if (!emptyRes.ok) {
+      expect(emptyRes.error.code).toBe("ErrUnsupportedMusicXML");
+      expect(emptyRes.history).toEqual(sentinelHistory);
+    }
+
+    // FX-6.4: Oversized Uint8Array (> 32 MiB)
+    const oversizedBytes = new Uint8Array(MAX_WASM_IMPORT_BYTES + 1);
+    const bigRes = client.importMusicXml(oversizedBytes);
+    expect(bigRes.ok).toBe(false);
+    if (!bigRes.ok) {
+      expect(bigRes.error.code).toBe("ErrUnsupportedMusicXML");
+      expect(bigRes.history).toEqual(sentinelHistory);
+    }
+
+    // FX-6.5: Invalid raw JS argument types (null, undefined, 42, {})
+    for (const badArg of [null, undefined, 42, {}]) {
+      const parsed = JSON.parse(rawBridge.importMusicXml(badArg)) as {
+        ok: boolean;
+        error?: { code: string };
+        history?: unknown;
+      };
+      expect(parsed.ok).toBe(false);
+      expect(parsed.error?.code).toBe("ErrUnsupportedMusicXML");
+      expect(parsed.history).toEqual(sentinelHistory);
+    }
+
+    // FX-6.7: Oversized JS string (> 32 MiB chars)
+    const oversizedStr = "x".repeat(MAX_WASM_IMPORT_BYTES + 1);
+    const bigStrRes = client.importMusicXml(oversizedStr);
+    expect(bigStrRes.ok).toBe(false);
+    if (!bigStrRes.ok) {
+      expect(bigStrRes.error.code).toBe("ErrUnsupportedMusicXML");
+      expect(bigStrRes.history).toEqual(sentinelHistory);
+    }
+
+    // FX-6.6: Corrupt bytes preserve state, then immediate valid Bach .mxl succeeds cleanly.
+    const corruptRes = client.importMusicXml(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00, 0xfe]));
+    expect(corruptRes.ok).toBe(false);
+    if (!corruptRes.ok) {
+      expect(corruptRes.error.code).toBe("ErrUnsupportedMusicXML");
+      expect(corruptRes.history).toEqual(sentinelHistory);
+    }
+    expect(client.exportJson()).toBe(sentinelJson);
+    expect(client.getHistoryMeta()).toEqual(sentinelHistory);
+
+    const recovered = client.importMusicXml(bachBytes);
+    expect(recovered.ok).toBe(true);
+    expect(client.exportJson()).toBe(bachJson);
+
+    client.dispose();
+    await exitPromise;
+    expect(pendingTimeouts()).toBe(0);
+  });
+
+  it("6. AC-7 CLI <-> WASM byte parity on bach-bwv1.6.mxl and mozart-k155-mvt1.mxl", async () => {
+    const { client, exitPromise, pendingTimeouts } = await bootRealWasmClient();
+    const core = (globalThis as Record<string, unknown>)["__jiwaCore"] as {
+      compilePlayback(opts?: string): string;
+      lint(): string;
+      exportMusicXml(): string;
+      encodeRehearsalLink(params?: string): string;
+    };
+
+    for (const relPath of [
+      "choral/bach-bwv1.6.mxl",
+      "chamber/mozart-k155-mvt1.mxl",
+    ] as const) {
+      const mxlPath = path.join(CORPUS_DIR, relPath);
+      const cliOut = runMxlImportViaCli(cliBin, mxlPath);
+
+      const mxlBytes = new Uint8Array(readFileSync(mxlPath));
+      const wasmRes = client.importMusicXml(mxlBytes);
+      expect(wasmRes.ok, `${relPath} WASM import ok`).toBe(true);
+      if (!wasmRes.ok) continue;
+
+      expect(wasmRes.warnings ?? [], `${relPath} warnings parity`).toEqual(cliOut.warnings);
+      const wasmJson = client.exportJson();
+      expect(wasmJson, `${relPath} .jiwa.json parity`).toBe(cliOut.json);
+      expect(core.compilePlayback(JSON.stringify({ humanize: true })), `${relPath} humanized playback parity`).toBe(cliOut.playbackHuman);
+      expect(core.compilePlayback(JSON.stringify({ humanize: false })), `${relPath} clean playback parity`).toBe(cliOut.playbackClean);
+      expect(core.lint(), `${relPath} lint parity`).toBe(cliOut.lintJson);
+      expect(core.exportMusicXml(), `${relPath} exportMusicXml parity`).toBe(cliOut.musicXml);
+
+      const wasmLink = JSON.parse(core.encodeRehearsalLink(JSON.stringify({ mode: "rehearse", focus: "all" }))) as
+        | { ok: true; hash: string }
+        | { ok: false; error: { code: string; message: string } };
+      if (cliOut.linkOutcome.ok) {
+        expect(wasmLink, `${relPath} encodeRehearsalLink ok parity`).toMatchObject({ ok: true, hash: cliOut.linkOutcome.hash });
+      } else {
+        expect(wasmLink.ok, `${relPath} encodeRehearsalLink error ok`).toBe(false);
+        if (!wasmLink.ok) {
+          expect(wasmLink.error.code, `${relPath} encodeRehearsalLink error code`).toBe(cliOut.linkOutcome.code);
+          expect(wasmLink.error.message, `${relPath} encodeRehearsalLink error message`).toBe(cliOut.linkOutcome.message);
+        }
+      }
+    }
+
+    client.dispose();
+    await exitPromise;
+    expect(pendingTimeouts()).toBe(0);
   });
 });
