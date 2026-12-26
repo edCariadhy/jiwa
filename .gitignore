@@ -3,6 +3,7 @@ dist/
 node_modules/
 test-results/
 playwright-report/
+demo-out/
 *.wasm
 !web/public/vendor/verovio/*.wasm
 .DS_Store
