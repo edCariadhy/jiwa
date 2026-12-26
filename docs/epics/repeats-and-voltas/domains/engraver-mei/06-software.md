@@ -62,4 +62,11 @@ Implemented MEI 5.0 structural barline, repeat-sign, and grouped `<ending>` volt
 
 ## Out-of-Scope Notes
 
-- No changes were made to `web/src/contracts/{commands,engraver,playback,rational,ports,interop,lint,errors}.ts`, `web/src/{editor,playback,core-client}/**`, `web/src/engraver/adapters/**`, `web/src/engraver/verovioEngraver.ts`, or `docs/ontology.cue`.
+- No changes were made to `web/src/contracts/{commands,engraver,playback,rational,ports,interop,lint,errors}.ts`, `web/src/{editor,playback}/**`, `web/src/engraver/adapters/**`, `web/src/engraver/verovioEngraver.ts`, or `docs/ontology.cue`.
+
+---
+
+## CI Self-Heal Note (Attempt 1/3 — PR #53)
+
+- **Root cause:** GitHub Actions job `build` failed on both PR #53 (`51909533099`, `6266ms`) and `main` (`51909627070`) exclusively in `web/src/core-client/__tests__/gate2Parity.test.ts` test #6 (`8`-score corpus CLI ↔ WASM parity loop hitting Vitest's default `5000ms` per-test timeout; all `8/8` `engraver-mei` test files passed in CI).
+- **Minimal fix:** Added explicit `30_000ms` timeout on test #6 in `web/src/core-client/__tests__/gate2Parity.test.ts` (matching repo precedent `168e146` on `beforeAll`). Zero production code or assertions were modified.

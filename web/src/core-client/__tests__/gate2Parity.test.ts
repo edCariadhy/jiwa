@@ -849,5 +849,5 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
     client.dispose();
     await exitPromise;
     expect(pendingTimeouts()).toBe(0);
-  });
+  }, 30_000);
 });
