@@ -144,7 +144,7 @@ func newPendingNote(offset measure.Fraction, ev note.Event, tStart, tStop bool, 
 	return pn
 }
 
-func (pn *pendingNote) mergeChordTone(p note.Pitch, tStart, tStop bool, sStarts, sStops []int, lyrics []note.Lyric) {
+func (pn *pendingNote) mergeChordTone(p note.Pitch, tStart, tStop bool, sStarts, sStops []int, lyrics []note.Lyric, exprs parsedExpressions) {
 	if !pn.ev.IsPitched() {
 		return
 	}
@@ -179,6 +179,7 @@ func (pn *pendingNote) mergeChordTone(p note.Pitch, tStart, tStop bool, sStarts,
 	}
 	pn.addSlurSpans(sStarts, sStops)
 	pn.mergeLyrics(lyrics)
+	exprs.mergeIntoEvent(&pn.ev)
 }
 
 func (pn *pendingNote) isFullyTiedStop() bool {

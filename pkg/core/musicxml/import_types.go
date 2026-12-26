@@ -125,7 +125,7 @@ type xmlNote struct {
 	Voice     string        `xml:"voice"`
 	Staff     int           `xml:"staff"`
 	Ties      []xmlTie      `xml:"tie"`
-	Notations *xmlNotations `xml:"notations"`
+	Notations []xmlNotations `xml:"notations"`
 	Lyrics    []xmlLyric    `xml:"lyric"`
 }
 
@@ -140,9 +140,25 @@ type xmlTie struct {
 }
 
 type xmlNotations struct {
-	Ties  []xmlTie     `xml:"tied"`
-	Slurs []xmlSlur    `xml:"slur"`
-	Other []xmlAnyItem `xml:",any"`
+	Ties          []xmlTie           `xml:"tied"`
+	Slurs         []xmlSlur          `xml:"slur"`
+	Articulations []xmlArticulations `xml:"articulations"`
+	Fermatas      []xmlFermata       `xml:"fermata"`
+	Ornaments     []xmlOrnaments     `xml:"ornaments"`
+	Other         []xmlAnyItem       `xml:",any"`
+}
+
+type xmlArticulations struct {
+	Children []xmlAnyItem `xml:",any"`
+}
+
+type xmlFermata struct {
+	Type string `xml:"type,attr"`
+	Text string `xml:",chardata"`
+}
+
+type xmlOrnaments struct {
+	Children []xmlAnyItem `xml:",any"`
 }
 
 type xmlSlur struct {

@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jiwa/jiwa/pkg/core/measure"
 	"github.com/jiwa/jiwa/pkg/core/musicxml"
 	"github.com/jiwa/jiwa/pkg/core/playback"
 	"github.com/jiwa/jiwa/pkg/core/score"
@@ -95,6 +97,74 @@ func assertNoChordOrVoiceWarnings(t *testing.T, phase string, ws []musicxml.Warn
 		if w.Code == musicxml.WarnChordTruncated || w.Code == musicxml.WarnExtraVoiceDropped {
 			t.Fatalf("%s emitted forbidden warning %s: %+v", phase, w.Code, w)
 		}
+		if w.Code == musicxml.WarnUnsupportedElement {
+			switch w.Element {
+			case "articulations", "fermata", "ornaments":
+				t.Fatalf("%s emitted forbidden expression warning %s: %+v", phase, w.Element, w)
+			}
+		}
+	}
+}
+
+func countCorpusExpressions(s *score.Score) (artics, fermatas, restFermatas, ornaments int) {
+	for _, p := range s.Parts {
+		for _, st := range p.Staves {
+			for _, m := range st.Measures {
+				for _, v := range m.Voices {
+					for _, e := range v.Events {
+						artics += len(e.Articulations)
+						if e.Fermata != nil {
+							fermatas++
+							if e.IsRest() {
+								restFermatas++
+							}
+						}
+						ornaments += len(e.Ornaments)
+					}
+				}
+			}
+		}
+	}
+	return artics, fermatas, restFermatas, ornaments
+}
+
+func validatePlaybackPlanInvariants(t *testing.T, id string, s *score.Score, plan playback.Plan) {
+	t.Helper()
+	const eps = 1e-6
+	var writtenTotal measure.Fraction
+	for mIdx := range s.MeasureMap {
+		writtenTotal, _ = writtenTotal.Add(s.EffectiveCapacity(mIdx))
+	}
+	if !plan.TotalDurationBeat.Equal(writtenTotal) {
+		t.Fatalf("%s: TotalDurationBeat=%s want written bar sum %s", id, plan.TotalDurationBeat, writtenTotal)
+	}
+	if len(plan.MeasureSpans) != len(s.MeasureMap) {
+		t.Fatalf("%s: MeasureSpans len=%d want %d", id, len(plan.MeasureSpans), len(s.MeasureMap))
+	}
+	cur := 0.0
+	for i, ms := range plan.MeasureSpans {
+		if math.Abs(ms.StartSec-cur) > eps {
+			t.Fatalf("%s: MeasureSpan[%d] gap start=%.6f want %.6f", id, i, ms.StartSec, cur)
+		}
+		cur = ms.StartSec + ms.DurationSec
+	}
+	if math.Abs(cur-plan.TotalDurationSec) > eps {
+		t.Fatalf("%s: MeasureSpans end=%.6f != TotalDurationSec=%.6f", id, cur, plan.TotalDurationSec)
+	}
+	prevStart := -1.0
+	for i, ev := range plan.Events {
+		if ev.StartSec+eps < prevStart {
+			t.Fatalf("%s: TimedEvent[%d] non-monotonic startSec=%.6f < %.6f", id, i, ev.StartSec, prevStart)
+		}
+		prevStart = ev.StartSec
+		if ev.Velocity < 1 || ev.Velocity > 127 || ev.EndVelocity < 1 || ev.EndVelocity > 127 {
+			t.Fatalf("%s: TimedEvent[%d] velocity out of [1..127]: %d/%d", id, i, ev.Velocity, ev.EndVelocity)
+		}
+	}
+	for i, ps := range plan.PlayheadSpans {
+		if ps.StartSec+ps.DurationSec > plan.TotalDurationSec+eps {
+			t.Fatalf("%s: PlayheadSpan[%d] exceeds TotalDurationSec (%.6f > %.6f)", id, i, ps.StartSec+ps.DurationSec, plan.TotalDurationSec)
+		}
 	}
 }
 
@@ -174,6 +244,7 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 			if len(plan.Events) < 1 {
 				t.Fatalf("expected >= 1 playback event, got 0")
 			}
+			validatePlaybackPlanInvariants(t, tc.ID, imp.Score, plan)
 			if requirePolyphony[tc.ID] {
 				if got := maxSimulStaffOnset(plan); got < 3 {
 					t.Fatalf("%s: expected max_simul_staff >= 3, got %d", tc.ID, got)
@@ -221,8 +292,32 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 					t.Fatalf("%s: chord lyrics mismatch: orig=%d rt=%d", tc.ID, origChordLyrics, rtChordLyrics)
 				}
 			}
-			t.Logf("parts=%d bars=%d tones=%d/%d staff2Dirs=%d chordLyrics=%d maxSimul=%d",
-				origParts, origBars, rtTones, origTones, origStaff2Dirs, origChordLyrics, maxSimulStaffOnset(plan))
+			origA, origF, origRF, origO := countCorpusExpressions(imp.Score)
+			rtA, rtF, rtRF, rtO := countCorpusExpressions(rt.Score)
+			if origA != rtA || origF != rtF || origRF != rtRF || origO != rtO {
+				t.Fatalf("%s: expression round-trip drift: orig=(%d,%d,%d,%d) rt=(%d,%d,%d,%d)",
+					tc.ID, origA, origF, origRF, origO, rtA, rtF, rtRF, rtO)
+			}
+			switch tc.ID {
+			case "bach-bwv10.7":
+				if origF != 16 {
+					t.Fatalf("bach-bwv10.7: expected 16 fermatas, got %d", origF)
+				}
+			case "bach-bwv101.7":
+				if origF != 24 || len(imp.Warnings) != 0 {
+					t.Fatalf("bach-bwv101.7: expected 24 fermatas and 0 warnings, got f=%d warnings=%+v", origF, imp.Warnings)
+				}
+			case "mozart-k545-mvt1-expo":
+				if origO != 1 || len(imp.Warnings) != 0 {
+					t.Fatalf("mozart-k545-mvt1-expo: expected 1 ornament and 0 warnings, got o=%d warnings=%+v", origO, imp.Warnings)
+				}
+			case "weber-concertino-clarinet":
+				if origRF < 2 {
+					t.Fatalf("weber-concertino-clarinet: expected >= 2 rest fermatas, got %d", origRF)
+				}
+			}
+			t.Logf("parts=%d bars=%d tones=%d/%d staff2Dirs=%d chordLyrics=%d expr=(a=%d,f=%d,rf=%d,o=%d) maxSimul=%d",
+				origParts, origBars, rtTones, origTones, origStaff2Dirs, origChordLyrics, origA, origF, origRF, origO, maxSimulStaffOnset(plan))
 		})
 	}
 
