@@ -10,7 +10,7 @@ Deliver **complete, full-stack musical feature coverage** across `jiwa` — not 
 
 ## Scope & Paths
 
-- **Allowed:** `pkg/core/**`, `cmd/**`, `web/src/**`, `docs/epics/**`
+- **Allowed:** `pkg/core/**`, `cmd/**`, `web/src/**`, `web/e2e/**`, `docs/epics/**`
 - **Forbidden (frozen oracle/corpus/verify):** `testdata/corpus/**`, `scripts/goal-corpus-oracle.sh`, `scripts/goal-verify.sh`
 - **Oracle:** `./scripts/goal-corpus-oracle.sh` (`metric_direction: higher`, 24 checks = 16 corpus scores + 8 full-stack feature pillars)
 - **Verify (live GitHub Pages):** `./scripts/goal-verify.sh` — waits for `Deploy to GitHub Pages` (`deploy.yml`) on `HEAD` when present, then runs headless Playwright Chromium smoke checks directly against `https://edcariadhy.github.io/jiwa/` (not a local preview server) with zero console, page, or HTTP >= 400 errors.

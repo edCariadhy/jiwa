@@ -1,0 +1,8 @@
+# Mutable bizwf goal runtime state (keep charter.md tracked)
+*/state.json
+*/children/
+*/proof/
+*/ledger.jsonl
+*/learnings.json
+*/learnings.md
+*/tick.lock
