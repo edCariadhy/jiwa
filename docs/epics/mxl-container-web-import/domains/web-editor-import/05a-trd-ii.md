@@ -11,7 +11,7 @@
 
 ## In Three Sentences
 
-Today, the web editor corrupts compressed `.mxl` files by reading them as UTF-8 text, leaks unresolved Promises when users cancel the file picker, and renders harmless MusicXML warnings inside the fatal red error banner. This domain design moves file-size and format validation into a pure domain policy, replaces text picking with an ISP-safe binary picker, and splits fatal errors from non-fatal amber warnings with independent dismissal in `EditorSession`. Every browser and DOM detail stays trapped behind existing ports so domain purity, interface limits, and Verovio engraving remain untouched.
+Today, the web editor corrupts compressed `.mxl` files by reading them as text, leaks unresolved Promises when users cancel file dialogs, and shows harmless warnings inside the fatal red error banner. This design moves file validation into a pure domain policy, upgrades file picking to raw binary bytes, and splits fatal errors from dismissible amber warnings in `EditorSession`. Browser APIs stay isolated behind existing ports so domain purity, interface budgets, and Verovio engraving remain unchanged.
 
 ## At-a-Glance Snapshot
 
@@ -122,10 +122,10 @@ Replaces `pickTextFile` with `pickBinaryFile(accept: string): Promise<PickedBina
 
 ### 3.2 Split Banner Views (`importErrorBannerView.ts` & `importWarningBannerView.ts`)
 
-| View Adapter | Selector & ARIA Role | Visibility Condition | Styling Tokens | Dismiss Action |
-| :--- | :--- | :--- | :--- | :--- |
-| `ImportErrorBannerView` | `import-error-banner`, `role="alert"` | `!snap.errorBanner` hides | `#FEF2F2` bg, `#DC2626` border | `{ type: "DismissError" }` |
-| `ImportWarningBannerView` | `import-warning-banner`, `role="status"` | `snap.warnings.length === 0` hides | `var(--lint-amber-bg)`, `var(--lint-amber)`, `var(--text-primary)` | `{ type: "DismissWarnings" }` (`dismiss-warnings-btn`) |
+| View Adapter | Selector & Role | Visibility & Styling | Dismiss Action |
+| :--- | :--- | :--- | :--- |
+| `ImportErrorBannerView` | `import-error-banner`, `role="alert"` | Hidden when `!snap.errorBanner`; red `#FEF2F2` / `#DC2626` | `{ type: "DismissError" }` |
+| `ImportWarningBannerView` | `import-warning-banner`, `role="status"` | Hidden when `warnings.length === 0`; amber `var(--lint-amber-bg)` / `var(--lint-amber)` | `{ type: "DismissWarnings" }` (`dismiss-warnings-btn`) |
 
 - **`ImportErrorBannerView`:** Strips all `snap.warnings` logic; sets `this.root.hidden = !snap.errorBanner` and `this.textEl.textContent = snap.errorBanner ?? ""`.
 - **`ImportWarningBannerView` (new):** Sets `className = "jiwa-warning-banner"`, `dataset.testid = "import-warning-banner"`, `role = "status"`, and `aria-live = "polite"`. Formats text as `Imported with ${n} MusicXML warning(s): ${firstMessage}` and binds `data-testid="dismiss-warnings-btn"` to `{ type: "DismissWarnings" }`.
