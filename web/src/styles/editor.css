@@ -305,11 +305,138 @@ html, body {
   white-space: nowrap;
 }
 
+/* Modeless Playback Timbre Drawer */
+.jiwa-timbre-panel {
+  position: fixed;
+  top: calc(var(--header-height) + 8px);
+  right: 12px;
+  bottom: 108px;
+  width: 300px;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 32;
+}
+.jiwa-timbre-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.jiwa-timbre-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.jiwa-timbre-readonly {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--lint-amber);
+  background: var(--lint-amber-bg);
+  color: var(--text-primary);
+  font-size: 11px;
+}
+.jiwa-timbre-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.jiwa-timbre-field-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.jiwa-timbre-select,
+.jiwa-timbre-input {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.jiwa-timbre-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.jiwa-timbre-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.jiwa-timbre-slider-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-primary);
+}
+.jiwa-timbre-output {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.jiwa-timbre-range {
+  width: 100%;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+}
+.jiwa-timbre-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.jiwa-timbre-custom-actions {
+  display: flex;
+  gap: 6px;
+}
+.jiwa-timbre-custom-actions .jiwa-btn {
+  flex: 1;
+}
+.jiwa-timbre-feedback {
+  margin: 0;
+  min-height: 16px;
+  font-size: 11px;
+  color: var(--lint-hairline);
+}
+
 /* Tablet & Mobile 390x844 Rehearsal Dock */
 @media (max-width: 1023px) {
   .jiwa-linter-rail { display: none; }
 }
 @media (max-width: 767px) {
+  .jiwa-header {
+    padding: 0 6px;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .jiwa-header::-webkit-scrollbar { display: none; }
+  .jiwa-header .jiwa-btn {
+    padding: 0 6px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .jiwa-bar-readout { display: none; }
+  .jiwa-timbre-panel {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    bottom: 108px;
+  }
   .jiwa-rehearse-dock {
     left: 8px;
     right: 8px;

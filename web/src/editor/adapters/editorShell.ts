@@ -25,6 +25,7 @@ import type {
   ScoreInteropPort,
   ScorePersistencePort,
   ScoreQueryPort,
+  TimbreStoragePort,
   UiInteractionPort,
 } from "../domain/ports";
 import { RequiresDirtyDiscardConfirmSpec } from "../domain/specifications";
@@ -33,7 +34,7 @@ import { ChromeHeaderView } from "./chromeHeaderView";
 import { CommandPaletteView } from "./commandPaletteView";
 import demoAbideWithMe from "./demoAbideWithMe.json";
 import { CursorMicroHudView } from "./cursorMicroHudView";
-import { DomFocusAdapter } from "./domFocusAdapter";
+import { DomFocusAdapter, NativeControlKeyGuard } from "./domFocusAdapter";
 import { EmptyPresetView } from "./emptyPresetView";
 import { ImportErrorBannerView } from "./importErrorBannerView";
 import { ImportWarningBannerView } from "./importWarningBannerView";
@@ -41,6 +42,7 @@ import { MiniDslStripView } from "./miniDslStripView";
 import { RehearseDockView } from "./rehearseDockView";
 import { SheetViewport } from "./sheetViewport";
 import { ShortcutModalView } from "./shortcutModalView";
+import { TimbrePanelView } from "./timbrePanelView";
 
 export interface EditorConfig {
   readonly pageWidthPx?: number;
@@ -75,6 +77,7 @@ export interface EditorShellDeps {
   readonly pbObs: PlaybackObserverPort;
   readonly pbDispose?: { dispose(): void };
   readonly files: BrowserFilePort;
+  readonly timbreStorage?: TimbreStoragePort;
   readonly ui?: UiInteractionPort;
   readonly config?: EditorConfig;
 }
@@ -110,6 +113,7 @@ export class EditorShell {
   private microHud!: CursorMicroHudView;
   private dslStrip!: MiniDslStripView;
   private rehearseDock!: RehearseDockView;
+  private timbrePanel!: TimbrePanelView;
   private palette!: CommandPaletteView;
   private shortcutModal!: ShortcutModalView;
   private ui!: UiInteractionPort;
@@ -157,6 +161,7 @@ export class EditorShell {
       dispatch,
       onUnlockAudio: () => this.deps.pbCtrl.unlock(),
     });
+    this.timbrePanel = new TimbrePanelView({ dispatch });
     this.palette = new CommandPaletteView(dispatch);
     this.shortcutModal = new ShortcutModalView(dispatch);
 
@@ -178,6 +183,7 @@ export class EditorShell {
       this.microHud.root,
       this.dslStrip.root,
       this.rehearseDock.root,
+      this.timbrePanel.root,
       this.palette.root,
       this.shortcutModal.root,
     );
@@ -216,6 +222,13 @@ export class EditorShell {
     );
 
     await Promise.all([this.deps.coreLife.init(), this.deps.engraver.init()]);
+
+    if (this.deps.timbreStorage) {
+      this.dispatch({
+        type: "HydrateStoredCustomTimbres",
+        presets: this.deps.timbreStorage.loadCustomTimbres(),
+      });
+    }
 
     const hash = this.config.initialHash ?? (typeof window !== "undefined" ? window.location.hash : "");
     if (hash && hash.startsWith("#s=")) {
@@ -293,6 +306,12 @@ export class EditorShell {
     if (snap.focusScope === "Canvas" && this.ui.isEditingTextInput(ev.target)) {
       return;
     }
+    if (snap.focusScope === "Canvas" && ev.target instanceof HTMLElement) {
+      const inputType = ev.target instanceof HTMLInputElement ? ev.target.type : "";
+      if (NativeControlKeyGuard.classifyCanvasTargetKey(ev.target.tagName, inputType, ev) === "passthrough") {
+        return;
+      }
+    }
     const intent = KeyIntentPolicy.resolve(
       {
         key: ev.key,
@@ -360,6 +379,15 @@ export class EditorShell {
           this.handleCoreResult(eff.origin, res);
           break;
         }
+        case "DispatchTimbreCommand": {
+          this.recordCoreCall();
+          const res = this.deps.coreCmd.dispatch(eff.command);
+          this.handleCoreResult("timbre", res);
+          break;
+        }
+        case "PersistCustomTimbres":
+          this.deps.timbreStorage?.saveCustomTimbres(eff.presets);
+          break;
         case "DispatchDslStrip": {
           this.recordCoreCall();
           const res = this.deps.coreCmd.parseDslAndApply(eff.request);
@@ -454,7 +482,7 @@ export class EditorShell {
           this.deps.pbCtrl.stop();
           break;
         case "AuditionChord":
-          this.deps.pbAudition.auditionChord(eff.pitches, eff.partRole);
+          this.deps.pbAudition.auditionChord(eff.pitches, eff.partRole, eff.timbre);
           break;
         case "SyncMixState":
           this.deps.pbRehearse.setMixState(eff.mixState);
@@ -537,7 +565,7 @@ export class EditorShell {
   }
 
   private handleCoreResult(
-    origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet",
+    origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet" | "timbre",
     res: ReturnType<ScoreCorePort["dispatch"]>,
     warnings?: readonly import("../../contracts").MusicXMLWarning[],
     advanceBar?: boolean,
@@ -616,6 +644,7 @@ export class EditorShell {
     this.microHud.render(snap);
     this.dslStrip.render(snap);
     this.rehearseDock.render(snap);
+    this.timbrePanel.render(snap);
     this.palette.render(snap);
     this.shortcutModal.render(snap);
   }

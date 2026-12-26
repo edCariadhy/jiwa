@@ -69,6 +69,8 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
   { label: "Load Demo: Abide With Me (SATB)", shortcut: "", action: { type: "LoadDemoRequested" } },
   { label: "Print / Paginated View", shortcut: "", action: { type: "SetLayoutMode", layoutMode: "paginated" } },
   { label: "Continuous Flow View", shortcut: "", action: { type: "SetLayoutMode", layoutMode: "continuous" } },
+  { label: "Toggle Timbre Panel", shortcut: "", action: { type: "ToggleTimbrePanel" } },
+  { label: "Reset Active Part Timbre", shortcut: "", action: { type: "ResetPartTimbre" } },
 ];
 
 export class CommandPaletteView {
