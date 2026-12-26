@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -296,5 +298,83 @@ func TestBridgeImportMusicXMLBytesAndRejectImportPreserveSession(t *testing.T) {
 	var strResp DispatchResponse
 	if err := json.Unmarshal([]byte(strRespRaw), &strResp); err != nil || !strResp.Ok || strResp.FullScore == nil {
 		t.Fatalf("expected ok FullScore from ImportMusicXML string, got %s (%v)", strRespRaw, err)
+	}
+}
+
+func TestWasmProtocolChordsFourVoicesAndMxlCorpus(t *testing.T) {
+	h := NewBridgeHandler()
+	snap := h.session.Snapshot()
+	mID := string(snap.MeasureMap[0].MeasureID)
+	sID := string(snap.Parts[0].Staves[0].StaffID)
+	v0ID := snap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+
+	// Put C4 root note then upgrade to chord via AddChordTone, pop via RemoveChordTone, replace via SetChordPitches.
+	putRaw := h.Dispatch(`{"type":"PutEvent","measureId":"` + mID + `","voiceId":"` + v0ID + `","offset":{"num":0,"den":1},"kind":"note","duration":{"num":1,"den":4},"pitch":{"step":"C","alter":0,"octave":4}}`)
+	var putResp DispatchResponse
+	if err := json.Unmarshal([]byte(putRaw), &putResp); err != nil || !putResp.Ok || putResp.CreatedEventID == "" {
+		t.Fatalf("PutEvent root failed: %s (%v)", putRaw, err)
+	}
+	evID := putResp.CreatedEventID
+
+	for _, cmd := range []string{
+		`{"type":"AddChordTone","measureId":"` + mID + `","voiceId":"` + v0ID + `","eventId":"` + evID + `","pitch":{"step":"E","alter":0,"octave":4}}`,
+		`{"type":"AddChordTone","measureId":"` + mID + `","voiceId":"` + v0ID + `","eventId":"` + evID + `","pitch":{"step":"G","alter":0,"octave":4}}`,
+		`{"type":"RemoveChordTone","measureId":"` + mID + `","voiceId":"` + v0ID + `","eventId":"` + evID + `","pitch":{"step":"G","alter":0,"octave":4}}`,
+		`{"type":"SetChordPitches","measureId":"` + mID + `","voiceId":"` + v0ID + `","eventId":"` + evID + `","pitches":[{"step":"G","alter":0,"octave":4},{"step":"C","alter":0,"octave":4},{"step":"E","alter":0,"octave":4}]}`,
+		`{"type":"PutChord","partId":"` + string(snap.Parts[0].PartID) + `","staffId":"` + sID + `","measureId":"` + mID + `","voiceId":"` + v0ID + `","offset":{"num":1,"den":4},"duration":{"num":1,"den":4},"pitches":[{"step":"D","alter":0,"octave":4},{"step":"F","alter":0,"octave":4},{"step":"A","alter":0,"octave":4}]}`,
+	} {
+		raw := h.Dispatch(cmd)
+		var resp DispatchResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil || !resp.Ok {
+			t.Fatalf("chord command failed: %s -> %s (%v)", cmd, raw, err)
+		}
+	}
+
+	// Add voices up to 4 (slots 1, 2, 3), verify 5th is rejected, remove slot 2, undo/redo.
+	for i := 0; i < 3; i++ {
+		raw := h.Dispatch(`{"type":"AddVoice","staffId":"` + sID + `","measureId":"` + mID + `"}`)
+		if !strings.Contains(raw, `"ok":true`) {
+			t.Fatalf("AddVoice %d failed: %s", i+2, raw)
+		}
+	}
+	if len(h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices) != 4 {
+		t.Fatalf("expected 4 voices on measure 0")
+	}
+	if raw := h.Dispatch(`{"type":"AddVoice","staffId":"` + sID + `","measureId":"` + mID + `"}`); strings.Contains(raw, `"ok":true`) {
+		t.Fatalf("expected 5th AddVoice to be rejected, got %s", raw)
+	}
+	v2ID := h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices[2].VoiceID
+	if raw := h.Dispatch(`{"type":"RemoveVoice","staffId":"` + sID + `","measureId":"` + mID + `","voiceId":"` + v2ID + `"}`); !strings.Contains(raw, `"ok":true`) {
+		t.Fatalf("RemoveVoice slot 2 failed: %s", raw)
+	}
+	if len(h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices) != 3 {
+		t.Fatalf("expected 3 voices after RemoveVoice")
+	}
+	if undoRaw := h.Undo(); !strings.Contains(undoRaw, `"ok":true`) || len(h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices) != 4 {
+		t.Fatalf("Undo RemoveVoice failed: %s", undoRaw)
+	}
+	if redoRaw := h.Redo(); !strings.Contains(redoRaw, `"ok":true`) || len(h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices) != 3 {
+		t.Fatalf("Redo RemoveVoice failed: %s", redoRaw)
+	}
+
+	// Import real corpus .mxl scores with chords & 4-voice textures via ImportMusicXMLBytes.
+	for _, rel := range []string{
+		"testdata/corpus/keyboard-vocal/joplin-maple-leaf-rag.mxl",
+		"testdata/corpus/ensemble/weber-concertino-clarinet.mxl",
+	} {
+		data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		raw := h.ImportMusicXMLBytes(data)
+		var resp DispatchResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil || !resp.Ok || resp.FullScore == nil {
+			t.Fatalf("ImportMusicXMLBytes(%s) failed: err=%v ok=%v", rel, err, resp.Ok)
+		}
+		for _, w := range resp.Warnings {
+			if w.Code == "WarnChordTruncated" || w.Code == "WarnExtraVoiceDropped" {
+				t.Fatalf("%s emitted forbidden warning %s: %s", rel, w.Code, w.Message)
+			}
+		}
 	}
 }

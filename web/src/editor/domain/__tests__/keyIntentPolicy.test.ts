@@ -118,4 +118,31 @@ describe("KeyIntentPolicy (4-scope collision-free keymap)", () => {
       boundary: "end",
     });
   });
+
+  it("F-12A/B/C: maps Q, Shift+Digit2..8 (US/UK code-first), Shift+Backspace/Delete, V, and Shift+V cleanly", () => {
+    expect(KeyIntentPolicy.resolve(key("q"), ARRANGE_CANVAS)).toEqual({ type: "ToggleSameStaffChordMode" });
+    expect(KeyIntentPolicy.resolve(key("£", { code: "Digit3", shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "AddChordInterval",
+      interval: 3,
+    });
+    expect(KeyIntentPolicy.resolve(key("%", { code: "Digit5", shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "AddChordInterval",
+      interval: 5,
+    });
+    expect(KeyIntentPolicy.resolve(key("*", { code: "Digit8", shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "AddChordInterval",
+      interval: 8,
+    });
+    expect(KeyIntentPolicy.resolve(key("Backspace", { code: "Backspace", shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "RemoveTopChordTone",
+    });
+    expect(KeyIntentPolicy.resolve(key("Delete", { code: "Delete", shiftKey: true }), ARRANGE_CANVAS)).toEqual({
+      type: "RemoveTopChordTone",
+    });
+    expect(KeyIntentPolicy.resolve(key("v"), ARRANGE_CANVAS)).toEqual({ type: "CycleVoiceSlot" });
+    expect(KeyIntentPolicy.resolve(key("V", { shiftKey: true }), ARRANGE_CANVAS)).toEqual({ type: "AddVoice" });
+    // Alt+* stays globally rejected
+    expect(KeyIntentPolicy.resolve(key("q", { altKey: true }), ARRANGE_CANVAS)).toBeNull();
+    expect(KeyIntentPolicy.resolve(key("3", { code: "Digit3", shiftKey: true, altKey: true }), ARRANGE_CANVAS)).toBeNull();
+  });
 });

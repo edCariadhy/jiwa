@@ -1,3 +1,4 @@
+import type { VoiceSlot } from "../../contracts/score";
 import type { ValidatedPlaybackPlan } from "./validatedPlan";
 
 export interface ScheduledVoiceRecord {
@@ -5,7 +6,7 @@ export interface ScheduledVoiceRecord {
   readonly eventId: string;
   readonly partId: string;
   readonly staffId: string;
-  readonly voiceSlot: 0 | 1;
+  readonly voiceSlot: VoiceSlot;
   readonly instrument: "vocal" | "piano";
   readonly midiPitch: number;
   readonly startSongSec: number;

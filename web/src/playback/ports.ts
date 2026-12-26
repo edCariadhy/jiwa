@@ -1,3 +1,5 @@
+import type { VoiceSlot } from "../contracts/score";
+
 export type AudioUnlockStatus = "running" | "resuming" | "unavailable";
 
 export interface AudioSessionPort {
@@ -70,7 +72,7 @@ export interface ScheduledNoteCommand {
   readonly eventId: string;
   readonly partId: string;
   readonly staffId: string;
-  readonly voiceSlot: 0 | 1;
+  readonly voiceSlot: VoiceSlot;
   readonly instrument: "vocal" | "piano";
   readonly midiPitch: number;
   readonly pianoRootMidi: PianoZoneId;

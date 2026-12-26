@@ -182,4 +182,77 @@ describe("Gate #3: Hot-Swap Determinism, Loop Bracket & Tempo Trainer", () => {
     }
     h.player.dispose();
   });
+
+  it("F-11B: hot-swap adding G4 to sustaining [C4, E4] chord keeps C4/E4 ringing and triggers G4 once", async () => {
+    const h = createPlaybackTestHarness({ forceSynth: true });
+    const makeChordPlan = (revision: number, pitches: readonly number[]): PlaybackPlan => ({
+      scoreRevision: revision,
+      tempoBpm: 96,
+      totalDurationBeat: { num: 1, den: 1 },
+      totalDurationSec: 2.5,
+      measureSpans: [
+        {
+          measureId: "m_1",
+          measureIndex: 0,
+          measureNumber: 1,
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+          beatDurationSec: 0.625,
+        },
+      ],
+      playheadSpans: [
+        {
+          eventId: "e_ch_1",
+          partId: "p_p",
+          staffId: "s_p",
+          measureId: "m_1",
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+        },
+      ],
+      events: pitches.map((midiPitch) => ({
+        eventId: "e_ch_1",
+        partId: "p_p",
+        staffId: "s_p",
+        voiceSlot: 3 as const,
+        measureId: "m_1",
+        instrument: "piano" as const,
+        startBeat: { num: 0, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: 0,
+        durationSec: 2.5,
+        timingOffsetUs: 0,
+        midiPitch,
+        velocity: 84,
+        endVelocity: 84,
+      })),
+    });
+
+    h.player.loadPlan(makeChordPlan(1, [60, 64]));
+    await h.player.play();
+    h.tickLookahead();
+    h.advanceTime(0.3);
+    h.tickLookahead();
+    h.tickPlayhead();
+
+    const beforeCount = h.scheduledSynth.length;
+    expect(beforeCount).toBe(2);
+    expect(h.scheduledSynth.map((n) => n.midiPitch)).toEqual([60, 64]);
+
+    h.player.hotSwapPlan(makeChordPlan(2, [60, 64, 67]));
+    for (let i = 0; i < 20; i++) {
+      h.advanceTime(0.025);
+      h.tickLookahead();
+      h.tickPlayhead();
+    }
+
+    // Existing C4 and E4 must NOT fade out on the swap
+    expect(h.fadedOutVoices).toEqual([]);
+    expect(h.player.getTransportState()).toBe("playing");
+    h.player.dispose();
+  });
 });

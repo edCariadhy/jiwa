@@ -12,6 +12,8 @@ import type { WasmCallArg, WasmCommandBridge, WasmMethod, WasmRuntimeLoader } fr
 import { WasmScoreCoreClient } from "../wasmClient";
 import { appendVersionQuery, clearGoRuntimeTimeouts } from "../wasmLoader";
 
+declare const __JIWA_WASM_HASH__: string;
+
 const baseScore: ScoreDTO = {
   schemaVersion: "2.0",
   nextId: 15,
@@ -352,10 +354,17 @@ describe("WasmScoreCoreClient", () => {
   });
 
   it("appends content hash query param for WASM cache busting when non-dev hash is present", () => {
-    expect(appendVersionQuery("./jiwa-core.wasm", "a1b2c3d4e5f6")).toBe("./jiwa-core.wasm?v=a1b2c3d4e5f6");
+    const versioned = appendVersionQuery("./jiwa-core.wasm", "a1b2c3d4e5f6");
+    expect(versioned).toBe("./jiwa-core.wasm?v=a1b2c3d4e5f6");
+    expect(versioned).toMatch(/\?v=[0-9a-f]{12}$/);
     expect(appendVersionQuery("./jiwa-core.wasm?foo=1", "a1b2c3d4e5f6")).toBe("./jiwa-core.wasm?foo=1&v=a1b2c3d4e5f6");
     expect(appendVersionQuery("./jiwa-core.wasm", "dev")).toBe("./jiwa-core.wasm");
     expect(appendVersionQuery("./jiwa-core.wasm", undefined)).toBe("./jiwa-core.wasm");
+    expect(typeof __JIWA_WASM_HASH__).toBe("string");
+    expect(__JIWA_WASM_HASH__).toMatch(/^[0-9a-f]{12}$/);
+    expect(appendVersionQuery("./jiwa-core.wasm", __JIWA_WASM_HASH__)).toMatch(
+      /^\.\/jiwa-core\.wasm\?v=[0-9a-f]{12}$/,
+    );
   });
 
   it("cancels leaked Go runtime timeouts via clearGoRuntimeTimeouts", async () => {

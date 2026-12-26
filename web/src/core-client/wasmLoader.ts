@@ -12,8 +12,9 @@ export function appendVersionQuery(url: string, hash: string | undefined): strin
 }
 
 function defaultWasmUrl(): string {
-  const hash = typeof __JIWA_WASM_HASH__ === "string" ? __JIWA_WASM_HASH__ : undefined;
-  return appendVersionQuery("./jiwa-core.wasm", hash);
+  return typeof __JIWA_WASM_HASH__ === "string" && __JIWA_WASM_HASH__ !== "dev"
+    ? `./jiwa-core.wasm?v=${__JIWA_WASM_HASH__}`
+    : "./jiwa-core.wasm";
 }
 
 function defaultWasmExecUrl(): string {

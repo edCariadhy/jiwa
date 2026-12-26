@@ -177,4 +177,21 @@ describe("EditorShell Integration (EUI-8)", () => {
 
     shell.dispose();
   });
+
+  it("F-12A/C: forwards chord-entry and voice dispatch origins through EditorShell", async () => {
+    const root = document.createElement("div");
+    const { shell, core } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    shell.dispatch({ type: "ToggleSameStaffChordMode" });
+    expect(shell.snapshot().chordInputMode).toBe(true);
+    shell.dispatch({ type: "EnterPitch", step: "C" });
+    expect(core.dispatched.some((c) => c.type === "AddChordTone")).toBe(true);
+
+    shell.dispatch({ type: "AddVoice" });
+    expect(core.dispatched.some((c) => c.type === "AddVoice")).toBe(true);
+
+    shell.dispose();
+  });
 });

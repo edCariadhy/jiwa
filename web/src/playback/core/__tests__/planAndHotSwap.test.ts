@@ -355,4 +355,155 @@ describe("HotSwapReconciler & LookaheadWindowPolicy", () => {
     // Bar 1 duration 2.5s / 0.75 = 3.333333s
     expect(sopCmd.durationSec).toBeCloseTo(2.5 / 0.75, 5);
   });
+
+  it("F-11A: validates voiceSlot 0..3 and 4 simultaneous chord TimedEvents sharing eventId/startSec", () => {
+    const chordPitches = [60, 64, 67, 71];
+    const events: TimedEvent[] = chordPitches.map((midiPitch, idx) => ({
+      eventId: "e_chord_1",
+      partId: "p_1",
+      staffId: "s_1",
+      voiceSlot: idx as 0 | 1 | 2 | 3,
+      measureId: "m_1",
+      instrument: "piano",
+      startBeat: { num: 0, den: 1 },
+      durationBeat: { num: 1, den: 1 },
+      startSec: 0,
+      durationSec: 2.5,
+      timingOffsetUs: 0,
+      midiPitch,
+      velocity: 84,
+      endVelocity: 84,
+    }));
+
+    const plan = ValidatedPlaybackPlan.fromDTO({
+      scoreRevision: 11,
+      tempoBpm: 96,
+      totalDurationBeat: { num: 1, den: 1 },
+      totalDurationSec: 2.5,
+      measureSpans: [
+        {
+          measureId: "m_1",
+          measureIndex: 0,
+          measureNumber: 1,
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+          beatDurationSec: 0.625,
+        },
+      ],
+      playheadSpans: [
+        {
+          eventId: "e_chord_1",
+          partId: "p_1",
+          staffId: "s_1",
+          measureId: "m_1",
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+        },
+      ],
+      events,
+    });
+    expect(plan.events).toHaveLength(4);
+    expect(plan.events.map((e) => e.voiceSlot)).toEqual([0, 1, 2, 3]);
+  });
+
+  it("F-11N1: rejects out-of-range or non-integer voiceSlot values (-1, 4, 1.5, NaN)", () => {
+    const base = makeSatbFourBarPlan();
+    for (const badSlot of [-1, 4, 1.5, Number.NaN]) {
+      const badPlan: PlaybackPlan = {
+        ...base,
+        events: [
+          { ...base.events[0]!, voiceSlot: badSlot as unknown as 0 | 1 | 2 | 3 },
+          ...base.events.slice(1),
+        ],
+      };
+      expect(() => ValidatedPlaybackPlan.fromDTO(badPlan)).toThrowError(PlaybackDomainError);
+    }
+  });
+
+  it("F-11B: keeps sustaining [C4, E4] chord tones across hot-swap adding G4 on voiceSlot 2", () => {
+    const nextPlan = ValidatedPlaybackPlan.fromDTO({
+      scoreRevision: 12,
+      tempoBpm: 96,
+      totalDurationBeat: { num: 1, den: 1 },
+      totalDurationSec: 2.5,
+      measureSpans: [
+        {
+          measureId: "m_1",
+          measureIndex: 0,
+          measureNumber: 1,
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+          beatDurationSec: 0.625,
+        },
+      ],
+      playheadSpans: [
+        {
+          eventId: "e_chord",
+          partId: "p_1",
+          staffId: "s_1",
+          measureId: "m_1",
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.5,
+        },
+      ],
+      events: [60, 64, 67].map((midiPitch) => ({
+        eventId: "e_chord",
+        partId: "p_1",
+        staffId: "s_1",
+        voiceSlot: 2,
+        measureId: "m_1",
+        instrument: "piano" as const,
+        startBeat: { num: 0, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: 0,
+        durationSec: 2.5,
+        timingOffsetUs: 0,
+        midiPitch,
+        velocity: 84,
+        endVelocity: 84,
+      })),
+    });
+
+    const ledger = SustainingVoiceLedger.empty().record([
+      {
+        voiceId: "v_c4",
+        eventId: "e_chord",
+        partId: "p_1",
+        staffId: "s_1",
+        voiceSlot: 2,
+        instrument: "piano",
+        midiPitch: 60,
+        startSongSec: 0,
+        endSongSec: 2.5,
+        audioStartSec: 10,
+        audioEndSec: 12.5,
+      },
+      {
+        voiceId: "v_e4",
+        eventId: "e_chord",
+        partId: "p_1",
+        staffId: "s_1",
+        voiceSlot: 2,
+        instrument: "piano",
+        midiPitch: 64,
+        startSongSec: 0,
+        endSongSec: 2.5,
+        audioStartSec: 10,
+        audioEndSec: 12.5,
+      },
+    ]);
+
+    const rec = DEFAULT_HOT_SWAP_RECONCILER.reconcile(ledger, nextPlan, 0.625, 0.625, 10.625, false);
+    expect(rec.keepIds.has("v_c4")).toBe(true);
+    expect(rec.keepIds.has("v_e4")).toBe(true);
+    expect(rec.fadeOutIds).toEqual([]);
+  });
 });

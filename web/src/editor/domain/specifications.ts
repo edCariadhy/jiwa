@@ -1,8 +1,7 @@
-import type { HistoryMeta } from "../../contracts";
+import type { EventDTO, HistoryMeta, ScoreDTO } from "../../contracts";
 import type { CursorPosition } from "./cursor";
 import { ImportFileDescriptor, type ImportFileMetadata } from "./importFilePolicy";
 import type { Selection2D } from "./selection2d";
-import type { ScoreDTO } from "../../contracts";
 
 export interface Specification<T> {
   isSatisfiedBy(candidate: T): boolean;
@@ -143,5 +142,47 @@ export class IsValidImportFileSpec extends BaseSpec<ImportFileMetadata> {
   public isSatisfiedBy(meta: ImportFileMetadata): boolean {
     if (!Number.isFinite(meta.size) || meta.size <= 0) return false;
     return meta.size <= ImportFileDescriptor.fromMetadata(meta).maxBytes();
+  }
+}
+
+export class CanAddVoiceSpec extends BaseSpec<{
+  readonly score: ScoreDTO;
+  readonly cursor: CursorPosition;
+}> {
+  public isSatisfiedBy(ctx: { readonly score: ScoreDTO; readonly cursor: CursorPosition }): boolean {
+    if (ctx.cursor.kind !== "slot" || !ctx.cursor.staffId || !ctx.cursor.measureId) return false;
+    for (const part of ctx.score.parts) {
+      for (const staff of part.staves) {
+        if (staff.staffId !== ctx.cursor.staffId) continue;
+        const m = staff.measures.find((mm) => mm.measureId === ctx.cursor.measureId);
+        return m !== undefined && m.voices.length < 4;
+      }
+    }
+    return false;
+  }
+}
+
+export class CanRemoveVoiceSpec extends BaseSpec<{
+  readonly score: ScoreDTO;
+  readonly cursor: CursorPosition;
+}> {
+  public isSatisfiedBy(ctx: { readonly score: ScoreDTO; readonly cursor: CursorPosition }): boolean {
+    if (ctx.cursor.kind !== "slot" || ctx.cursor.voiceSlot === 0 || !ctx.cursor.staffId || !ctx.cursor.measureId) {
+      return false;
+    }
+    for (const part of ctx.score.parts) {
+      for (const staff of part.staves) {
+        if (staff.staffId !== ctx.cursor.staffId) continue;
+        const m = staff.measures.find((mm) => mm.measureId === ctx.cursor.measureId);
+        return m !== undefined && ctx.cursor.voiceSlot < m.voices.length;
+      }
+    }
+    return false;
+  }
+}
+
+export class CanPopChordToneSpec extends BaseSpec<EventDTO | null> {
+  public isSatisfiedBy(event: EventDTO | null): boolean {
+    return event !== null && event.kind === "chord" && event.pitches.length >= 2;
   }
 }
