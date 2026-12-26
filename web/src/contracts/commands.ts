@@ -12,6 +12,7 @@ import type {
   LyricDTO,
   OrnamentKind,
   PartRole,
+  PartTranspositionDTO,
   Pitch,
   PitchStep,
   TimeSignature,
@@ -141,8 +142,21 @@ export type Command =
       readonly name: string;
       readonly shortName: string;
       readonly clefs: readonly ClefKind[];
+      readonly transpose?: PartTranspositionDTO;
     }
   | { readonly type: "RemovePart"; readonly partId: string }
+  | {
+      readonly type: "SetPartInstrument";
+      readonly partId: string;
+      readonly role: PartRole;
+      readonly name?: string;
+      readonly shortName?: string;
+    }
+  | {
+      readonly type: "SetPartTransposition";
+      readonly partId: string;
+      readonly transpose: PartTranspositionDTO | null;
+    }
   | { readonly type: "SetStaffClef"; readonly staffId: string; readonly clef: ClefKind }
   | { readonly type: "AddVoice"; readonly staffId: string; readonly measureId: string }
   | { readonly type: "RemoveVoice"; readonly staffId: string; readonly measureId: string; readonly voiceId: string }

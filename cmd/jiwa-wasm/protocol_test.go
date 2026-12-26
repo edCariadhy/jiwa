@@ -706,3 +706,187 @@ func TestWasmProtocolRepeatsVoltasBarlinesAndMxlCorpus(t *testing.T) {
 		}
 	}
 }
+
+func TestWasmProtocolEnsembleInstrumentsTranspositionAndMxlCorpus(t *testing.T) {
+	h := NewBridgeHandler()
+
+	// NewPreset("string-quartet") produces 4 parts with violin/violin/viola/cello roles and 4 staves.
+	sqRaw := h.NewPreset(`"string-quartet"`)
+	var sqResp DispatchResponse
+	if err := json.Unmarshal([]byte(sqRaw), &sqResp); err != nil || !sqResp.Ok || sqResp.FullScore == nil {
+		t.Fatalf("NewPreset(string-quartet) failed: %s (%v)", sqRaw, err)
+	}
+	wantSQRoles := []score.PartRole{score.RoleViolin, score.RoleViolin, score.RoleViola, score.RoleCello}
+	if len(sqResp.FullScore.Parts) != 4 {
+		t.Fatalf("string-quartet parts=%d, want 4", len(sqResp.FullScore.Parts))
+	}
+	for i, want := range wantSQRoles {
+		if sqResp.FullScore.Parts[i].Role != want {
+			t.Fatalf("string-quartet part[%d].Role=%q, want %q", i, sqResp.FullScore.Parts[i].Role, want)
+		}
+	}
+
+	// NewPreset("clarinet-piano") produces 2 parts: Bb clarinet (1 staff) + piano (2 staves).
+	cpRaw := h.NewPreset(`"clarinet-piano"`)
+	var cpResp DispatchResponse
+	if err := json.Unmarshal([]byte(cpRaw), &cpResp); err != nil || !cpResp.Ok || cpResp.FullScore == nil {
+		t.Fatalf("NewPreset(clarinet-piano) failed: %s (%v)", cpRaw, err)
+	}
+	if len(cpResp.FullScore.Parts) != 2 {
+		t.Fatalf("clarinet-piano parts=%d, want 2", len(cpResp.FullScore.Parts))
+	}
+	clPart := cpResp.FullScore.Parts[0]
+	pnPart := cpResp.FullScore.Parts[1]
+	if clPart.Role != score.RoleClarinet || len(clPart.Staves) != 1 || clPart.Transpose == nil ||
+		clPart.Transpose.Diatonic != -1 || clPart.Transpose.Chromatic != -2 || clPart.Transpose.OctaveChange != 0 {
+		t.Fatalf("unexpected clarinet part: %+v", clPart)
+	}
+	if pnPart.Role != score.RolePiano || len(pnPart.Staves) != 2 {
+		t.Fatalf("unexpected piano part: %+v", pnPart)
+	}
+
+	// SetPartInstrument on 1-staff single-melody -> piano synthesizes 2nd bass staff; Undo restores 1 staff.
+	smRaw := h.NewPreset(`"single-melody"`)
+	var smResp DispatchResponse
+	if err := json.Unmarshal([]byte(smRaw), &smResp); err != nil || !smResp.Ok || smResp.FullScore == nil {
+		t.Fatalf("NewPreset(single-melody) failed: %s (%v)", smRaw, err)
+	}
+	beforeSM := h.ExportJSON()
+	p0ID := string(smResp.FullScore.Parts[0].PartID)
+	toPianoRaw := h.Dispatch(`{"type":"SetPartInstrument","partId":"` + p0ID + `","role":"piano"}`)
+	var toPianoResp DispatchResponse
+	if err := json.Unmarshal([]byte(toPianoRaw), &toPianoResp); err != nil || !toPianoResp.Ok || toPianoResp.FullScore == nil {
+		t.Fatalf("SetPartInstrument(piano) expected ok FullScore, got %s (%v)", toPianoRaw, err)
+	}
+	if got := toPianoResp.FullScore.Parts[0]; got.Role != score.RolePiano || len(got.Staves) != 2 {
+		t.Fatalf("expected 2-staff piano after promotion, got role=%q staves=%d", got.Role, len(got.Staves))
+	}
+
+	// Piano -> organ keeps 2 staves.
+	toOrganRaw := h.Dispatch(`{"type":"SetPartInstrument","partId":"` + p0ID + `","role":"organ"}`)
+	var toOrganResp DispatchResponse
+	if err := json.Unmarshal([]byte(toOrganRaw), &toOrganResp); err != nil || !toOrganResp.Ok || toOrganResp.FullScore == nil {
+		t.Fatalf("SetPartInstrument(organ) failed: %s (%v)", toOrganRaw, err)
+	}
+	if got := toOrganResp.FullScore.Parts[0]; got.Role != score.RoleOrgan || len(got.Staves) != 2 {
+		t.Fatalf("expected 2-staff organ, got role=%q staves=%d", got.Role, len(got.Staves))
+	}
+
+	// Undo organ -> piano, Undo piano -> single-melody byte-identically.
+	if raw := h.Undo(); !strings.Contains(raw, `"ok":true`) {
+		t.Fatalf("Undo organ failed: %s", raw)
+	}
+	if raw := h.Undo(); !strings.Contains(raw, `"ok":true`) {
+		t.Fatalf("Undo piano failed: %s", raw)
+	}
+	if got := h.ExportJSON(); got != beforeSM {
+		t.Fatalf("expected byte-identical single-melody JSON after Undo")
+	}
+
+	// SetPartTransposition: Bb -> Concert C (null) -> Undo -> Redo.
+	toBbRaw := h.Dispatch(`{"type":"SetPartTransposition","partId":"` + p0ID + `","transpose":{"diatonic":-1,"chromatic":-2,"octaveChange":0}}`)
+	var toBbResp DispatchResponse
+	if err := json.Unmarshal([]byte(toBbRaw), &toBbResp); err != nil || !toBbResp.Ok || toBbResp.FullScore == nil {
+		t.Fatalf("SetPartTransposition(Bb) failed: %s (%v)", toBbRaw, err)
+	}
+	afterBbJSON := h.ExportJSON()
+	if tr := toBbResp.FullScore.Parts[0].Transpose; tr == nil || tr.Diatonic != -1 || tr.Chromatic != -2 {
+		t.Fatalf("expected Bb transpose, got %+v", tr)
+	}
+	toNullRaw := h.Dispatch(`{"type":"SetPartTransposition","partId":"` + p0ID + `","transpose":null}`)
+	var toNullResp DispatchResponse
+	if err := json.Unmarshal([]byte(toNullRaw), &toNullResp); err != nil || !toNullResp.Ok || toNullResp.FullScore == nil {
+		t.Fatalf("SetPartTransposition(null) failed: %s (%v)", toNullRaw, err)
+	}
+	afterNullJSON := h.ExportJSON()
+	if tr := toNullResp.FullScore.Parts[0].Transpose; tr != nil {
+		t.Fatalf("expected nil transpose for Concert C, got %+v", tr)
+	}
+	if raw := h.Undo(); !strings.Contains(raw, `"ok":true`) || h.ExportJSON() != afterBbJSON {
+		t.Fatalf("Undo SetPartTransposition(null) did not restore Bb JSON")
+	}
+	if raw := h.Redo(); !strings.Contains(raw, `"ok":true`) || h.ExportJSON() != afterNullJSON {
+		t.Fatalf("Redo SetPartTransposition(null) did not restore Concert C JSON")
+	}
+
+	// AddPart with transpose preserves transposition metadata.
+	addRaw := h.Dispatch(`{"type":"AddPart","role":"horn","name":"Horn in F","shortName":"Hn.","clefs":["treble"],"transpose":{"diatonic":-4,"chromatic":-7,"octaveChange":0}}`)
+	var addResp DispatchResponse
+	if err := json.Unmarshal([]byte(addRaw), &addResp); err != nil || !addResp.Ok || addResp.FullScore == nil {
+		t.Fatalf("AddPart(horn, F) failed: %s (%v)", addRaw, err)
+	}
+	added := addResp.FullScore.Parts[len(addResp.FullScore.Parts)-1]
+	if added.Role != score.RoleHorn || added.Transpose == nil || added.Transpose.Diatonic != -4 || added.Transpose.Chromatic != -7 {
+		t.Fatalf("unexpected added horn part: %+v", added)
+	}
+
+	// Corpus: weber-concertino-clarinet.mxl & mozart-k155-mvt1.mxl.
+	weberBytes, err := os.ReadFile(filepath.Join("..", "..", "testdata", "corpus", "ensemble", "weber-concertino-clarinet.mxl"))
+	if err != nil {
+		t.Fatalf("read weber: %v", err)
+	}
+	weberRaw := h.ImportMusicXMLBytes(weberBytes)
+	var weberResp DispatchResponse
+	if err := json.Unmarshal([]byte(weberRaw), &weberResp); err != nil || !weberResp.Ok || weberResp.FullScore == nil {
+		t.Fatalf("ImportMusicXMLBytes(weber) failed: err=%v ok=%v", err, weberResp.Ok)
+	}
+	for _, w := range weberResp.Warnings {
+		if w.Code == "WarnTranspositionApplied" {
+			t.Fatalf("weber emitted forbidden WarnTranspositionApplied: %s", w.Message)
+		}
+	}
+	if ks := weberResp.FullScore.MeasureMap[0].KeySignature; ks == nil || ks.Fifths != -3 {
+		t.Fatalf("weber concert key expected fifths=-3, got %+v", ks)
+	}
+	if weberResp.FullScore.Parts[0].Role != score.RoleClarinet || weberResp.FullScore.Parts[0].Transpose == nil ||
+		weberResp.FullScore.Parts[0].Transpose.Diatonic != -1 || weberResp.FullScore.Parts[0].Transpose.Chromatic != -2 {
+		t.Fatalf("weber part[0] expected Bb clarinet, got %+v", weberResp.FullScore.Parts[0])
+	}
+	var weberPlan playback.Plan
+	if err := json.Unmarshal([]byte(h.CompilePlayback(`{"humanize":false}`)), &weberPlan); err != nil {
+		t.Fatalf("unmarshal weber plan: %v", err)
+	}
+	hasWoodwind, hasPiano := false, false
+	for _, ev := range weberPlan.Events {
+		if ev.Instrument == "woodwind" {
+			hasWoodwind = true
+		}
+		if ev.Instrument == "piano" {
+			hasPiano = true
+		}
+	}
+	if !hasWoodwind || !hasPiano {
+		t.Fatalf("weber plan expected woodwind+piano instruments, got woodwind=%v piano=%v", hasWoodwind, hasPiano)
+	}
+
+	mozartBytes, err := os.ReadFile(filepath.Join("..", "..", "testdata", "corpus", "chamber", "mozart-k155-mvt1.mxl"))
+	if err != nil {
+		t.Fatalf("read mozart: %v", err)
+	}
+	mozartRaw := h.ImportMusicXMLBytes(mozartBytes)
+	var mozartResp DispatchResponse
+	if err := json.Unmarshal([]byte(mozartRaw), &mozartResp); err != nil || !mozartResp.Ok || mozartResp.FullScore == nil {
+		t.Fatalf("ImportMusicXMLBytes(mozart) failed: err=%v ok=%v", err, mozartResp.Ok)
+	}
+	if len(mozartResp.FullScore.Parts) != 4 {
+		t.Fatalf("mozart parts=%d, want 4", len(mozartResp.FullScore.Parts))
+	}
+	for i, want := range wantSQRoles {
+		if mozartResp.FullScore.Parts[i].Role != want {
+			t.Fatalf("mozart part[%d].Role=%q, want %q", i, mozartResp.FullScore.Parts[i].Role, want)
+		}
+	}
+	var mozartPlan playback.Plan
+	if err := json.Unmarshal([]byte(h.CompilePlayback(`{"humanize":false}`)), &mozartPlan); err != nil {
+		t.Fatalf("unmarshal mozart plan: %v", err)
+	}
+	hasStrings := false
+	for _, ev := range mozartPlan.Events {
+		if ev.Instrument == "strings" {
+			hasStrings = true
+		}
+	}
+	if !hasStrings {
+		t.Fatalf("mozart plan expected strings instrument")
+	}
+}

@@ -17,6 +17,7 @@ import type {
   MusicXMLWarning,
   OrnamentKind,
   PartRole,
+  PartTranspositionDTO,
   PitchStep,
   PlayheadFrame,
   RehearsalLinkParams,
@@ -138,8 +139,20 @@ export type EditorAction =
   | { readonly type: "SetKeySignature"; readonly fifths: number; readonly mode: "major" | "minor" }
   | { readonly type: "SetTempo"; readonly bpm: number }
   | { readonly type: "SetStaffClef"; readonly staffId: string; readonly clef: ClefKind }
-  | { readonly type: "AddPart"; readonly role: PartRole; readonly name: string; readonly shortName: string; readonly clefs: readonly ClefKind[] }
+  | { readonly type: "AddPart"; readonly role: PartRole; readonly name: string; readonly shortName: string; readonly clefs: readonly ClefKind[]; readonly transpose?: PartTranspositionDTO }
   | { readonly type: "RemovePart"; readonly partId: string }
+  | {
+      readonly type: "SetPartInstrument";
+      readonly partId?: string;
+      readonly role: PartRole;
+      readonly name?: string;
+      readonly shortName?: string;
+    }
+  | {
+      readonly type: "SetPartTransposition";
+      readonly partId?: string;
+      readonly transpose: PartTranspositionDTO | null;
+    }
   | { readonly type: "SetLayoutMode"; readonly layoutMode: EngraverLayoutMode }
   | { readonly type: "AppendMeasure" }
   | { readonly type: "DeleteMeasure" }

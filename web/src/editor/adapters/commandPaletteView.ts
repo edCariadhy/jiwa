@@ -1,4 +1,5 @@
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
+import { CANONICAL_PART_ROLES, PART_ROLE_LABELS, TRANSPOSITION_PRESETS } from "../domain/ensemblePartPolicy";
 
 interface PaletteItem {
   readonly label: string;
@@ -53,6 +54,18 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
   { label: "Append Measure", shortcut: "Cmd+B", action: { type: "AppendMeasure" } },
   { label: "New: SATB Choir", shortcut: "", action: { type: "SelectPreset", preset: "satb-choir" } },
   { label: "New: SATB + Piano", shortcut: "", action: { type: "SelectPreset", preset: "satb-piano" } },
+  { label: "New: String Quartet", shortcut: "", action: { type: "SelectPreset", preset: "string-quartet" } },
+  { label: "New: Clarinet + Piano", shortcut: "", action: { type: "SelectPreset", preset: "clarinet-piano" } },
+  ...CANONICAL_PART_ROLES.map((role): PaletteItem => ({
+    label: `Set Part Instrument: ${PART_ROLE_LABELS[role]}`,
+    shortcut: "",
+    action: { type: "SetPartInstrument", role },
+  })),
+  ...TRANSPOSITION_PRESETS.map((preset): PaletteItem => ({
+    label: `Transpose Part: ${preset.label}`,
+    shortcut: "",
+    action: { type: "SetPartTransposition", transpose: preset.transpose },
+  })),
   { label: "Load Demo: Abide With Me (SATB)", shortcut: "", action: { type: "LoadDemoRequested" } },
   { label: "Print / Paginated View", shortcut: "", action: { type: "SetLayoutMode", layoutMode: "paginated" } },
   { label: "Continuous Flow View", shortcut: "", action: { type: "SetLayoutMode", layoutMode: "continuous" } },

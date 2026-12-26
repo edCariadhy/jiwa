@@ -657,6 +657,35 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       ],
     };
 
+    // Slice 6 Fixture #9: Ensemble presets, SetPartInstrument, SetPartTransposition, AddPart with transpose & Undo/Redo
+    client.newPreset("string-quartet");
+    const sqSeedScore = client.getScore();
+    const sqParityScript: ReplayScript = {
+      initialScore: sqSeedScore,
+      ops: [
+        { op: "dispatch", command: { type: "SetPartInstrument", partId: sqSeedScore.parts[0]!.partId, role: "clarinet", name: "Clarinet in Bb", shortName: "Cl." } },
+        { op: "dispatch", command: { type: "SetPartTransposition", partId: sqSeedScore.parts[0]!.partId, transpose: { diatonic: -1, chromatic: -2, octaveChange: 0 } } },
+        { op: "dispatch", command: { type: "SetPartTransposition", partId: sqSeedScore.parts[0]!.partId, transpose: { diatonic: -4, chromatic: -7, octaveChange: 0 } } },
+        { op: "dispatch", command: { type: "SetPartTransposition", partId: sqSeedScore.parts[0]!.partId, transpose: null } },
+        { op: "undo" },
+        { op: "redo" },
+        { op: "dispatch", command: { type: "AddPart", role: "horn", name: "Horn in F", shortName: "Hn.", clefs: ["treble"], transpose: { diatonic: -4, chromatic: -7, octaveChange: 0 } } },
+      ],
+    };
+
+    client.newPreset("clarinet-piano");
+    const cpSeedScore = client.getScore();
+    const cpParityScript: ReplayScript = {
+      initialScore: cpSeedScore,
+      ops: [
+        { op: "dispatch", command: { type: "SetPartInstrument", partId: cpSeedScore.parts[0]!.partId, role: "piano" } },
+        { op: "undo" },
+        { op: "redo" },
+        { op: "dispatch", command: { type: "SetPartInstrument", partId: cpSeedScore.parts[1]!.partId, role: "organ" } },
+        { op: "dispatch", command: { type: "SetPartTransposition", partId: cpSeedScore.parts[0]!.partId, transpose: { diatonic: -1, chromatic: -2, octaveChange: 0 } } },
+      ],
+    };
+
     for (const [name, script] of [
       ["Epic 1 C-Major Scale", { initialScore: base, ops: ep1CMajorOps } satisfies ReplayScript],
       ["Epic 2 Fixture #1 (Abide With Me SATB)", abideScript],
@@ -667,6 +696,8 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       ["Slice 3 Fixture #6 (Articulations, Fermatas & Ornaments)", exprParityScript],
       ["Slice 4 Fixture #7 (Grace Notes & Tuplets)", graceParityScript],
       ["Slice 5 Fixture #8 (Repeats, Voltas & Barlines)", repeatParityScript],
+      ["Slice 6 Fixture #9a (String Quartet Ensemble & Transposition)", sqParityScript],
+      ["Slice 6 Fixture #9b (Clarinet + Piano Instrument Promotion)", cpParityScript],
     ] as const) {
       const cliOut = runReplayViaCli(cliBin, script);
       const wasmOut = runReplayViaWasm(client, script);
@@ -727,6 +758,38 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
     expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
     expect(client.redo().ok).toBe(true);
     expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
+
+    // Slice 6 FullScore/delta-cache parity on ensemble presets, SetPartInstrument, SetPartTransposition, AddPart with transpose
+    expect(client.newPreset("clarinet-piano").ok).toBe(true);
+    expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
+    const cpP0 = client.getScore().parts[0]!.partId;
+    for (const cmd of [
+      { type: "SetPartInstrument", partId: cpP0, role: "piano" },
+      { type: "SetPartTransposition", partId: cpP0, transpose: { diatonic: -1, chromatic: -2, octaveChange: 0 } },
+      { type: "SetPartTransposition", partId: cpP0, transpose: null },
+      { type: "AddPart", role: "horn", name: "Horn in F", shortName: "Hn.", clefs: ["treble"], transpose: { diatonic: -4, chromatic: -7, octaveChange: 0 } },
+    ] satisfies Command[]) {
+      expect(client.dispatch(cmd).ok).toBe(true);
+      expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
+    }
+    expect(client.undo().ok).toBe(true);
+    expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
+    expect(client.redo().ok).toBe(true);
+    expect(client.getScore()).toEqual(JSON.parse(client.exportJson()));
+
+    // JW1 rehearsal hash parity for 5-col Concert C and 6-col transposed clarinet-piano
+    const rawCore = (globalThis as Record<string, unknown>)["__jiwaCore"] as {
+      encodeRehearsalLink(params?: string): string;
+    };
+    client.newPreset("single-melody");
+    const cHash = (JSON.parse(rawCore.encodeRehearsalLink(JSON.stringify({ mode: "rehearse", focus: "all" }))) as { ok: true; hash: string }).hash;
+    const cliCHash = runEncodeLinkViaCli(cliBin, client.exportJson());
+    expect(cliCHash).toEqual({ ok: true, hash: cHash });
+
+    client.newPreset("clarinet-piano");
+    const tHash = (JSON.parse(rawCore.encodeRehearsalLink(JSON.stringify({ mode: "rehearse", focus: "all" }))) as { ok: true; hash: string }).hash;
+    const cliTHash = runEncodeLinkViaCli(cliBin, client.exportJson());
+    expect(cliTHash).toEqual({ ok: true, hash: tHash });
 
     client.dispose();
     await exitPromise;
@@ -852,6 +915,7 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
       "choral/bach-bwv1.6.mxl",
       "choral/bach-bwv10.7.mxl",
       "chamber/mozart-k155-mvt1.mxl",
+      "chamber/corelli-op3no1-grave.xml",
       "keyboard-vocal/joplin-maple-leaf-rag.mxl",
       "ensemble/weber-concertino-clarinet.mxl",
       "ensemble/handel-lascia-chio-pianga.mxl",
@@ -882,6 +946,21 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
         if (relPath === "choral/bach-bwv10.7.mxl" || relPath === "ensemble/weber-concertino-clarinet.mxl") {
           expect(w.element, `${relPath} forbidden expression warning`).not.toMatch(/articulation|fermata|ornament/i);
         }
+        if (relPath === "ensemble/weber-concertino-clarinet.mxl") {
+          expect(w.code, `${relPath} forbidden transposition warning`).not.toBe("WarnTranspositionApplied");
+        }
+      }
+      if (relPath === "ensemble/weber-concertino-clarinet.mxl") {
+        const wScore = client.getScore();
+        expect(wScore.measureMap[0]?.keySignature?.fifths).toBe(-3);
+        expect(wScore.parts[0]?.role).toBe("clarinet");
+        expect(wScore.parts[0]?.transpose).toEqual({ diatonic: -1, chromatic: -2 });
+      }
+      if (relPath === "chamber/mozart-k155-mvt1.mxl") {
+        expect(client.getScore().parts.map((p) => p.role)).toEqual(["violin", "violin", "viola", "cello"]);
+      }
+      if (relPath === "chamber/corelli-op3no1-grave.xml") {
+        expect(client.getScore().parts.map((p) => p.role)).toEqual(["violin", "violin", "organ"]);
       }
       const wasmJson = client.exportJson();
       expect(wasmJson, `${relPath} .jiwa.json parity`).toBe(cliOut.json);

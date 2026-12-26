@@ -3,9 +3,10 @@ import { Rational } from "../../contracts";
 import type { ArrangeSubstate, EditorAction, EditorPosture, EditorSnapshot } from "./actions";
 import { ChordStackSession } from "./chordStack";
 import { ChordVoicePolicy } from "./chordVoicePolicy";
-import { CursorPosition, getActiveKeySignature, getTimeSignatureAt } from "./cursor";
+import { CursorPosition, getTimeSignatureAt } from "./cursor";
 import { DurationSelection } from "./durationSelection";
 import type { EditorEffect } from "./effects";
+import { EnsemblePartPolicy } from "./ensemblePartPolicy";
 import { ExpressionPolicy } from "./expressionPolicy";
 import { GraceTupletPolicy } from "./graceTupletPolicy";
 import { RepeatVoltaPolicy } from "./repeatVoltaPolicy";
@@ -324,6 +325,12 @@ export class EditorSession {
         next = this.stopIfPaused(next, effects);
         return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "DeleteMeasure", measureId } }]);
       }
+      case "SetPartInstrument": case "SetPartTransposition": {
+        const cmd = score ? EnsemblePartPolicy.buildCommand(action, score, next.cursor, next.selection) : null;
+        if (!cmd) return this.commit(next, [{ type: "AnnouncePolite", message: EnsemblePartPolicy.rejectionMessage(action) }]);
+        next = this.stopIfPaused(next, effects);
+        return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: cmd }]);
+      }
       case "SetMetadata": case "SetTimeSignature": case "SetPickupDuration": case "SetKeySignature":
       case "SetTempo": case "SetStaffClef": case "AddPart": case "RemovePart": case "DispatchCommandDirect":
         next = this.stopIfPaused(next, effects);
@@ -346,10 +353,10 @@ export class EditorSession {
       return this.commit(next, [...effects, { type: "DispatchCommand", origin: "voice", command: cmd }]);
     }
     const loc = ChordVoicePolicy.resolveTargetPitchedEvent(score, next.cursor, next.selection?.primaryEventId ?? null, next.lastEnteredEventId);
-    const res = !loc ? null : action.type === "AddChordInterval" ? ChordVoicePolicy.buildAddChordToneByInterval(loc, action.interval, getActiveKeySignature(score)) : ChordVoicePolicy.buildRemoveTopChordTone(loc);
+    const res = !loc ? null : action.type === "AddChordInterval" ? ChordVoicePolicy.buildAddChordToneByInterval(loc, action.interval, EnsemblePartPolicy.resolveWrittenKeySignature(score, loc.partId, loc.measureIndex)) : ChordVoicePolicy.buildRemoveTopChordTone(loc);
     if (!res) return this.commit(next, [{ type: "AnnouncePolite", message: action.type === "RemoveTopChordTone" ? "No extra chord tone to remove." : "Cannot add chord interval here." }]);
     next = this.stopIfPaused(next, effects);
-    return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: res.midiPitches, partRole: loc!.partRole }]);
+    return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: EnsemblePartPolicy.toSoundingMidiPitches(score, loc!.partId, res.midiPitches), partRole: loc!.partRole }]);
   }
 
   private handleNoteEntry(action: Extract<EditorAction, { type: "EnterPitch" | "EnterRest" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
@@ -363,8 +370,8 @@ export class EditorSession {
 
     if (isNote && next.chordInputMode) {
       const atCursor = next.cursor.resolveEventAt(score);
-      const res = atCursor && atCursor.event.kind !== "rest" ? ChordVoicePolicy.buildAddChordToneByStep(atCursor, action.step, getActiveKeySignature(score)) : null;
-      if (res) return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: res.midiPitches, partRole: atCursor!.partRole }]);
+      const res = atCursor && atCursor.event.kind !== "rest" ? ChordVoicePolicy.buildAddChordToneByStep(atCursor, action.step, EnsemblePartPolicy.resolveWrittenKeySignature(score, atCursor.partId, mIdx)) : null;
+      if (res) return this.commit(next, [...effects, { type: "DispatchCommand", origin: "chord-entry", command: res.command }, { type: "AuditionChord", pitches: EnsemblePartPolicy.toSoundingMidiPitches(score, atCursor!.partId, res.midiPitches), partRole: atCursor!.partRole }]);
     }
 
     if (next.substate === "ChordStack" && next.chordStack && isNote) {
@@ -375,7 +382,7 @@ export class EditorSession {
       next = { ...next, chordStack: adv.next };
       effects.push(
         { type: "DispatchCommand", origin: "chord-stack", command: { type: "PutEvent", partId: st?.partId, staffId, measureId: adv.next.measureId, voiceId: vId, offset: adv.next.offset, kind: "note", duration: next.duration.resolveFraction(activeTs), pitchInput: { step: action.step }, autoTie: true } },
-        { type: "AuditionChord", pitches: adv.pitches, partRole: st?.partRole },
+        { type: "AuditionChord", pitches: EnsemblePartPolicy.toSoundingMidiPitches(score, st?.partId, adv.pitches), partRole: st?.partRole },
       );
       return this.commit(next, effects);
     }

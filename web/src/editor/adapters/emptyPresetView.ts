@@ -23,6 +23,8 @@ export class EmptyPresetView {
       ["New SATB Choir", { type: "SelectPreset", preset: "satb-choir" }],
       ["New SATB + Piano", { type: "SelectPreset", preset: "satb-piano" }],
       ["Single Melody", { type: "SelectPreset", preset: "single-melody" }],
+      ["New: String Quartet", { type: "SelectPreset", preset: "string-quartet" }],
+      ["New: Clarinet + Piano", { type: "SelectPreset", preset: "clarinet-piano" }],
       ["Import .jiwa.json", { type: "OpenJsonRequested" }],
       ["Import .musicxml / .mxl", { type: "ImportMusicXmlRequested" }],
       ["Abide With Me (Demo)", { type: "LoadDemoRequested" }],
