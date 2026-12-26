@@ -355,4 +355,107 @@ describe("SvgDomGeometryExtractor (Page-CTM & Per-Staff Cached)", () => {
       (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
     }
   });
+
+  it("ignores g.artic, g.fermata, g.trill, g.turn, and g.mordent in both g.measure and g.layer and preserves notehead anchors (F-10N1, F-10N2, M-20)", () => {
+    const svgMarkup = `
+      <svg viewBox="0 0 920 320" xmlns="http://www.w3.org/2000/svg">
+        <svg class="definition-scale" viewBox="0 0 23000 8000">
+          <g class="page-margin">
+            <g class="system">
+              <g id="m_1" class="measure" data-n="1">
+                <g class="mNum"><text x="50" y="300">1</text></g>
+                <g class="staff" data-n="1">
+                  <path d="M0 500 L5000 500" />
+                  <path d="M0 1300 L5000 1300" />
+                  <g class="layer" data-n="1">
+                    <g id="e_n1" class="note">
+                      <g class="notehead nh_n1"></g>
+                      <g id="ar_e_n1" class="artic"></g>
+                    </g>
+                    <g id="e_c1" class="chord">
+                      <g id="e_c1__p0" class="note"><g class="notehead nh_c0"></g></g>
+                      <g id="e_c1__p1" class="note"><g class="notehead nh_c1"></g></g>
+                      <g class="artic"></g>
+                    </g>
+                    <g id="e_r1" class="rest"></g>
+                    <g id="fm_layer_defensive" class="fermata"></g>
+                    <g id="tr_layer_defensive" class="trill"></g>
+                    <g id="tu_layer_defensive" class="turn"></g>
+                    <g id="mo_layer_defensive" class="mordent"></g>
+                  </g>
+                </g>
+                <g id="fm_e_n1" class="fermata"></g>
+                <g id="tr_e_n1" class="trill"></g>
+                <g id="tu_e_c1" class="turn"></g>
+                <g id="mo_e_c1" class="mordent"></g>
+                <g id="fm_e_r1" class="fermata"></g>
+                <g class="barLine"><path d="M4980 500 L4980 1300" /></g>
+              </g>
+            </g>
+          </g>
+        </svg>
+      </svg>
+    `;
+
+    const prevDOMPoint = (globalThis as { DOMPoint?: unknown }).DOMPoint;
+    (globalThis as { DOMPoint?: unknown }).DOMPoint = class {
+      constructor(public x: number, public y: number) {}
+      matrixTransform(m: FakeMatrix) {
+        return { x: m.a * this.x + m.c * this.y + m.e, y: m.b * this.x + m.d * this.y + m.f };
+      }
+    };
+
+    try {
+      const extractor = new SvgDomGeometryExtractor();
+      const rootCtm = makeMatrix(1, 1, 0, 0);
+      const innerCtm = makeMatrix(1, 1, 0, 0);
+
+      const origSvgProto = SVGElement.prototype as unknown as Record<string, unknown>;
+      const prevGetBBox = origSvgProto.getBBox;
+      const prevGetScreenCTM = origSvgProto.getScreenCTM;
+
+      origSvgProto.getScreenCTM = function (this: SVGElement) {
+        return this.tagName.toLowerCase() === "svg" && !this.classList.contains("definition-scale")
+          ? rootCtm
+          : innerCtm;
+      };
+      origSvgProto.getBBox = function (this: SVGElement): FakeBox {
+        if (this.id === "e_n1") return { x: 40, y: 10, width: 80, height: 220 };
+        if (this.classList.contains("nh_n1")) return { x: 50, y: 80, width: 20, height: 10 };
+        if (this.id === "e_c1") return { x: 140, y: 10, width: 80, height: 240 };
+        if (this.classList.contains("nh_c0")) return { x: 150, y: 70, width: 20, height: 10 };
+        if (this.classList.contains("nh_c1")) return { x: 170, y: 110, width: 20, height: 10 };
+        if (this.classList.contains("staff")) return { x: 0, y: 50, width: 500, height: 120 };
+        if (this.tagName.toLowerCase() === "path") {
+          const d = this.getAttribute("d") ?? "";
+          const y = d.includes("1300") ? 170 : 50;
+          return { x: 0, y, width: 500, height: 0 };
+        }
+        return { x: 240, y: 60, width: 24, height: 24 };
+      };
+
+      try {
+        const raw = extractor.extractPageGeometry(0, svgMarkup, 0);
+        expect(raw.events.map((e) => e.eventId)).toEqual(["e_n1", "e_c1", "e_r1"]);
+        expect(
+          raw.events.some((e) => /^(fm_|tr_|tu_|mo_|ar_)/.test(e.eventId))
+        ).toBe(false);
+
+        const n1 = raw.events[0]!;
+        expect(n1.anchorX).toBeCloseTo(60, 5);
+        expect(n1.noteheadCenterY).toBeCloseTo(85, 5);
+
+        const c1 = raw.events[1]!;
+        expect(c1.anchorX).toBeCloseTo(170, 5);
+        expect(c1.noteheadCenterY).toBeCloseTo(95, 5);
+
+        extractor.dispose();
+      } finally {
+        origSvgProto.getBBox = prevGetBBox;
+        origSvgProto.getScreenCTM = prevGetScreenCTM;
+      }
+    } finally {
+      (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
+    }
+  });
 });

@@ -13,6 +13,13 @@ export { Rational } from "../contracts/rational";
 export { ClefSpec, type MeiClefShape } from "./core/clef";
 export { MetricContext } from "./core/metricContext";
 export { DurationSpec, type MeiDur, type TupletRatio } from "./core/duration";
+export {
+  EventExpressionSpec,
+  type FermataControlDescriptor,
+  type MeiArticToken,
+  type MeiFermataShape,
+  type OrnamentControlDescriptor,
+} from "./core/expression";
 export { KeySignatureSpec } from "./core/keySignature";
 export {
   SpanIndex,

@@ -4,6 +4,7 @@ import { Rational } from "../../contracts/rational";
 import { ClefSpec } from "../core/clef";
 import { DurationSpec } from "../core/duration";
 import { EngraverError } from "../core/errors";
+import { EventExpressionSpec } from "../core/expression";
 import { KeySignatureSpec } from "../core/keySignature";
 import { MetricContext } from "../core/metricContext";
 import { RenderConfig } from "../core/renderConfig";
@@ -585,5 +586,205 @@ describe("RenderConfig", () => {
     expect(() =>
       RenderConfig.fromOptions({ pageWidthPx: 920, layoutMode: "ribbon" as never })
     ).toThrowError(EngraverError);
+  });
+});
+
+describe("EventExpressionSpec", () => {
+  it("maps canonical articulations, fermatas, and ornaments to MEI tokens and deterministic control descriptors", () => {
+    const plain = EventExpressionSpec.fromEvent({
+      eventId: "e_plain",
+      kind: "note",
+      duration: { num: 1, den: 4 },
+      pitch: { step: "C", alter: 0, octave: 4 },
+    });
+    expect(plain.hasArticulations()).toBe(false);
+    expect(plain.articulationMeiTokens()).toEqual([]);
+    expect(plain.fermataControl("e_plain", 1)).toBeNull();
+    expect(plain.ornamentControls("e_plain", 1)).toEqual([]);
+
+    const noteSpec = EventExpressionSpec.fromEvent({
+      eventId: "e_expr",
+      kind: "note",
+      duration: { num: 1, den: 4 },
+      pitch: { step: "C", alter: 0, octave: 4 },
+      articulations: ["staccato", "accent", "marcato", "tenuto"],
+      fermata: "angled",
+      ornaments: ["trill", "turn", "mordent"],
+    });
+    expect(noteSpec.hasArticulations()).toBe(true);
+    expect(noteSpec.articulationMeiTokens()).toEqual(["stacc", "acc", "marc", "ten"]);
+    expect(noteSpec.fermataControl("e_expr", 2)).toEqual({
+      xmlId: "fm_e_expr",
+      staffN: 2,
+      targetEventId: "e_expr",
+      form: "norm",
+      shape: "angular",
+      place: "above",
+    });
+    expect(noteSpec.ornamentControls("e_expr", 2)).toEqual([
+      { kind: "trill", xmlId: "tr_e_expr", staffN: 2, targetEventId: "e_expr", form: null, place: "above" },
+      { kind: "turn", xmlId: "tu_e_expr", staffN: 2, targetEventId: "e_expr", form: "upper", place: "above" },
+      { kind: "mordent", xmlId: "mo_e_expr", staffN: 2, targetEventId: "e_expr", form: "lower", place: "above" },
+    ]);
+
+    const restNormal = EventExpressionSpec.fromEvent({
+      eventId: "r_1",
+      kind: "rest",
+      duration: { num: 1, den: 1 },
+      fermata: "normal",
+    });
+    expect(restNormal.hasArticulations()).toBe(false);
+    expect(restNormal.fermataControl("r_1", 1)).toEqual({
+      xmlId: "fm_r_1",
+      staffN: 1,
+      targetEventId: "r_1",
+      form: "norm",
+      shape: null,
+      place: "above",
+    });
+
+    const restSquare = EventExpressionSpec.fromEvent({
+      eventId: "r_2",
+      kind: "rest",
+      duration: { num: 1, den: 4 },
+      fermata: "square",
+    });
+    expect(restSquare.fermataControl("r_2", 3)?.shape).toBe("square");
+
+    expect(
+      EventExpressionSpec.collectControlIds({
+        eventId: "e_ids",
+        kind: "chord",
+        duration: { num: 1, den: 4 },
+        pitches: [
+          { step: "C", alter: 0, octave: 4 },
+          { step: "E", alter: 0, octave: 4 },
+        ],
+        fermata: "normal",
+        ornaments: ["trill", "turn", "mordent"],
+      })
+    ).toEqual(["fm_e_ids", "tr_e_ids", "tu_e_ids", "mo_e_ids"]);
+  });
+
+  it("enforces Go-core validation parity for enums, canonical order, duplicates, prototype keys, and rest restrictions (F-09N1)", () => {
+    const check = (ev: Parameters<typeof EventExpressionSpec.validateEvent>[0]) => {
+      const reasons: string[] = [];
+      EventExpressionSpec.validateEvent(ev, reasons);
+      return reasons;
+    };
+
+    // Valid rest with empty arrays or omitted
+    expect(check({ eventId: "r_ok", kind: "rest", duration: { num: 1, den: 4 }, fermata: "angled" })).toEqual([]);
+    expect(
+      check({
+        eventId: "r_empty",
+        kind: "rest",
+        duration: { num: 1, den: 4 },
+        articulations: [],
+        ornaments: [],
+      } as unknown as Parameters<typeof EventExpressionSpec.validateEvent>[0])
+    ).toEqual([]);
+
+    // Reject articulations/ornaments on rest (non-empty or non-array)
+    expect(
+      check({
+        eventId: "r_art",
+        kind: "rest",
+        duration: { num: 1, den: 4 },
+        articulations: ["staccato"],
+      } as unknown as Parameters<typeof EventExpressionSpec.validateEvent>[0]).join(" ")
+    ).toContain("articulations");
+    expect(
+      check({
+        eventId: "r_art_bad",
+        kind: "rest",
+        duration: { num: 1, den: 4 },
+        articulations: "staccato",
+      } as unknown as Parameters<typeof EventExpressionSpec.validateEvent>[0]).join(" ")
+    ).toContain("articulations");
+    expect(
+      check({
+        eventId: "r_orn",
+        kind: "rest",
+        duration: { num: 1, den: 4 },
+        ornaments: ["trill"],
+      } as unknown as Parameters<typeof EventExpressionSpec.validateEvent>[0]).join(" ")
+    ).toContain("ornaments");
+
+    // Reject invalid enums (including prototype keys)
+    expect(
+      check({
+        eventId: "n_bad_art",
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        articulations: ["staccatissimo" as never],
+      }).join(" ")
+    ).toContain("Invalid articulation");
+    expect(
+      check({
+        eventId: "n_proto",
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        fermata: "toString" as never,
+      }).join(" ")
+    ).toContain("Invalid fermata");
+    expect(
+      check({
+        eventId: "n_bad_orn",
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        ornaments: ["schleifer" as never],
+      }).join(" ")
+    ).toContain("Invalid ornament");
+
+    // Reject duplicate and unsorted lists
+    expect(
+      check({
+        eventId: "n_dup_art",
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        articulations: ["staccato", "staccato"],
+      }).join(" ")
+    ).toContain("Duplicate articulation");
+    expect(
+      check({
+        eventId: "n_unsort_art",
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        articulations: ["accent", "staccato"],
+      }).join(" ")
+    ).toContain("order");
+    expect(
+      check({
+        eventId: "n_nonadj_dup_art",
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        articulations: ["accent", "staccato", "accent"],
+      }).join(" ")
+    ).toContain("Duplicate articulation");
+    expect(
+      check({
+        eventId: "n_dup_orn",
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        ornaments: ["mordent", "mordent"],
+      }).join(" ")
+    ).toContain("Duplicate ornament");
+    expect(
+      check({
+        eventId: "n_unsort_orn",
+        kind: "note",
+        duration: { num: 1, den: 4 },
+        pitch: { step: "C", alter: 0, octave: 4 },
+        ornaments: ["turn", "trill"],
+      }).join(" ")
+    ).toContain("order");
   });
 });

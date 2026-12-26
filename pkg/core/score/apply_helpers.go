@@ -190,6 +190,9 @@ func measureEqual(a, b Measure) bool {
 			if !ea.EqualPitches(eb) {
 				return false
 			}
+			if !ea.EqualExpressions(eb) {
+				return false
+			}
 			if len(ea.Lyrics) != len(eb.Lyrics) {
 				return false
 			}

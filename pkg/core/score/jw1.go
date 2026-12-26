@@ -73,6 +73,7 @@ func serializeJW1(s *Score) string {
 			}
 		}
 	}
+	encodeJW1Expressions(&b, s, evSeqMap)
 	for _, sp := range s.Spans {
 		sSeq := staffSeqMap[sp.StaffID]
 		e1 := evSeqMap[sp.StartEventID]
@@ -126,6 +127,7 @@ func parseJW1(raw string) (*Score, error) {
 
 	var staffBySeq []NodeID
 	var evIDBySeq []NodeID
+	var evLocBySeq []jw1EventLoc
 
 	for _, line := range lines[1:] {
 		if line == "" {
@@ -175,18 +177,26 @@ func parseJW1(raw string) (*Score, error) {
 				return nil, NewDomainError(ErrInvalidScore, "JW1 voice target out of bounds")
 			}
 			vID := s.MintID(PrefixVoice)
+			vIdx := len(s.Parts[pIdx].Staves[sIdx].Measures[mIdx].Voices)
 			var events []note.Event
-			for _, tok := range strings.Fields(cols[5]) {
+			for evIdx, tok := range strings.Fields(cols[5]) {
 				ev, err := decodeJW1Event(s, tok)
 				if err != nil {
 					return nil, err
 				}
 				evIDBySeq = append(evIDBySeq, NodeID(ev.EventID))
+				evLocBySeq = append(evLocBySeq, jw1EventLoc{
+					pIdx: pIdx, sIdx: sIdx, mIdx: mIdx, vIdx: vIdx, evIdx: evIdx,
+				})
 				events = append(events, ev)
 			}
 			s.Parts[pIdx].Staves[sIdx].Measures[mIdx].Voices = append(s.Parts[pIdx].Staves[sIdx].Measures[mIdx].Voices, note.Voice{
 				VoiceID: string(vID), Events: events,
 			})
+		case "E":
+			if err := parseJW1Expression(s, cols, evLocBySeq); err != nil {
+				return nil, err
+			}
 		case "S":
 			if err := parseJW1Span(s, cols, staffBySeq, evIDBySeq); err != nil {
 				return nil, err

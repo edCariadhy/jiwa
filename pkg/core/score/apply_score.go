@@ -226,7 +226,7 @@ func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, Patch,
 				origM := s.Parts[pIdx].Staves[sIdx].Measures[i]
 				afterM := origM.Clone()
 				for vIdx, origV := range origM.Voices {
-					pinned := collectSurvivingNotes(origV, measure.Fraction{}, measure.Fraction{}, "")
+					pinned := collectSurvivingWithinCapacity(origV, next.EffectiveCapacity(i))
 					normV, err := normalizeMeasureVoice(next, i, origV, pinned)
 					if err != nil {
 						return nil, Patch{}, nil, false, err
@@ -284,7 +284,7 @@ func (s *Score) applySetPickupDuration(c SetPickupDurationCommand) (*Score, Patc
 			origM := s.Parts[pIdx].Staves[sIdx].Measures[0]
 			afterM := origM.Clone()
 			for vIdx, origV := range origM.Voices {
-				pinned := collectSurvivingNotes(origV, measure.Fraction{}, measure.Fraction{}, "")
+				pinned := collectSurvivingWithinCapacity(origV, next.EffectiveCapacity(0))
 				normV, err := normalizeMeasureVoice(next, 0, origV, pinned)
 				if err != nil {
 					return nil, Patch{}, nil, false, err

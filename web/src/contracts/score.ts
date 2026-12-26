@@ -18,6 +18,9 @@ export type EnsemblePreset = "satb-choir" | "satb-piano" | "single-melody";
 export type SyllabicKind = "single" | "begin" | "middle" | "end";
 export type DynamicLevel = "pp" | "p" | "mp" | "mf" | "f" | "ff";
 export type HairpinDirection = "cresc" | "dim";
+export type ArticulationKind = "staccato" | "accent" | "marcato" | "tenuto";
+export type FermataKind = "normal" | "angled" | "square";
+export type OrnamentKind = "trill" | "turn" | "mordent";
 
 export interface LyricDTO {
   readonly verse: 1 | 2 | 3 | 4;
@@ -57,6 +60,9 @@ export interface NoteEventDTO {
   readonly duration: Fraction;
   readonly pitch: Pitch;
   readonly lyrics?: readonly LyricDTO[];
+  readonly articulations?: readonly ArticulationKind[];
+  readonly fermata?: FermataKind;
+  readonly ornaments?: readonly OrnamentKind[];
 }
 
 export interface ChordEventDTO {
@@ -65,12 +71,16 @@ export interface ChordEventDTO {
   readonly duration: Fraction;
   readonly pitches: readonly Pitch[];
   readonly lyrics?: readonly LyricDTO[];
+  readonly articulations?: readonly ArticulationKind[];
+  readonly fermata?: FermataKind;
+  readonly ornaments?: readonly OrnamentKind[];
 }
 
 export interface RestEventDTO {
   readonly eventId: string;
   readonly kind: "rest";
   readonly duration: Fraction;
+  readonly fermata?: FermataKind;
 }
 
 export type EventDTO = NoteEventDTO | ChordEventDTO | RestEventDTO;

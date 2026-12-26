@@ -758,4 +758,233 @@ describe("MeiSerializer", () => {
     expect(doc.xml).toContain('<note xml:id="e_m2_v4" pname="c" oct="4" dur="1" stem.dir="down"/>');
     expect(doc.xml).not.toContain("<mRest");
   });
+
+  it("serializes child <artic> before <verse> (including tied continuations) and measure-level <fermata>/<trill>/<turn>/<mordent> after </staff> (including <mRest>) (F-09A, F-09B, F-09C, F-09N3)", () => {
+    const c4: Pitch = { step: "C", alter: 0, octave: 4 };
+    const e4: Pitch = { step: "E", alter: 0, octave: 4 };
+    const g4: Pitch = { step: "G", alter: 0, octave: 4 };
+
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 300,
+      metadata: { title: "Expressions", composer: "Test" },
+      measureMap: [
+        {
+          measureId: "m_1",
+          index: 0,
+          timeSignature: { beats: 4, beatType: 4 },
+          keySignature: { fifths: 0, mode: "major" },
+        },
+        { measureId: "m_2", index: 1 },
+      ],
+      parts: [
+        {
+          partId: "p_1",
+          name: "Clarinet",
+          shortName: "Cl",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s_1",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m_1",
+                  voices: [
+                    {
+                      voiceId: "v_1_m1",
+                      events: [
+                        {
+                          eventId: "e1",
+                          kind: "note",
+                          duration: { num: 1, den: 4 },
+                          pitch: c4,
+                          articulations: ["staccato", "accent", "marcato", "tenuto"],
+                          lyrics: [{ verse: 1, text: "La", syllabic: "single" }],
+                          fermata: "normal",
+                        },
+                        {
+                          eventId: "e2",
+                          kind: "chord",
+                          duration: { num: 1, den: 4 },
+                          pitches: [c4, e4, g4],
+                          articulations: ["staccato", "accent", "marcato", "tenuto"],
+                          lyrics: [{ verse: 1, text: "Sol", syllabic: "single" }],
+                          fermata: "angled",
+                        },
+                        {
+                          eventId: "e3",
+                          kind: "note",
+                          duration: { num: 1, den: 4 },
+                          pitch: e4,
+                          fermata: "square",
+                          ornaments: ["trill", "turn", "mordent"],
+                        },
+                        {
+                          eventId: "e4",
+                          kind: "note",
+                          duration: { num: 1, den: 4 },
+                          pitch: g4,
+                        },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  measureId: "m_2",
+                  voices: [
+                    {
+                      voiceId: "v_1_m2",
+                      events: [
+                        {
+                          eventId: "r_m37",
+                          kind: "rest",
+                          duration: { num: 1, den: 1 },
+                          fermata: "normal",
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          partId: "p_2",
+          name: "Piano",
+          shortName: "Pno",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s_2",
+              clef: "bass",
+              measures: [
+                {
+                  measureId: "m_1",
+                  voices: [
+                    {
+                      voiceId: "v_2_m1",
+                      events: [
+                        {
+                          eventId: "e5",
+                          kind: "note",
+                          duration: { num: 1, den: 2 },
+                          pitch: c4,
+                        },
+                        {
+                          eventId: "e6",
+                          kind: "note",
+                          duration: { num: 1, den: 2 },
+                          pitch: c4,
+                          articulations: ["staccato"],
+                          fermata: "normal",
+                          lyrics: [{ verse: 1, text: "TIED_DROP", syllabic: "single" }],
+                        },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  measureId: "m_2",
+                  voices: [
+                    {
+                      voiceId: "v_2_m2",
+                      events: [
+                        {
+                          eventId: "r_p37",
+                          kind: "rest",
+                          duration: { num: 1, den: 4 },
+                          fermata: "normal",
+                        },
+                        {
+                          eventId: "r_p37_rest",
+                          kind: "rest",
+                          duration: { num: 3, den: 4 },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      spans: [
+        { spanId: "t_tie", kind: "tie", staffId: "s_2", voiceSlot: 0, startEventId: "e5", endEventId: "e6" },
+      ],
+    };
+
+    const doc = serializer.serialize(score);
+    const m1Start = doc.xml.indexOf('<measure xml:id="m_1"');
+    const m1End = doc.xml.indexOf("</measure>", m1Start);
+    const m1Xml = doc.xml.slice(m1Start, m1End);
+    const m1LastStaffEnd = m1Xml.lastIndexOf("</staff>");
+    const m1AfterStaves = m1Xml.slice(m1LastStaffEnd + "</staff>".length);
+
+    // F-09A: <artic> inside <note> and <chord> strictly after child <note>s and before <verse>
+    expect(m1Xml).toContain(
+      '<note xml:id="e1" pname="c" oct="4" dur="4"><artic artic="stacc acc marc ten"/><verse n="1"><syl>La</syl></verse></note>'
+    );
+    expect(m1Xml).toContain(
+      '<note xml:id="e2__p2" pname="g" oct="4"/><artic artic="stacc acc marc ten"/><verse n="1"><syl>Sol</syl></verse></chord>'
+    );
+
+    // Tied continuation preserves <artic> and <fermata> while still suppressing <verse> (M-18)
+    expect(m1Xml).toContain('<note xml:id="e6" pname="c" oct="4" dur="2"><artic artic="stacc"/></note>');
+    expect(m1Xml).not.toContain("TIED_DROP");
+    expect(m1AfterStaves).toContain(
+      '<fermata xml:id="fm_e6" staff="2" startid="#e6" form="norm" place="above"/>'
+    );
+
+    // F-09B: Control events strictly after </staff>
+    expect(m1AfterStaves).toContain(
+      '<fermata xml:id="fm_e1" staff="1" startid="#e1" form="norm" place="above"/>'
+    );
+    expect(m1AfterStaves).toContain(
+      '<fermata xml:id="fm_e2" staff="1" startid="#e2" form="norm" shape="angular" place="above"/>'
+    );
+    expect(m1AfterStaves).toContain(
+      '<fermata xml:id="fm_e3" staff="1" startid="#e3" form="norm" shape="square" place="above"/>'
+    );
+    expect(m1AfterStaves).toContain('<trill xml:id="tr_e3" staff="1" startid="#e3" place="above"/>');
+    expect(m1AfterStaves).toContain(
+      '<turn xml:id="tu_e3" staff="1" startid="#e3" form="upper" place="above"/>'
+    );
+    expect(m1AfterStaves).toContain(
+      '<mordent xml:id="mo_e3" staff="1" startid="#e3" form="lower" place="above"/>'
+    );
+    const m1InsideStaves = m1Xml.slice(0, m1LastStaffEnd);
+    expect(m1InsideStaves).not.toMatch(/<(fermata|trill|turn|mordent)\b/);
+
+    // F-09C: Weber m37 whole-bar <mRest> + quarter <rest> fermatas after </staff> (M-19)
+    const m2Start = doc.xml.indexOf('<measure xml:id="m_2"');
+    const m2End = doc.xml.indexOf("</measure>", m2Start);
+    const m2Xml = doc.xml.slice(m2Start, m2End);
+    const m2LastStaffEnd = m2Xml.lastIndexOf("</staff>");
+    const m2AfterStaves = m2Xml.slice(m2LastStaffEnd + "</staff>".length);
+
+    expect(m2Xml).toContain('<mRest xml:id="r_m37"/>');
+    expect(m2Xml).toContain('<rest xml:id="r_p37" dur="4"/>');
+    expect(m2AfterStaves).toContain(
+      '<fermata xml:id="fm_r_m37" staff="1" startid="#r_m37" form="norm" place="above"/>'
+    );
+    expect(m2AfterStaves).toContain(
+      '<fermata xml:id="fm_r_p37" staff="2" startid="#r_p37" form="norm" place="above"/>'
+    );
+  });
+
+  it("produces byte-identical MEI output when expression fields are omitted (backward compatibility)", () => {
+    const plain = buildSingleMelodyScore("Plain", 0, 4, 4, [
+      {
+        events: [
+          { kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "C", alter: 0, octave: 4 } },
+          { kind: "rest", duration: { num: 1, den: 2 } },
+        ],
+      },
+    ]);
+    const xml = serializer.serialize(plain).xml;
+    expect(xml).not.toMatch(/<(artic|fermata|trill|turn|mordent)\b/);
+  });
 });

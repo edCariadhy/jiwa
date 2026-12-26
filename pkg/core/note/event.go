@@ -50,12 +50,15 @@ func (l Lyric) Validate() error {
 
 // Event represents a single note, chord, or rest in a Voice.
 type Event struct {
-	EventID  string           `json:"eventId"`
-	Kind     EventKind        `json:"kind"`
-	Duration measure.Fraction `json:"duration"`
-	Pitch    *Pitch           `json:"pitch,omitempty"`
-	Pitches  []Pitch          `json:"pitches,omitempty"`
-	Lyrics   []Lyric          `json:"lyrics,omitempty"`
+	EventID       string             `json:"eventId"`
+	Kind          EventKind          `json:"kind"`
+	Duration      measure.Fraction   `json:"duration"`
+	Pitch         *Pitch             `json:"pitch,omitempty"`
+	Pitches       []Pitch            `json:"pitches,omitempty"`
+	Lyrics        []Lyric            `json:"lyrics,omitempty"`
+	Articulations []ArticulationKind `json:"articulations,omitempty"`
+	Fermata       *FermataKind       `json:"fermata,omitempty"`
+	Ornaments     []OrnamentKind     `json:"ornaments,omitempty"`
 }
 
 // NewNote constructs a pitched note Event, guaranteeing KindNote with a non-nil Pitch.
@@ -217,12 +220,18 @@ func (e Event) Validate() error {
 		if err := e.Pitch.Validate(); err != nil {
 			return err
 		}
-		return validateLyricsSlice(e.Lyrics)
+		if err := validateLyricsSlice(e.Lyrics); err != nil {
+			return err
+		}
+		return e.validateExpressions()
 	case KindChord:
 		if err := e.validateChord(); err != nil {
 			return err
 		}
-		return validateLyricsSlice(e.Lyrics)
+		if err := validateLyricsSlice(e.Lyrics); err != nil {
+			return err
+		}
+		return e.validateExpressions()
 	case KindRest:
 		if e.Pitch != nil || len(e.Pitches) > 0 {
 			return fmt.Errorf("%w: rest event %s cannot carry pitch", ErrInvalidEvent, e.EventID)
@@ -230,7 +239,7 @@ func (e Event) Validate() error {
 		if len(e.Lyrics) > 0 {
 			return fmt.Errorf("%w: rest event %s cannot carry lyrics", ErrInvalidEvent, e.EventID)
 		}
-		return nil
+		return e.validateExpressions()
 	default:
 		return fmt.Errorf("%w: unknown event kind %q", ErrInvalidEvent, e.Kind)
 	}
@@ -384,6 +393,20 @@ func (e Event) Clone() Event {
 		cp.Lyrics = append([]Lyric(nil), e.Lyrics...)
 	} else {
 		cp.Lyrics = nil
+	}
+	if len(e.Articulations) > 0 {
+		cp.Articulations = append([]ArticulationKind(nil), e.Articulations...)
+	} else {
+		cp.Articulations = nil
+	}
+	if e.Fermata != nil {
+		f := *e.Fermata
+		cp.Fermata = &f
+	}
+	if len(e.Ornaments) > 0 {
+		cp.Ornaments = append([]OrnamentKind(nil), e.Ornaments...)
+	} else {
+		cp.Ornaments = nil
 	}
 	return cp
 }
