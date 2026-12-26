@@ -1,5 +1,5 @@
 export { ImmutableDeltaScoreCache } from "./deltaCache";
-export { BrowserWasmLoader } from "./wasmLoader";
+export { BrowserWasmLoader, clearGoRuntimeTimeouts } from "./wasmLoader";
 export { WasmScoreCoreClient } from "./wasmClient";
 export type {
   DeltaScoreCache,
