@@ -597,4 +597,61 @@ describe("HotSwapReconciler & LookaheadWindowPolicy", () => {
     expect(trillCmds).toHaveLength(8);
     expect(new Set(trillCmds.map((c) => c.voiceId)).size).toBe(8);
   });
+
+  it("F-11B/F-11N1/F-11N2: accepts valid grace/tuplet plans and rejects grace PlayheadSpan gaps or unsorted startSec", () => {
+    const validGraceTupletPlan: PlaybackPlan = {
+      scoreRevision: 14,
+      tempoBpm: 120,
+      totalDurationBeat: { num: 1, den: 1 },
+      totalDurationSec: 2.0,
+      measureSpans: [
+        {
+          measureId: "m_1",
+          measureIndex: 0,
+          measureNumber: 1,
+          startBeat: { num: 0, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0,
+          durationSec: 2.0,
+          beatDurationSec: 0.5,
+        },
+      ],
+      playheadSpans: [
+        { eventId: "e_host1", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 4 }, startSec: 0, durationSec: 0.5 },
+        { eventId: "e_t0", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 1, den: 4 }, durationBeat: { num: 1, den: 12 }, startSec: 0.5, durationSec: 1 / 6 },
+        { eventId: "e_t1", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 1, den: 3 }, durationBeat: { num: 1, den: 12 }, startSec: 0.5 + 1 / 6, durationSec: 1 / 6 },
+        { eventId: "e_t2", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 5, den: 12 }, durationBeat: { num: 1, den: 12 }, startSec: 0.5 + 2 / 6, durationSec: 1 / 6 },
+        { eventId: "e_host2", partId: "p_1", staffId: "s_1", measureId: "m_1", startBeat: { num: 1, den: 2 }, durationBeat: { num: 1, den: 2 }, startSec: 1.0, durationSec: 1.0 },
+      ],
+      events: [
+        // Leading acciaccatura pre-beat stolen from host1, then host1
+        { eventId: "e_acc", partId: "p_1", staffId: "s_1", voiceSlot: 0, measureId: "m_1", instrument: "piano", startBeat: { num: 0, den: 1 }, durationBeat: { num: 0, den: 1 }, startSec: 0, durationSec: 0.08, timingOffsetUs: 0, midiPitch: 62, velocity: 80, endVelocity: 80 },
+        { eventId: "e_host1", partId: "p_1", staffId: "s_1", voiceSlot: 0, measureId: "m_1", instrument: "piano", startBeat: { num: 0, den: 1 }, durationBeat: { num: 1, den: 4 }, startSec: 0.08, durationSec: 0.42, timingOffsetUs: 0, midiPitch: 60, velocity: 84, endVelocity: 84 },
+        // Triplet 3:2 exact rational spans
+        { eventId: "e_t0", partId: "p_1", staffId: "s_1", voiceSlot: 0, measureId: "m_1", instrument: "piano", startBeat: { num: 1, den: 4 }, durationBeat: { num: 1, den: 12 }, startSec: 0.5, durationSec: 1 / 6, timingOffsetUs: 0, midiPitch: 64, velocity: 84, endVelocity: 84 },
+        // Trailing Nachschlag stolen from end of host2
+        { eventId: "e_host2", partId: "p_1", staffId: "s_1", voiceSlot: 0, measureId: "m_1", instrument: "piano", startBeat: { num: 1, den: 2 }, durationBeat: { num: 1, den: 2 }, startSec: 1.0, durationSec: 0.92, timingOffsetUs: 0, midiPitch: 67, velocity: 84, endVelocity: 84 },
+        { eventId: "e_nach", partId: "p_1", staffId: "s_1", voiceSlot: 0, measureId: "m_1", instrument: "piano", startBeat: { num: 1, den: 1 }, durationBeat: { num: 0, den: 1 }, startSec: 1.92, durationSec: 0.08, timingOffsetUs: 0, midiPitch: 65, velocity: 80, endVelocity: 80 },
+      ],
+    };
+    expect(() => ValidatedPlaybackPlan.fromDTO(validGraceTupletPlan)).not.toThrow();
+
+    // F-11N1 (kills M-22): gapped PlayheadSpan coverage
+    const gappedSpanPlan: PlaybackPlan = {
+      ...validGraceTupletPlan,
+      playheadSpans: validGraceTupletPlan.playheadSpans.filter((s) => s.eventId !== "e_t1"),
+    };
+    expect(() => ValidatedPlaybackPlan.fromDTO(gappedSpanPlan)).toThrowError(PlaybackDomainError);
+
+    // F-11N2: unsorted grace TimedEvent.startSec
+    const unsortedGracePlan: PlaybackPlan = {
+      ...validGraceTupletPlan,
+      events: [
+        validGraceTupletPlan.events[1]!, // startSec: 0.08 before 0
+        validGraceTupletPlan.events[0]!,
+        ...validGraceTupletPlan.events.slice(2),
+      ],
+    };
+    expect(() => ValidatedPlaybackPlan.fromDTO(unsortedGracePlan)).toThrowError(PlaybackDomainError);
+  });
 });

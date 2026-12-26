@@ -1,7 +1,11 @@
-import type { ScoreDTO, TimeSignature } from "../../contracts";
+import type { EventDTO, ScoreDTO, TimeSignature } from "../../contracts";
 import { Rational } from "../../contracts";
 import { CursorPosition } from "./cursor";
 import type { DurationSelection } from "./durationSelection";
+
+function isMetricPitchedEvent(ev: EventDTO): boolean {
+  return (ev.kind === "note" || ev.kind === "chord") && ev.grace === undefined && ev.duration.num > 0;
+}
 
 export interface ShadowStemSpec {
   readonly partId: string;
@@ -49,7 +53,7 @@ export class ShadowRhythmPolicy {
     const match = events.find(
       (e) =>
         e.measureId === measureId &&
-        (e.event.kind === "note" || e.event.kind === "chord") &&
+        isMetricPitchedEvent(e.event) &&
         e.offset.equals(offset),
     );
     if (!match) return null;
@@ -83,7 +87,7 @@ export class ShadowRhythmPolicy {
     const sopNotes = CursorPosition.flattenEvents(score, sopStaff.staffId, 0).filter(
       (e) =>
         e.measureId === cursor.measureId &&
-        (e.event.kind === "note" || e.event.kind === "chord") &&
+        isMetricPitchedEvent(e.event) &&
         e.offset.gte(cursor.offset!),
     );
     if (sopNotes.length === 0) return [];

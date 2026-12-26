@@ -524,4 +524,85 @@ describe("editor-ui pure multistaff value objects & specifications", () => {
       message: "weird",
     });
   });
+
+  it("F-12B/F-12N1/F-12N2: handles zero-duration grace notes in CursorPosition, Selection2D, and ShadowRhythmPolicy", () => {
+    const base = makeSatbScore();
+    const graceScore: ScoreDTO = {
+      ...base,
+      parts: base.parts.map((part) => {
+        if (part.role !== "soprano") return part;
+        return {
+          ...part,
+          staves: part.staves.map((staff) => ({
+            ...staff,
+            measures: staff.measures.map((m) =>
+              m.measureId !== "m1"
+                ? m
+                : {
+                    ...m,
+                    voices: m.voices.map((v) => ({
+                      ...v,
+                      events: [
+                        {
+                          eventId: "e_g1",
+                          kind: "note" as const,
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "A" as const, alter: 0, octave: 4 },
+                          grace: { kind: "acciaccatura" as const, displayDuration: { num: 1, den: 8 } },
+                        },
+                        ...v.events,
+                        {
+                          eventId: "e_g_end",
+                          kind: "note" as const,
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "E" as const, alter: 0, octave: 4 },
+                          grace: { kind: "appoggiatura" as const, displayDuration: { num: 1, den: 8 } },
+                        },
+                      ],
+                    })),
+                  },
+            ),
+          })),
+        };
+      }),
+    };
+
+    // Metric-first fallback when cursor.eventId is null; exact lookup when eventId is set.
+    const metricCursor = CursorPosition.slot("p_s", "s_s", 0, "v_s1", "m1", Rational.ZERO);
+    expect(metricCursor.resolveEventAt(graceScore)?.event.eventId).toBe("e_s1");
+    const graceCursor = CursorPosition.slot("p_s", "s_s", 0, "v_s1", "m1", Rational.ZERO, "e_g1");
+    expect(graceCursor.resolveEventAt(graceScore)?.event.eventId).toBe("e_g1");
+    expect(graceCursor.equals(metricCursor)).toBe(false);
+
+    // Zero-duration advanceAfterInsert stays anchored in measureId even at offset === capacity (Nachschlag).
+    const stayStart = graceCursor.advanceAfterInsert(graceScore, "m1", Rational.ZERO, Rational.ZERO);
+    expect(stayStart.kind).toBe("slot");
+    expect(stayStart.measureId).toBe("m1");
+    expect(stayStart.offset?.equals(Rational.ZERO)).toBe(true);
+    const stayEnd = graceCursor.advanceAfterInsert(graceScore, "m1", Rational.ONE, Rational.ZERO);
+    expect(stayEnd.kind).toBe("slot");
+    expect(stayEnd.measureId).toBe("m1");
+    expect(stayEnd.offset?.equals(Rational.ONE)).toBe(true);
+
+    // Selection2D.single resolves zero-duration grace note cleanly.
+    const singleGrace = Selection2D.single(graceScore, "e_g1");
+    expect(singleGrace?.resolveEventIds(graceScore)).toEqual(["e_g1"]);
+
+    // F-12N2 (kills M-23): extendHorizontal from leading grace includes BOTH grace and following main note.
+    const extendedGrace = singleGrace!.extendHorizontal(graceScore, 1);
+    expect(extendedGrace.resolveEventIds(graceScore)).toEqual(["e_g1", "e_s1"]);
+
+    // verticalSlice and resolveVocalSliceInfo exclude zero-duration grace notes.
+    const vSlice = Selection2D.verticalSlice(graceScore, "m1", Rational.ZERO);
+    expect(vSlice?.resolveEventIds(graceScore)).not.toContain("e_g1");
+    expect(vSlice?.resolveVocalSliceInfo(graceScore)?.eventIds).not.toContain("e_g1");
+
+    // F-12N1 (kills M-23): ShadowRhythmPolicy ignores soprano grace note (never adopts 0/1 duration).
+    const altoBeat1 = CursorPosition.slot("p_a", "s_a", 0, "v_a1", "m1", Rational.ZERO);
+    const sopDur = ShadowRhythmPolicy.findSopranoNoteAt(graceScore, "m1", Rational.ZERO);
+    expect(sopDur?.duration.equals(Rational.of(1, 2))).toBe(true);
+    const stems = ShadowRhythmPolicy.projectBarStems(graceScore, altoBeat1, null);
+    expect(stems).toHaveLength(3);
+    expect(stems.every((s) => s.duration.num > 0)).toBe(true);
+  });
 });

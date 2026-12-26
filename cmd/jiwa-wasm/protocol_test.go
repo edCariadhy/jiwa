@@ -483,3 +483,110 @@ func TestWasmProtocolExpressionsAndUndoRedo(t *testing.T) {
 		}
 	}
 }
+
+func TestWasmProtocolGraceNotesTupletsAndMxlCorpus(t *testing.T) {
+	h := NewBridgeHandler()
+	snap := h.session.Snapshot()
+	mID := string(snap.MeasureMap[0].MeasureID)
+	sID := string(snap.Parts[0].Staves[0].StaffID)
+	pID := string(snap.Parts[0].PartID)
+	vID := snap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+
+	// Put a quarter note at beat 0 and a quarter note at beat 1.
+	putRaw := h.Dispatch(`{"type":"PutEvent","measureId":"` + mID + `","voiceId":"` + vID + `","offset":{"num":0,"den":1},"kind":"note","duration":{"num":1,"den":4},"pitch":{"step":"C","alter":0,"octave":4}}`)
+	var putResp DispatchResponse
+	if err := json.Unmarshal([]byte(putRaw), &putResp); err != nil || !putResp.Ok || putResp.CreatedEventID == "" {
+		t.Fatalf("PutEvent note failed: %s (%v)", putRaw, err)
+	}
+	noteID := putResp.CreatedEventID
+
+	// Reject ToggleGraceSlash on non-grace note with ErrInvalidTarget without mutating state.
+	beforeRejectJSON := h.ExportJSON()
+	badSlashRaw := h.Dispatch(`{"type":"ToggleGraceSlash","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + noteID + `"}`)
+	var badSlashResp DispatchResponse
+	if err := json.Unmarshal([]byte(badSlashRaw), &badSlashResp); err != nil {
+		t.Fatalf("unmarshal bad ToggleGraceSlash: %v (%s)", err, badSlashRaw)
+	}
+	if badSlashResp.Ok || badSlashResp.Error == nil || badSlashResp.Error.Code != score.ErrInvalidTarget {
+		t.Fatalf("expected ErrInvalidTarget for ToggleGraceSlash on non-grace note, got %s", badSlashRaw)
+	}
+	if got := h.ExportJSON(); got != beforeRejectJSON {
+		t.Fatalf("session mutated after rejected ToggleGraceSlash")
+	}
+
+	// Insert acciaccatura before noteID.
+	graceRaw := h.Dispatch(`{"type":"InsertGraceNote","partId":"` + pID + `","staffId":"` + sID + `","measureId":"` + mID + `","voiceId":"` + vID + `","targetEventId":"` + noteID + `","kind":"acciaccatura","displayDuration":{"num":1,"den":8},"pitch":{"step":"D","alter":0,"octave":4}}`)
+	var graceResp DispatchResponse
+	if err := json.Unmarshal([]byte(graceRaw), &graceResp); err != nil || !graceResp.Ok || graceResp.CreatedEventID == "" {
+		t.Fatalf("InsertGraceNote failed: %s (%v)", graceRaw, err)
+	}
+	graceID := graceResp.CreatedEventID
+
+	// ToggleGraceSlash flips acciaccatura -> appoggiatura.
+	toggleRaw := h.Dispatch(`{"type":"ToggleGraceSlash","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + graceID + `"}`)
+	var toggleResp DispatchResponse
+	if err := json.Unmarshal([]byte(toggleRaw), &toggleResp); err != nil || !toggleResp.Ok {
+		t.Fatalf("ToggleGraceSlash failed: %s (%v)", toggleRaw, err)
+	}
+	ev0 := h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].Events[0]
+	if ev0.Grace == nil || ev0.Grace.Kind != "appoggiatura" {
+		t.Fatalf("expected appoggiatura after ToggleGraceSlash, got %+v", ev0.Grace)
+	}
+
+	// ApplyTuplet (3:2) on noteID creates 3 triplet events sharing a GroupID.
+	tupletRaw := h.Dispatch(`{"type":"ApplyTuplet","measureId":"` + mID + `","voiceId":"` + vID + `","eventId":"` + noteID + `","actualNotes":3,"normalNotes":2}`)
+	var tupletResp DispatchResponse
+	if err := json.Unmarshal([]byte(tupletRaw), &tupletResp); err != nil || !tupletResp.Ok {
+		t.Fatalf("ApplyTuplet failed: %s (%v)", tupletRaw, err)
+	}
+	eventsAfterTuplet := h.session.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].Events
+	if len(eventsAfterTuplet) < 4 || eventsAfterTuplet[1].Tuplet == nil {
+		t.Fatalf("expected triplet events after ApplyTuplet, got %+v", eventsAfterTuplet)
+	}
+	groupID := eventsAfterTuplet[1].Tuplet.GroupID
+
+	// RemoveTuplet dissolves groupID back to metric notation.
+	afterTupletJSON := h.ExportJSON()
+	remRaw := h.Dispatch(`{"type":"RemoveTuplet","measureId":"` + mID + `","voiceId":"` + vID + `","groupId":"` + groupID + `"}`)
+	var remResp DispatchResponse
+	if err := json.Unmarshal([]byte(remRaw), &remResp); err != nil || !remResp.Ok {
+		t.Fatalf("RemoveTuplet failed: %s (%v)", remRaw, err)
+	}
+	afterRemoveJSON := h.ExportJSON()
+
+	// Undo restores tuplet; Redo re-removes it byte-identically.
+	if undoRaw := h.Undo(); !strings.Contains(undoRaw, `"ok":true`) {
+		t.Fatalf("Undo RemoveTuplet failed: %s", undoRaw)
+	}
+	if got := h.ExportJSON(); got != afterTupletJSON {
+		t.Fatalf("expected byte-identical JSON after Undo RemoveTuplet")
+	}
+	if redoRaw := h.Redo(); !strings.Contains(redoRaw, `"ok":true`) {
+		t.Fatalf("Redo RemoveTuplet failed: %s", redoRaw)
+	}
+	if got := h.ExportJSON(); got != afterRemoveJSON {
+		t.Fatalf("expected byte-identical JSON after Redo RemoveTuplet")
+	}
+
+	// Import Weber & Mozart .mxl corpus scores via ImportMusicXMLBytes with 0 grace/tuplet warnings.
+	for _, rel := range []string{
+		"testdata/corpus/ensemble/weber-concertino-clarinet.mxl",
+		"testdata/corpus/chamber/mozart-k155-mvt1.mxl",
+	} {
+		data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		raw := h.ImportMusicXMLBytes(data)
+		var resp DispatchResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil || !resp.Ok || resp.FullScore == nil {
+			t.Fatalf("ImportMusicXMLBytes(%s) failed: err=%v ok=%v", rel, err, resp.Ok)
+		}
+		for _, w := range resp.Warnings {
+			lower := strings.ToLower(string(w.Code) + " " + w.Message)
+			if strings.Contains(lower, "grace") || strings.Contains(lower, "tuplet") || strings.Contains(lower, "time-modification") {
+				t.Fatalf("%s emitted forbidden grace/tuplet warning %s: %s", rel, w.Code, w.Message)
+			}
+		}
+	}
+}

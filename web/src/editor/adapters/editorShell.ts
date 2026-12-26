@@ -537,7 +537,7 @@ export class EditorShell {
   }
 
   private handleCoreResult(
-    origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load",
+    origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet",
     res: ReturnType<ScoreCorePort["dispatch"]>,
     warnings?: readonly import("../../contracts").MusicXMLWarning[],
     advanceBar?: boolean,
