@@ -13,6 +13,15 @@ import (
 	"github.com/jiwa/jiwa/pkg/core/score"
 )
 
+type corpusManifest struct {
+	Scores []corpusEntry `json:"scores"`
+}
+
+type corpusEntry struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+}
+
 func countPitchedTones(s *score.Score) int {
 	n := 0
 	for _, p := range s.Parts {
@@ -20,8 +29,24 @@ func countPitchedTones(s *score.Score) int {
 			for _, m := range st.Measures {
 				for _, v := range m.Voices {
 					for _, e := range v.Events {
-						if e.IsNote() && e.Pitch != nil {
-							n++
+						n += len(e.AllPitches())
+					}
+				}
+			}
+		}
+	}
+	return n
+}
+
+func countChordLyrics(s *score.Score) int {
+	n := 0
+	for _, p := range s.Parts {
+		for _, st := range p.Staves {
+			for _, m := range st.Measures {
+				for _, v := range m.Voices {
+					for _, e := range v.Events {
+						if e.IsChord() && len(e.Lyrics) > 0 {
+							n += len(e.Lyrics)
 						}
 					}
 				}
@@ -31,29 +56,81 @@ func countPitchedTones(s *score.Score) int {
 	return n
 }
 
+func countStaff2Directions(s *score.Score) int {
+	staff2 := make(map[score.NodeID]bool)
+	for _, p := range s.Parts {
+		if len(p.Staves) > 1 {
+			staff2[p.Staves[1].StaffID] = true
+		}
+	}
+	n := 0
+	for _, sp := range s.Spans {
+		if (sp.Kind == score.SpanDynamic || sp.Kind == score.SpanHairpin) && staff2[sp.StaffID] {
+			n++
+		}
+	}
+	return n
+}
+
+func maxSimulStaffOnset(plan playback.Plan) int {
+	type onsetKey struct {
+		staffID string
+		beat    string
+	}
+	counts := make(map[onsetKey]int)
+	max := 0
+	for _, ev := range plan.Events {
+		k := onsetKey{staffID: ev.StaffID, beat: ev.StartBeat.String()}
+		counts[k]++
+		if counts[k] > max {
+			max = counts[k]
+		}
+	}
+	return max
+}
+
+func assertNoChordOrVoiceWarnings(t *testing.T, phase string, ws []musicxml.Warning) {
+	t.Helper()
+	for _, w := range ws {
+		if w.Code == musicxml.WarnChordTruncated || w.Code == musicxml.WarnExtraVoiceDropped {
+			t.Fatalf("%s emitted forbidden warning %s: %+v", phase, w.Code, w)
+		}
+	}
+}
+
 func TestCorpusMXLRoundTripCLI(t *testing.T) {
-	corpus := []struct {
-		id   string
-		path string
-	}{
-		{"FX-4.1 bach-bwv1.6", "testdata/corpus/choral/bach-bwv1.6.mxl"},
-		{"FX-4.2 chorale-with-parallels", "testdata/corpus/choral/chorale-with-parallels.mxl"},
-		{"FX-4.3 monteverdi-madrigal-3-1", "testdata/corpus/choral/monteverdi-madrigal-3-1.mxl"},
-		{"FX-4.4 mozart-k155-mvt1", "testdata/corpus/chamber/mozart-k155-mvt1.mxl"},
-		{"FX-4.5 mozart-k458-mvt2", "testdata/corpus/chamber/mozart-k458-mvt2.mxl"},
-		{"FX-4.6 schumann-op41no1-mvt2", "testdata/corpus/chamber/schumann-op41no1-mvt2.mxl"},
-		{"FX-4.7 verdi-la-donna-e-mobile", "testdata/corpus/ensemble/verdi-la-donna-e-mobile.mxl"},
-		{"FX-4.8 joplin-maple-leaf-rag", "testdata/corpus/keyboard-vocal/joplin-maple-leaf-rag.mxl"},
+	repoRoot := filepath.Join("..", "..")
+	manifestBytes, err := os.ReadFile(filepath.Join(repoRoot, "testdata/corpus/manifest.json"))
+	if err != nil {
+		t.Fatalf("read corpus manifest: %v", err)
+	}
+	var manifest corpusManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatalf("decode corpus manifest: %v", err)
+	}
+	if len(manifest.Scores) != 16 {
+		t.Fatalf("expected 16 corpus scores in manifest.json, got %d", len(manifest.Scores))
 	}
 
-	repoRoot := filepath.Join("..", "..")
-	for _, tc := range corpus {
-		t.Run(tc.id, func(t *testing.T) {
-			fullPath := filepath.Join(repoRoot, tc.path)
+	requirePolyphony := map[string]bool{
+		"joplin-maple-leaf-rag":    true,
+		"mozart-k155-mvt1":         true,
+		"schumann-dichterliebe-no2": true,
+	}
+	requireStaff2Dirs := map[string]bool{
+		"weber-concertino-clarinet": true,
+		"handel-lascia-chio-pianga": true,
+		"joplin-maple-leaf-rag":     true,
+		"verdi-la-donna-e-mobile":   true,
+	}
+
+	for _, tc := range manifest.Scores {
+		t.Run(tc.ID, func(t *testing.T) {
+			fullPath := filepath.Join(repoRoot, tc.Path)
 
 			var impOut, impErr bytes.Buffer
 			if code := run([]string{"import-xml", fullPath}, nil, &impOut, &impErr); code != 0 {
-				t.Fatalf("import-xml %s exited %d: %s", tc.path, code, impErr.String())
+				t.Fatalf("import-xml %s exited %d: %s", tc.Path, code, impErr.String())
 			}
 			var imp musicxml.ImportResult
 			if err := json.Unmarshal(impOut.Bytes(), &imp); err != nil {
@@ -62,9 +139,13 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 			if !imp.Ok || imp.Score == nil {
 				t.Fatalf("expected ok ImportResult with score")
 			}
+			assertNoChordOrVoiceWarnings(t, "initial import", imp.Warnings)
+
 			origParts := len(imp.Score.Parts)
 			origBars := len(imp.Score.MeasureMap)
 			origTones := countPitchedTones(imp.Score)
+			origStaff2Dirs := countStaff2Directions(imp.Score)
+			origChordLyrics := countChordLyrics(imp.Score)
 			if origParts < 1 || origBars < 1 || origTones < 1 {
 				t.Fatalf("unexpected empty score: parts=%d bars=%d tones=%d", origParts, origBars, origTones)
 			}
@@ -93,6 +174,11 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 			if len(plan.Events) < 1 {
 				t.Fatalf("expected >= 1 playback event, got 0")
 			}
+			if requirePolyphony[tc.ID] {
+				if got := maxSimulStaffOnset(plan); got < 3 {
+					t.Fatalf("%s: expected max_simul_staff >= 3, got %d", tc.ID, got)
+				}
+			}
 
 			var xmlOut, xmlErr bytes.Buffer
 			if code := run([]string{"export-xml", "-"}, bytes.NewReader(scoreBytes), &xmlOut, &xmlErr); code != 0 {
@@ -113,6 +199,8 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 			if !rt.Ok || rt.Score == nil {
 				t.Fatalf("expected ok round-trip ImportResult")
 			}
+			assertNoChordOrVoiceWarnings(t, "round-trip re-import", rt.Warnings)
+
 			rtTones := countPitchedTones(rt.Score)
 			if len(rt.Score.Parts) != origParts || len(rt.Score.MeasureMap) != origBars {
 				t.Fatalf("round-trip shape mismatch: got parts=%d bars=%d want parts=%d bars=%d",
@@ -121,6 +209,20 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 			if rtTones*100 < origTones*98 {
 				t.Fatalf("round-trip tone retention < 98%%: got %d / %d", rtTones, origTones)
 			}
+			if requireStaff2Dirs[tc.ID] {
+				rtStaff2Dirs := countStaff2Directions(rt.Score)
+				if origStaff2Dirs == 0 || rtStaff2Dirs != origStaff2Dirs {
+					t.Fatalf("%s: staff-2 directions mismatch: orig=%d rt=%d", tc.ID, origStaff2Dirs, rtStaff2Dirs)
+				}
+			}
+			if tc.ID == "verdi-la-donna-e-mobile" {
+				rtChordLyrics := countChordLyrics(rt.Score)
+				if origChordLyrics == 0 || rtChordLyrics != origChordLyrics {
+					t.Fatalf("%s: chord lyrics mismatch: orig=%d rt=%d", tc.ID, origChordLyrics, rtChordLyrics)
+				}
+			}
+			t.Logf("parts=%d bars=%d tones=%d/%d staff2Dirs=%d chordLyrics=%d maxSimul=%d",
+				origParts, origBars, rtTones, origTones, origStaff2Dirs, origChordLyrics, maxSimulStaffOnset(plan))
 		})
 	}
 

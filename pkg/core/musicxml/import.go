@@ -149,7 +149,8 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 		}
 	}
 
-	openTies := make(map[[2]int]score.NodeID)
+	voiceMap := buildStaffVoiceMap(xp, staffCount)
+	openTies := make(map[tieOpenKey]openTieEntry)
 	openSlurs := make(map[[3]int]score.NodeID)
 	partSpans := newStaffPendingSpans(staffCount)
 
@@ -163,6 +164,13 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 			xm = xp.Measures[mIdx]
 		}
 
+		lastPrimary := make([][score.MaxVoicesPerStaff]int, staffCount)
+		for sIdx := range lastPrimary {
+			for vSlot := range lastPrimary[sIdx] {
+				lastPrimary[sIdx][vSlot] = -1
+			}
+		}
+
 		st := &measureParseState{
 			s:                  s,
 			p:                  &p,
@@ -173,7 +181,9 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 			staffCount:         staffCount,
 			transposeChromatic: transposeChromatic,
 			cursor:             measure.Fraction{Num: 0, Den: 1},
-			voicesByStaff:      make([][2][]pendingNote, staffCount),
+			voiceMap:           voiceMap,
+			voicesByStaff:      make([][score.MaxVoicesPerStaff][]pendingNote, staffCount),
+			lastPrimaryIdx:     lastPrimary,
 			spans:              partSpans,
 			openTies:           openTies,
 			openSlurs:          openSlurs,
@@ -270,6 +280,7 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 						st.cursor = measure.Fraction{Num: 0, Den: 1}
 					}
 				}
+				st.resetLastPrimary()
 
 			case "forward":
 				var bf xmlBackupForward
@@ -277,6 +288,7 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, barCount int) (
 				if delta, err := measure.NewFraction(bf.Duration, 4*st.divisions); err == nil {
 					st.cursor, _ = st.cursor.Add(delta)
 				}
+				st.resetLastPrimary()
 
 			case "note":
 				var xn xmlNote
