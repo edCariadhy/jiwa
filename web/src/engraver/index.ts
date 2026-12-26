@@ -38,6 +38,12 @@ export {
   type PitchedEventDTO,
   type VoiceBeamItem,
 } from "./core/beaming";
+export {
+  GraceTupletSpec,
+  TupletGroupSpec,
+  groupLayerItems,
+  type VoiceLayerItem,
+} from "./core/tupletGrace";
 export { MeiSerializer } from "./core/meiSerializer";
 export { RenderConfig, type VerovioRenderOptions } from "./core/renderConfig";
 export { buildRenderedScore } from "./core/hitMapNormalizer";

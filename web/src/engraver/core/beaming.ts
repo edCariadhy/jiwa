@@ -44,16 +44,40 @@ export class MetricBeamPolicy implements BeamBucketPolicy {
     const bucket = this.bucketSize(metricCtx.timeSignature());
     const origin = metricCtx.metricOrigin();
     const output: VoiceBeamItem[] = [];
-    const activeRun: PitchedEventDTO[] = [];
+    const activeMainRun: PitchedEventDTO[] = [];
+    const activeGraceRun: PitchedEventDTO[] = [];
     let activeBucket = -1;
     let offset = Rational.ZERO;
 
     for (const ev of events) {
+      if (ev.kind !== "rest" && ev.grace !== undefined) {
+        flushRun(activeMainRun, output);
+        activeBucket = -1;
+        const graceDurSpec = DurationSpec.fromRational(
+          Rational.fromFraction(ev.grace.displayDuration)
+        );
+        if (graceDurSpec.isFlagged()) {
+          activeGraceRun.push(ev);
+        } else {
+          flushRun(activeGraceRun, output);
+          output.push({ kind: "single", event: ev });
+        }
+        continue;
+      }
+
+      flushRun(activeGraceRun, output);
       const dur = Rational.fromFraction(ev.duration);
       const durSpec = DurationSpec.fromRational(dur);
       const metricStart = origin.add(offset);
       const metricEnd = metricStart.add(dur);
       offset = offset.add(dur);
+
+      if (ev.tuplet !== undefined) {
+        flushRun(activeMainRun, output);
+        activeBucket = -1;
+        output.push({ kind: "single", event: ev });
+        continue;
+      }
 
       const b = metricStart.bucketIndex(bucket);
       const bucketEnd = bucket.mul(Rational.of(b + 1, 1));
@@ -64,19 +88,20 @@ export class MetricBeamPolicy implements BeamBucketPolicy {
         metricEnd.compare(bucketEnd) <= 0;
 
       if (isBeamable) {
-        if (activeRun.length > 0 && activeBucket !== b) {
-          flushRun(activeRun, output);
+        if (activeMainRun.length > 0 && activeBucket !== b) {
+          flushRun(activeMainRun, output);
         }
         activeBucket = b;
-        activeRun.push(ev);
+        activeMainRun.push(ev);
       } else {
-        flushRun(activeRun, output);
+        flushRun(activeMainRun, output);
         activeBucket = -1;
         output.push({ kind: "single", event: ev });
       }
     }
 
-    flushRun(activeRun, output);
+    flushRun(activeGraceRun, output);
+    flushRun(activeMainRun, output);
     return output;
   }
 }

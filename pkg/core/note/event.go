@@ -59,6 +59,8 @@ type Event struct {
 	Articulations []ArticulationKind `json:"articulations,omitempty"`
 	Fermata       *FermataKind       `json:"fermata,omitempty"`
 	Ornaments     []OrnamentKind     `json:"ornaments,omitempty"`
+	Grace         *GraceMeta         `json:"grace,omitempty"`
+	Tuplet        *TupletMeta        `json:"tuplet,omitempty"`
 }
 
 // NewNote constructs a pitched note Event, guaranteeing KindNote with a non-nil Pitch.
@@ -206,8 +208,8 @@ func (e Event) Validate() error {
 	if err := e.Duration.Validate(); err != nil {
 		return err
 	}
-	if !e.Duration.IsPositive() {
-		return fmt.Errorf("%w: event %s duration must be positive", measure.ErrInvalidDuration, e.EventID)
+	if err := e.validateGraceAndTuplet(); err != nil {
+		return err
 	}
 	switch e.Kind {
 	case KindNote:
@@ -349,6 +351,9 @@ func (e Event) RemovePitch(p Pitch) (Event, error) {
 
 // WithDuration returns a copy of e with positive reduced duration d.
 func (e Event) WithDuration(d measure.Fraction) (Event, error) {
+	if e.IsGrace() {
+		return Event{}, fmt.Errorf("%w: cannot set duration on a grace event", ErrInvalidTarget)
+	}
 	if err := d.Validate(); err != nil {
 		return Event{}, err
 	}
@@ -364,6 +369,9 @@ func (e Event) WithDuration(d measure.Fraction) (Event, error) {
 func (e Event) WithLyrics(lyrics []Lyric) (Event, error) {
 	if !e.IsPitched() {
 		return Event{}, fmt.Errorf("%w: cannot attach lyrics to a rest event", ErrInvalidTarget)
+	}
+	if e.IsGrace() {
+		return Event{}, fmt.Errorf("%w: cannot attach lyrics to a grace event", ErrInvalidTarget)
 	}
 	if err := validateLyricsSlice(lyrics); err != nil {
 		return Event{}, err
@@ -408,6 +416,8 @@ func (e Event) Clone() Event {
 	} else {
 		cp.Ornaments = nil
 	}
+	cp.Grace = e.Grace.Clone()
+	cp.Tuplet = e.Tuplet.Clone()
 	return cp
 }
 

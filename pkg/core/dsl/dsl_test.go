@@ -219,4 +219,50 @@ func TestDslParserAndLyricStrip(t *testing.T) {
 			t.Fatalf("partially tied r3 must receive 'Two', got %+v", l3)
 		}
 	})
+
+	t.Run("lyric strip skips grace notes_F02D", func(t *testing.T) {
+		s := score.New(score.Config{Measures: 1})
+		sess := session.NewFromScore(s)
+		m0 := s.MeasureMap[0].MeasureID
+		v0 := score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID)
+		stID := s.Parts[0].Staves[0].StaffID
+		c5 := note.Pitch{Step: note.StepC, Octave: 5}
+		d5 := note.Pitch{Step: note.StepD, Octave: 5}
+		q := measure.MustFraction(1, 4)
+
+		r1, err := sess.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: v0, Offset: measure.MustFraction(0, 1), Kind: note.KindNote, Duration: q, Pitch: &c5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sess.Dispatch(score.PutEventCommand{MeasureID: m0, VoiceID: v0, Offset: q, Kind: note.KindNote, Duration: q, Pitch: &c5}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := sess.Dispatch(score.InsertGraceNoteCommand{
+			MeasureID: m0, VoiceID: v0, TargetEventID: score.NodeID(r1.CreatedEventID),
+			Kind: note.GraceAcciaccatura, Pitch: &d5,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		batch, err := parser.Parse(sess.Snapshot(), dsl.ParseRequest{
+			Input: "L: Glo-ry", Mode: "auto", StaffID: stID, MeasureID: m0, VoiceID: v0, Offset: measure.MustFraction(0, 1),
+		})
+		if err != nil {
+			t.Fatalf("lyric strip with grace note failed: %v", err)
+		}
+		if _, err := sess.Dispatch(batch); err != nil {
+			t.Fatalf("Dispatch lyric batch failed: %v", err)
+		}
+		evs := sess.Snapshot().Parts[0].Staves[0].Measures[0].Voices[0].Events
+		if len(evs[0].Lyrics) != 0 {
+			t.Fatalf("F-02D: grace note stole lyric syllable: %+v", evs[0].Lyrics)
+		}
+		if len(evs[1].Lyrics) != 1 || evs[1].Lyrics[0].Text != "Glo" ||
+			len(evs[2].Lyrics) != 1 || evs[2].Lyrics[0].Text != "ry" {
+			t.Fatalf("F-02D: expected Glo/ry on main notes, got %+v / %+v", evs[1].Lyrics, evs[2].Lyrics)
+		}
+		if err := sess.Snapshot().Validate(); err != nil {
+			t.Fatalf("score invalid after lyric strip: %v", err)
+		}
+	})
 }

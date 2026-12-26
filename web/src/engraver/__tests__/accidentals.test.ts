@@ -212,4 +212,54 @@ describe("BarAccidentalState (AC-6)", () => {
     expect(nextBar.accid).toBe("n");
     expect(nextBar.isCautionary).toBe(true);
   });
+
+  it("sorts cross-voice grace notes strictly before equal-onset main notes and trailing Nachschlag last (F-09C, M-21)", () => {
+    const cMaj = KeySignatureSpec.fromDTO({ fifths: 0, mode: "major" });
+    const state = BarAccidentalState.initial(cMaj);
+
+    // Voice 1 has main F#4 at beat 0 and main G#4 at beat 1/2
+    // Voice 2 has leading grace F#4 at beat 0 (must resolve BEFORE Voice 1 main F#4!)
+    // and trailing Nachschlag G#4 at offset 1/1 (must resolve AFTER Voice 1 G#4!)
+    const { resolvedByEventId, nextState } = state.resolveMeasureVoices([
+      {
+        voiceId: "v_1",
+        events: [
+          { eventId: "v1_main_f", kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "F", alter: 1, octave: 4 } },
+          { eventId: "v1_main_g", kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "G", alter: 1, octave: 4 } },
+        ],
+      },
+      {
+        voiceId: "v_2",
+        events: [
+          {
+            eventId: "v2_grace_f",
+            kind: "note",
+            duration: { num: 0, den: 1 },
+            pitch: { step: "F", alter: 1, octave: 4 },
+            grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 16 } },
+          },
+          { eventId: "v2_rest", kind: "rest", duration: { num: 1, den: 1 } },
+          {
+            eventId: "v2_trail_g",
+            kind: "note",
+            duration: { num: 0, den: 1 },
+            pitch: { step: "G", alter: 1, octave: 4 },
+            grace: { kind: "appoggiatura", displayDuration: { num: 1, den: 8 } },
+          },
+        ],
+      },
+    ]);
+
+    // Leading grace F#4 emits sharp; equal-onset main F#4 observes grace sharp!
+    expect(resolvedByEventId.get("v2_grace_f")?.accid).toBe("s");
+    expect(resolvedByEventId.get("v1_main_f")?.accid).toBeNull();
+    expect(resolvedByEventId.get("v1_main_f")?.accidGes).toBe("s");
+
+    // Main G#4 emits sharp; trailing Nachschlag G#4 observes main G#4!
+    expect(resolvedByEventId.get("v1_main_g")?.accid).toBe("s");
+    expect(resolvedByEventId.get("v2_trail_g")?.accid).toBeNull();
+    expect(resolvedByEventId.get("v2_trail_g")?.accidGes).toBe("s");
+
+    expect(nextState.advanceBar().resolveNote({ step: "F", alter: 0, octave: 4 }).isCautionary).toBe(true);
+  });
 });

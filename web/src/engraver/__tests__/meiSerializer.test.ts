@@ -987,4 +987,285 @@ describe("MeiSerializer", () => {
     const xml = serializer.serialize(plain).xml;
     expect(xml).not.toMatch(/<(artic|fermata|trill|turn|mordent)\b/);
   });
+
+  it("serializes grace=\"acc|unacc\", separate grace beams, grace chords, Nachschlag, grace slurs, and cross-voice grace accidentals (F-09A, F-09C, F-09N2, F-09N3, M-19, M-21)", () => {
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 100,
+      metadata: { title: "Grace Notes", composer: "Test" },
+      measureMap: [
+        { measureId: "m_1", index: 0, timeSignature: { beats: 4, beatType: 4 }, keySignature: { fifths: 0, mode: "major" } },
+        { measureId: "m_2", index: 1 },
+      ],
+      parts: [
+        {
+          partId: "p_1",
+          name: "Clarinet",
+          shortName: "Cl",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s_1",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m_1",
+                  voices: [
+                    {
+                      voiceId: "v_1",
+                      events: [
+                        {
+                          eventId: "g_acc",
+                          kind: "note",
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "D", alter: 0, octave: 5 },
+                          grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 64 } },
+                        },
+                        { eventId: "m_e1", kind: "note", duration: { num: 1, den: 8 }, pitch: { step: "F", alter: 1, octave: 4 } },
+                        {
+                          eventId: "g_b1",
+                          kind: "note",
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "E", alter: 0, octave: 5 },
+                          grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 16 } },
+                        },
+                        {
+                          eventId: "g_b2",
+                          kind: "note",
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "F", alter: 0, octave: 5 },
+                          grace: { kind: "appoggiatura", displayDuration: { num: 1, den: 16 } },
+                        },
+                        { eventId: "m_e2", kind: "note", duration: { num: 1, den: 8 }, pitch: { step: "C", alter: 0, octave: 5 } },
+                        { eventId: "m_e3", kind: "note", duration: { num: 1, den: 8 }, pitch: { step: "D", alter: 0, octave: 5 } },
+                        {
+                          eventId: "g_ch",
+                          kind: "chord",
+                          duration: { num: 0, den: 1 },
+                          pitches: [
+                            { step: "C", alter: 0, octave: 5 },
+                            { step: "E", alter: 0, octave: 5 },
+                          ],
+                          grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+                        },
+                        { eventId: "m_e4", kind: "note", duration: { num: 1, den: 8 }, pitch: { step: "E", alter: 0, octave: 5 } },
+                        { eventId: "m_r", kind: "rest", duration: { num: 1, den: 2 } },
+                        {
+                          eventId: "g_trail",
+                          kind: "note",
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "G", alter: 0, octave: 5 },
+                          grace: { kind: "appoggiatura", displayDuration: { num: 1, den: 8 } },
+                        },
+                      ],
+                    },
+                    {
+                      voiceId: "v_2",
+                      events: [
+                        {
+                          eventId: "v2_gf",
+                          kind: "note",
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "F", alter: 1, octave: 4 },
+                          grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+                        },
+                        { eventId: "v2_r", kind: "rest", duration: { num: 1, den: 1 } },
+                      ],
+                    },
+                  ],
+                },
+                {
+                  measureId: "m_2",
+                  voices: [
+                    {
+                      voiceId: "v_3",
+                      events: [
+                        {
+                          eventId: "g_bar2",
+                          kind: "note",
+                          duration: { num: 0, den: 1 },
+                          pitch: { step: "A", alter: 0, octave: 4 },
+                          grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 8 } },
+                        },
+                        { eventId: "r_bar2", kind: "rest", duration: { num: 1, den: 1 } },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      spans: [
+        { spanId: "sl_g2m", kind: "slur", staffId: "s_1", voiceSlot: 0, startEventId: "g_acc", endEventId: "m_e1" },
+        { spanId: "sl_g2g", kind: "slur", staffId: "s_1", voiceSlot: 0, startEventId: "g_b1", endEventId: "g_b2" },
+        { spanId: "sl_m2g", kind: "slur", staffId: "s_1", voiceSlot: 0, startEventId: "m_e4", endEventId: "g_trail" },
+      ],
+    };
+
+    const xml = serializer.serialize(score).xml;
+
+    // 64th acciaccatura grace note
+    expect(xml).toContain('<note xml:id="g_acc" pname="d" oct="5" dur="64" grace="acc" stem.dir="up"/>');
+
+    // Cross-voice grace accidental precedes equal-onset main F#4 (M-21)
+    expect(xml).toContain('<note xml:id="v2_gf" pname="f" oct="4" dur="8" grace="acc" stem.dir="down" accid="s"/>');
+    expect(xml).toContain('<note xml:id="m_e1" pname="f" oct="4" dur="8" stem.dir="up" accid.ges="s"/>');
+
+    // Separate grace <beam> with grace="acc" and grace="unacc" (M-19)
+    expect(xml).toMatch(
+      /<beam>\s*<note xml:id="g_b1" pname="e" oct="5" dur="16" grace="acc" stem\.dir="up"\/>\s*<note xml:id="g_b2" pname="f" oct="5" dur="16" grace="unacc" stem\.dir="up"\/>\s*<\/beam>/
+    );
+    // Main beam split around grace chord and grace beam
+    expect(xml).toMatch(
+      /<beam>\s*<note xml:id="m_e2" pname="c" oct="5" dur="8" stem\.dir="up"\/>\s*<note xml:id="m_e3" pname="d" oct="5" dur="8" stem\.dir="up"\/>\s*<\/beam>/
+    );
+
+    // Grace chord puts grace="acc" on <chord>, never on child <note>s (F-09N3)
+    expect(xml).toContain(
+      '<chord xml:id="g_ch" dur="8" grace="acc" stem.dir="up"><note xml:id="g_ch__p0" pname="c" oct="5"/><note xml:id="g_ch__p1" pname="e" oct="5"/></chord>'
+    );
+
+    // Trailing Nachschlag preserved with original xml:id
+    expect(xml).toContain('<note xml:id="g_trail" pname="g" oct="5" dur="8" grace="unacc" stem.dir="up"/>');
+
+    // Grace-note bar does NOT collapse to <mRest> (F-09N2)
+    expect(xml).not.toContain('<mRest xml:id="r_bar2"/>');
+    expect(xml).toContain('<rest xml:id="r_bar2" dur="1"/>');
+
+    // All 3 grace-slur topologies emitted
+    expect(xml).toContain('<slur xml:id="sl_g2m" staff="1" startid="#g_acc" endid="#m_e1"/>');
+    expect(xml).toContain('<slur xml:id="sl_g2g" staff="1" startid="#g_b1" endid="#g_b2"/>');
+    expect(xml).toContain('<slur xml:id="sl_m2g" staff="1" startid="#m_e4" endid="#g_trail"/>');
+  });
+
+  it("serializes grouped <tuplet> containers across 3:2, 9:6, 11:12, 13:12, quarter triplets, rests, and preserves legacy 5/10 fallback (F-09B, M-20)", () => {
+    const tNote = (
+      id: string,
+      groupId: string,
+      actualNotes: number,
+      normalNotes: number,
+      wDen: number,
+      dNum: number,
+      dDen: number,
+      extra: Partial<Extract<EventDTO, { kind: "note" }>["tuplet"]> = {}
+    ): EventDTO => ({
+      eventId: id,
+      kind: "note",
+      duration: { num: dNum, den: dDen },
+      pitch: { step: "C", alter: 0, octave: 5 },
+      tuplet: { groupId, actualNotes, normalNotes, writtenDuration: { num: 1, den: wDen }, ...extra },
+    });
+
+    const m2Events: EventDTO[] = [];
+    for (let i = 0; i < 11; i++) m2Events.push(tNote(`e11_${i}`, "g11", 11, 12, 32, 3, 88, { showNumber: "both" }));
+    m2Events.push({ eventId: "r_m2_fill", kind: "rest", duration: { num: 5, den: 8 } });
+
+    const m3Events: EventDTO[] = [];
+    for (let i = 0; i < 13; i++) m3Events.push(tNote(`e13_${i}`, "g13", 13, 12, 32, 3, 104));
+    m3Events.push({ eventId: "r_m3_fill", kind: "rest", duration: { num: 5, den: 8 } });
+
+    const score: ScoreDTO = {
+      schemaVersion: "2.0",
+      nextId: 200,
+      metadata: { title: "Tuplets", composer: "Test" },
+      measureMap: [
+        { measureId: "m_1", index: 0, timeSignature: { beats: 4, beatType: 4 }, keySignature: { fifths: 0, mode: "major" } },
+        { measureId: "m_2", index: 1 },
+        { measureId: "m_3", index: 2 },
+        { measureId: "m_4", index: 3 },
+      ],
+      parts: [
+        {
+          partId: "p_1",
+          name: "Clarinet",
+          shortName: "Cl",
+          role: "melody",
+          staves: [
+            {
+              staffId: "s_1",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m_1",
+                  voices: [
+                    {
+                      voiceId: "v_1",
+                      events: [
+                        // Beamed 3:2 eighth triplet (1/4) -> bracket.visible="false"
+                        tNote("b1", "gb", 3, 2, 8, 1, 12),
+                        tNote("b2", "gb", 3, 2, 8, 1, 12),
+                        tNote("b3", "gb", 3, 2, 8, 1, 12),
+                        // Unbeamed 3:2 quarter triplet (1/2) -> bracket.visible="true", no <beam>
+                        tNote("q1", "gq", 3, 2, 4, 1, 6, { showNumber: "none" }),
+                        tNote("q2", "gq", 3, 2, 4, 1, 6, { showNumber: "none" }),
+                        tNote("q3", "gq", 3, 2, 4, 1, 6, { showNumber: "none" }),
+                        // 3:2 triplet with rest (1/4) -> bracket.visible="true", inner beam split
+                        tNote("tr1", "gr", 3, 2, 8, 1, 12),
+                        {
+                          eventId: "tr_rest",
+                          kind: "rest",
+                          duration: { num: 1, den: 12 },
+                          tuplet: { groupId: "gr", actualNotes: 3, normalNotes: 2, writtenDuration: { num: 1, den: 8 } },
+                        },
+                        tNote("tr3", "gr", 3, 2, 8, 1, 12),
+                      ],
+                    },
+                  ],
+                },
+                { measureId: "m_2", voices: [{ voiceId: "v_2", events: m2Events }] },
+                { measureId: "m_3", voices: [{ voiceId: "v_3", events: m3Events }] },
+                {
+                  measureId: "m_4",
+                  voices: [
+                    {
+                      voiceId: "v_4",
+                      events: [
+                        ...Array.from({ length: 9 }, (_, i) => tNote(`e9_${i}`, "g9", 9, 6, 16, 1, 24)),
+                        { eventId: "r_m4_fill", kind: "rest", duration: { num: 5, den: 8 } },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      spans: [],
+    };
+
+    const xml = serializer.serialize(score).xml;
+
+    // Beamed 3:2 eighth triplet uses written dur="8" and bracket.visible="false"
+    expect(xml).toMatch(
+      /<tuplet num="3" numbase="2" bracket\.visible="false" num\.visible="true">\s*<beam>\s*<note xml:id="b1" pname="c" oct="5" dur="8"\/>/
+    );
+    // Unbeamed quarter triplet uses written dur="4", bracket.visible="true", num.visible="false", no inner <beam>
+    expect(xml).toMatch(
+      /<tuplet num="3" numbase="2" bracket\.visible="true" num\.visible="false">\s*<note xml:id="q1" pname="c" oct="5" dur="4"\/>\s*<note xml:id="q2" pname="c" oct="5" dur="4"\/>\s*<note xml:id="q3" pname="c" oct="5" dur="4"\/>\s*<\/tuplet>/
+    );
+    // Triplet with rest stays inside ONE <tuplet> with bracket.visible="true"
+    expect(xml).toMatch(
+      /<tuplet num="3" numbase="2" bracket\.visible="true" num\.visible="true">\s*<note xml:id="tr1" pname="c" oct="5" dur="8"\/>\s*<rest xml:id="tr_rest" dur="8"\/>\s*<note xml:id="tr3" pname="c" oct="5" dur="8"\/>\s*<\/tuplet>/
+    );
+    // Exact corpus ratios preserved (no reduction of 9:6 -> 3:2)
+    expect(xml).toContain('<tuplet num="9" numbase="6" bracket.visible="false" num.visible="true">');
+    expect(xml).toContain('<tuplet num="11" numbase="12" bracket.visible="false" num.visible="true" num.format="ratio">');
+    expect(xml).toContain('<tuplet num="13" numbase="12" bracket.visible="false" num.visible="true">');
+
+    // Legacy 5/10 non-dyadic event without tuplet metadata retains wrapXml fallback
+    const legacy = buildSingleMelodyScore("Legacy 5/10", 0, 5, 10, [
+      {
+        events: [
+          { kind: "note", duration: { num: 1, den: 10 }, pitch: { step: "C", alter: 0, octave: 5 } },
+          { kind: "rest", duration: { num: 4, den: 10 } },
+        ],
+      },
+    ]);
+    expect(serializer.serialize(legacy).xml).toContain(
+      '<tuplet num="5" numbase="4" bracket.visible="false" num.visible="false">'
+    );
+  });
 });

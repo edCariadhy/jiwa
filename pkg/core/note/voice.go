@@ -64,7 +64,23 @@ func (v Voice) HasNotesPast(limit measure.Fraction) (bool, measure.Fraction, Eve
 	return false, measure.Fraction{Num: 0, Den: 1}, Event{}
 }
 
-// LastNoteBefore returns the top sounding pitch of the latest pitched event starting strictly before offset.
+// HasMetricNotesPast reports whether any non-grace pitched event extends strictly past limit.
+func (v Voice) HasMetricNotesPast(limit measure.Fraction) (bool, measure.Fraction, Event) {
+	cur := measure.Fraction{Num: 0, Den: 1}
+	for _, ev := range v.Events {
+		end, err := cur.Add(ev.Duration)
+		if err != nil {
+			return true, cur, ev
+		}
+		if ev.IsPitched() && !ev.IsGrace() && end.Cmp(limit) > 0 {
+			return true, cur, ev
+		}
+		cur = end
+	}
+	return false, measure.Fraction{Num: 0, Den: 1}, Event{}
+}
+
+// LastNoteBefore returns the top sounding pitch of the latest non-grace pitched event starting strictly before offset.
 func (v Voice) LastNoteBefore(offset measure.Fraction) (Pitch, bool) {
 	cur := measure.Fraction{Num: 0, Den: 1}
 	var last Pitch
@@ -73,9 +89,11 @@ func (v Voice) LastNoteBefore(offset measure.Fraction) (Pitch, bool) {
 		if cur.Cmp(offset) >= 0 {
 			break
 		}
-		if p, ok := ev.TopPitch(); ok {
-			last = p
-			found = true
+		if !ev.IsGrace() {
+			if p, ok := ev.TopPitch(); ok {
+				last = p
+				found = true
+			}
 		}
 		next, err := cur.Add(ev.Duration)
 		if err != nil {
@@ -126,8 +144,11 @@ func (v Voice) NormalizeGaps(
 
 	sorted := make([]PinnedSpan, len(pinned))
 	copy(sorted, pinned)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].Offset.Cmp(sorted[j].Offset) < 0
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if cmp := sorted[i].Offset.Cmp(sorted[j].Offset); cmp != 0 {
+			return cmp < 0
+		}
+		return sorted[i].Event.IsGrace() && !sorted[j].Event.IsGrace()
 	})
 
 	usedRestIDs := make(map[string]bool)

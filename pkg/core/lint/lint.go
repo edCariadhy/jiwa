@@ -167,7 +167,7 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 			}
 			pos := barStarts[mIdx]
 			for _, ev := range m.Voices[0].Events {
-				if ev.IsPitched() {
+				if ev.IsPitched() && !ev.IsGrace() {
 					top, _ := ev.TopPitch()
 					bot, _ := ev.BottomPitch()
 					evEnd, _ := pos.Add(ev.Duration)

@@ -201,7 +201,7 @@ func (s *Score) applySetTimeSignature(c SetTimeSignatureCommand) (*Score, Patch,
 		for _, p := range s.Parts {
 			for _, st := range p.Staves {
 				for _, v := range st.Measures[i].Voices {
-					if past, off, ev := v.HasNotesPast(newCap); past {
+					if past, off, ev := v.HasMetricNotesPast(newCap); past {
 						end, _ := off.Add(ev.Duration)
 						return nil, Patch{}, nil, false, NewBarOverflowError(
 							fmt.Sprintf("note in measure %s extends to %s past new capacity %s", s.MeasureMap[i].MeasureID, end, newCap),
@@ -258,7 +258,7 @@ func (s *Score) applySetPickupDuration(c SetPickupDurationCommand) (*Score, Patc
 		for _, p := range s.Parts {
 			for _, st := range p.Staves {
 				for _, v := range st.Measures[0].Voices {
-					if past, off, ev := v.HasNotesPast(*c.CapacityOverride); past {
+					if past, off, ev := v.HasMetricNotesPast(*c.CapacityOverride); past {
 						return nil, Patch{}, nil, false, NewBarOverflowError(
 							fmt.Sprintf("existing note at %s exceeds pickup capacity %s", off, *c.CapacityOverride),
 							BarOverflowDetails{MeasureID: string(s.MeasureMap[0].MeasureID), VoiceID: v.VoiceID, Offset: off, AttemptedDuration: ev.Duration, RemainingCapacity: *c.CapacityOverride},

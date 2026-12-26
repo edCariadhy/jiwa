@@ -458,4 +458,115 @@ describe("SvgDomGeometryExtractor (Page-CTM & Per-Staff Cached)", () => {
       (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
     }
   });
+
+  it("indexes grace note, grace chord, tuplet note/rest, and trailing Nachschlag 1:1 with zero tuplet wrapper pollution and monotonic anchorX (F-10A, M-20)", () => {
+    const svgMarkup = `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 240" width="800" height="240">
+        <g class="page-margin">
+          <g class="system">
+            <g id="m_1" class="measure">
+              <g class="staff">
+                <path d="M0,500 L7000,500" />
+                <path d="M0,1300 L7000,1300" />
+                <g class="layer">
+                  <g id="ev_g" class="note"><g class="notehead nh_g"></g></g>
+                  <g id="ev_gc" class="chord">
+                    <g id="ev_gc__p0" class="note"><g class="notehead nh_gc0"></g></g>
+                    <g id="ev_gc__p1" class="note"><g class="notehead nh_gc1"></g></g>
+                  </g>
+                  <g id="ev_main" class="note"><g class="notehead nh_main"></g></g>
+                  <g id="tup_wrap" class="tuplet">
+                    <g id="tup_brk" class="tupletBracket"></g>
+                    <g id="tup_num" class="tupletNum"></g>
+                    <g class="beam">
+                      <g id="ev_t1" class="note"><g class="notehead nh_t1"></g></g>
+                      <g id="ev_t2" class="note"><g class="notehead nh_t2"></g></g>
+                    </g>
+                    <g id="ev_trest" class="rest"></g>
+                  </g>
+                  <g id="ev_trail" class="note"><g class="notehead nh_trail"></g></g>
+                </g>
+              </g>
+            </g>
+          </g>
+        </g>
+      </svg>
+    `;
+
+    const prevDOMPoint = (globalThis as { DOMPoint?: unknown }).DOMPoint;
+    (globalThis as { DOMPoint?: unknown }).DOMPoint = class {
+      constructor(public x: number, public y: number) {}
+      matrixTransform(m: FakeMatrix) {
+        return { x: m.a * this.x + m.c * this.y + m.e, y: m.b * this.x + m.d * this.y + m.f };
+      }
+    };
+
+    try {
+      const extractor = new SvgDomGeometryExtractor();
+      const rootCtm = makeMatrix(1, 1, 0, 0);
+      const innerCtm = makeMatrix(1, 1, 0, 0);
+
+      const origSvgProto = SVGElement.prototype as unknown as Record<string, unknown>;
+      const prevGetBBox = origSvgProto.getBBox;
+      const prevGetScreenCTM = origSvgProto.getScreenCTM;
+
+      origSvgProto.getScreenCTM = function (this: SVGElement) {
+        return this.tagName.toLowerCase() === "svg" && !this.classList.contains("definition-scale")
+          ? rootCtm
+          : innerCtm;
+      };
+      const boxes: Record<string, FakeBox> = {
+        ev_g: { x: 20, y: 70, width: 12, height: 24 },
+        nh_g: { x: 20, y: 80, width: 12, height: 8 },
+        ev_gc: { x: 45, y: 60, width: 16, height: 38 },
+        nh_gc0: { x: 45, y: 72, width: 14, height: 8 },
+        nh_gc1: { x: 45, y: 86, width: 14, height: 8 },
+        ev_main: { x: 80, y: 50, width: 18, height: 48 },
+        nh_main: { x: 80, y: 78, width: 18, height: 10 },
+        ev_t1: { x: 130, y: 50, width: 18, height: 48 },
+        nh_t1: { x: 130, y: 78, width: 18, height: 10 },
+        ev_t2: { x: 165, y: 50, width: 18, height: 48 },
+        nh_t2: { x: 165, y: 78, width: 18, height: 10 },
+        ev_trest: { x: 200, y: 65, width: 14, height: 22 },
+        ev_trail: { x: 240, y: 70, width: 12, height: 24 },
+        nh_trail: { x: 240, y: 80, width: 12, height: 8 },
+      };
+      origSvgProto.getBBox = function (this: SVGElement): FakeBox {
+        if (this.id && boxes[this.id]) return boxes[this.id]!;
+        for (const key of Object.keys(boxes)) {
+          if (key.startsWith("nh_") && this.classList.contains(key)) return boxes[key]!;
+        }
+        if (this.classList.contains("staff")) return { x: 0, y: 50, width: 500, height: 120 };
+        if (this.tagName.toLowerCase() === "path") {
+          const d = this.getAttribute("d") ?? "";
+          return { x: 0, y: d.includes("1300") ? 170 : 50, width: 500, height: 0 };
+        }
+        return { x: 10, y: 40, width: 300, height: 140 };
+      };
+
+      try {
+        const raw = extractor.extractPageGeometry(0, svgMarkup, 0);
+        expect(raw.events.map((e) => e.eventId)).toEqual([
+          "ev_g",
+          "ev_gc",
+          "ev_main",
+          "ev_t1",
+          "ev_t2",
+          "ev_trest",
+          "ev_trail",
+        ]);
+        expect(raw.events.some((e) => /^(tup_|ev_gc__p)/.test(e.eventId))).toBe(false);
+
+        for (let i = 1; i < raw.events.length; i++) {
+          expect(raw.events[i]!.anchorX).toBeGreaterThan(raw.events[i - 1]!.anchorX);
+        }
+        extractor.dispose();
+      } finally {
+        origSvgProto.getBBox = prevGetBBox;
+        origSvgProto.getScreenCTM = prevGetScreenCTM;
+      }
+    } finally {
+      (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
+    }
+  });
 });
