@@ -6,6 +6,7 @@ import type {
   TimedEvent,
 } from "../../contracts/playback";
 import { PlaybackDomainError } from "./errors";
+import { type TimbreProfileVO, validatePartTimbres } from "./timbrePresets";
 
 const VALID_INSTRUMENTS: ReadonlySet<InstrumentKind> = new Set([
   "vocal",
@@ -26,6 +27,7 @@ const MAX_HUMANIZE_US = 6000;
 export interface ValidatedSpanIndex {
   readonly spansByStaff: ReadonlyMap<string, readonly PlayheadSpan[]>;
   readonly primaryStaffByPart: ReadonlyMap<string, string>;
+  readonly timbresByPart: ReadonlyMap<string, TimbreProfileVO>;
 }
 
 /**
@@ -63,7 +65,8 @@ export function validatePlaybackPlanDTO(plan: PlaybackPlan): ValidatedSpanIndex 
   validateMeasureSpans(plan.measureSpans, plan.totalDurationSec);
   const spanIndex = validatePlayheadSpans(plan.playheadSpans, plan.totalDurationSec);
   validateEvents(plan.events, plan.totalDurationSec);
-  return spanIndex;
+  const timbresByPart = validatePartTimbres(plan.partTimbres);
+  return { ...spanIndex, timbresByPart };
 }
 
 function validateMeasureSpans(measureSpans: readonly MeasureSpan[], totalDurationSec: number): void {
@@ -115,7 +118,10 @@ function validateMeasureSpans(measureSpans: readonly MeasureSpan[], totalDuratio
   }
 }
 
-function validatePlayheadSpans(spans: readonly PlayheadSpan[], totalDurationSec: number): ValidatedSpanIndex {
+function validatePlayheadSpans(
+  spans: readonly PlayheadSpan[],
+  totalDurationSec: number
+): Omit<ValidatedSpanIndex, "timbresByPart"> {
   const spansByStaff = new Map<string, PlayheadSpan[]>();
   const primaryStaffByPart = new Map<string, string>();
 

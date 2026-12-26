@@ -1,6 +1,7 @@
 import type {
   InstrumentKind,
   MixState,
+  PartTimbrePlan,
   PlayheadSpan,
   StagePosition,
   TimedEvent,
@@ -163,23 +164,41 @@ export function getFormantBankSpec(role: PlaybackPartRole): FormantBankSpec {
 export class PartProfileResolver {
   resolveFromPlan(
     playheadSpans: readonly PlayheadSpan[],
-    events: readonly TimedEvent[]
+    events: readonly TimedEvent[],
+    partTimbres?: readonly PartTimbrePlan[]
   ): readonly PartProfile[] {
     const partMap = new Map<string, { instrument: InstrumentKind }>();
+    const timbreInstrumentByPart = new Map<string, InstrumentKind>();
+    if (partTimbres) {
+      for (const pt of partTimbres) {
+        timbreInstrumentByPart.set(pt.partId, pt.instrument);
+      }
+    }
 
     // Canonical score part order comes from playheadSpans (covers all parts at t=0, including rests).
     for (const span of playheadSpans) {
       if (!partMap.has(span.partId)) {
-        partMap.set(span.partId, { instrument: "vocal" });
+        partMap.set(span.partId, {
+          instrument: timbreInstrumentByPart.get(span.partId) ?? "vocal",
+        });
       }
     }
 
     for (const ev of events) {
+      const timbreInst = timbreInstrumentByPart.get(ev.partId);
       const existing = partMap.get(ev.partId);
       if (!existing) {
-        partMap.set(ev.partId, { instrument: ev.instrument });
+        partMap.set(ev.partId, { instrument: timbreInst ?? ev.instrument });
+      } else if (timbreInst) {
+        existing.instrument = timbreInst;
       } else if (existing.instrument === "vocal" && ev.instrument !== "vocal") {
         partMap.set(ev.partId, { instrument: ev.instrument });
+      }
+    }
+
+    for (const [partId, inst] of timbreInstrumentByPart.entries()) {
+      if (!partMap.has(partId)) {
+        partMap.set(partId, { instrument: inst });
       }
     }
 

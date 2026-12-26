@@ -1,5 +1,6 @@
 import type { InstrumentKind } from "../../contracts/playback";
 import type { VoiceSlot } from "../../contracts/score";
+import { computeTimbreSignature } from "./timbrePresets";
 import type { ValidatedPlaybackPlan } from "./validatedPlan";
 
 export interface ScheduledVoiceRecord {
@@ -14,6 +15,7 @@ export interface ScheduledVoiceRecord {
   readonly endSongSec: number;
   readonly audioStartSec: number;
   readonly audioEndSec: number;
+  readonly timbreSignature?: string;
 }
 
 /**
@@ -195,17 +197,21 @@ export class HotSwapReconciler {
 
     for (const voice of sustaining) {
       const remainingActive = voice.endSongSec - swapSongSec;
-      const stillMatches = activeInNext.some((ev) => {
-        const remainingNext = ev.startSec + ev.durationSec - nextSwapSongSec;
-        return (
-          ev.partId === voice.partId &&
-          ev.staffId === voice.staffId &&
-          ev.voiceSlot === voice.voiceSlot &&
-          ev.instrument === voice.instrument &&
-          ev.midiPitch === voice.midiPitch &&
-          Math.abs(remainingNext - remainingActive) <= 0.005
-        );
-      });
+      const nextSig = computeTimbreSignature(nextPlan.timbreForPart(voice.partId));
+      const sameTimbre = voice.timbreSignature === nextSig;
+      const stillMatches =
+        sameTimbre &&
+        activeInNext.some((ev) => {
+          const remainingNext = ev.startSec + ev.durationSec - nextSwapSongSec;
+          return (
+            ev.partId === voice.partId &&
+            ev.staffId === voice.staffId &&
+            ev.voiceSlot === voice.voiceSlot &&
+            ev.instrument === voice.instrument &&
+            ev.midiPitch === voice.midiPitch &&
+            Math.abs(remainingNext - remainingActive) <= 0.005
+          );
+        });
       if (stillMatches) {
         keepIds.add(voice.voiceId);
       } else {
