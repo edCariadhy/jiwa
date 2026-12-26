@@ -81,17 +81,26 @@ func (ap articulationProfile) gateFactor() measure.Fraction {
 	return ap.gate
 }
 
-func buildExpressionTables(s *score.Score, evTiming map[string]eventTiming) (map[string][]dynPoint, map[string][]hairpinRange) {
+func buildExpressionTables(
+	s *score.Score,
+	steps []unrolledStep,
+	evTiming map[stepEventKey]eventTiming,
+	stepsByEventID map[string][]int,
+	measureByEventID map[string]int,
+) (map[string][]dynPoint, map[string][]hairpinRange) {
 	dyns := make(map[string][]dynPoint)
 	for _, sp := range s.Spans {
 		if sp.Kind != score.SpanDynamic {
 			continue
 		}
-		if t, ok := evTiming[string(sp.StartEventID)]; ok {
-			dyns[string(sp.StaffID)] = append(dyns[string(sp.StaffID)], dynPoint{
-				beat:     t.onsetBeat,
-				velocity: sp.Level.Velocity(),
-			})
+		startID := string(sp.StartEventID)
+		for _, k := range stepsByEventID[startID] {
+			if t, ok := evTiming[stepEventKey{stepIdx: k, eventID: startID}]; ok {
+				dyns[string(sp.StaffID)] = append(dyns[string(sp.StaffID)], dynPoint{
+					beat:     t.onsetBeat,
+					velocity: sp.Level.Velocity(),
+				})
+			}
 		}
 	}
 	for k := range dyns {
@@ -103,27 +112,51 @@ func buildExpressionTables(s *score.Score, evTiming map[string]eventTiming) (map
 		if sp.Kind != score.SpanHairpin {
 			continue
 		}
-		ts, ok1 := evTiming[string(sp.StartEventID)]
-		te, ok2 := evTiming[string(sp.EndEventID)]
-		if !ok1 || !ok2 {
+		startID := string(sp.StartEventID)
+		endID := string(sp.EndEventID)
+		mEnd, okE := measureByEventID[endID]
+		if !okE {
 			continue
 		}
 		sList := dyns[string(sp.StaffID)]
-		startVel := activeDynamicVel(ts.onsetBeat, sList)
-		targetVel, foundTarget := dynamicAtOrNear(te.endBeat, sList)
-		if !foundTarget {
-			if sp.Direction == score.HairpinCresc {
-				targetVel = clampDynVelocity(startVel + 16)
-			} else {
-				targetVel = clampDynVelocity(startVel - 16)
+		for _, k := range stepsByEventID[startID] {
+			ts, ok1 := evTiming[stepEventKey{stepIdx: k, eventID: startID}]
+			if !ok1 {
+				continue
+			}
+			for kEnd := k; kEnd < len(steps); kEnd++ {
+				if kEnd > k && steps[kEnd].writtenMeasureIdx <= steps[kEnd-1].writtenMeasureIdx {
+					break
+				}
+				if steps[kEnd].writtenMeasureIdx != mEnd {
+					continue
+				}
+				te, ok2 := evTiming[stepEventKey{stepIdx: kEnd, eventID: endID}]
+				if !ok2 || ts.onsetBeat.Cmp(te.endBeat) >= 0 {
+					continue
+				}
+				startVel := activeDynamicVel(ts.onsetBeat, sList)
+				jumpedAfter := kEnd+1 < len(steps) && steps[kEnd+1].writtenMeasureIdx <= steps[kEnd].writtenMeasureIdx
+				targetVel, foundTarget := 0, false
+				if !jumpedAfter {
+					targetVel, foundTarget = dynamicAtOrNear(te.endBeat, sList)
+				}
+				if !foundTarget {
+					if sp.Direction == score.HairpinCresc {
+						targetVel = clampDynVelocity(startVel + 16)
+					} else {
+						targetVel = clampDynVelocity(startVel - 16)
+					}
+				}
+				hps[string(sp.StaffID)] = append(hps[string(sp.StaffID)], hairpinRange{
+					startBeat: ts.onsetBeat,
+					endBeat:   te.endBeat,
+					startVel:  startVel,
+					endVel:    targetVel,
+				})
+				break
 			}
 		}
-		hps[string(sp.StaffID)] = append(hps[string(sp.StaffID)], hairpinRange{
-			startBeat: ts.onsetBeat,
-			endBeat:   te.endBeat,
-			startVel:  startVel,
-			endVel:    targetVel,
-		})
 	}
 	for k := range hps {
 		sort.Slice(hps[k], func(i, j int) bool { return hps[k][i].startBeat.Cmp(hps[k][j].startBeat) < 0 })

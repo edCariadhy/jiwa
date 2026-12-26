@@ -57,6 +57,7 @@ func newGraceRunScheduler() graceRunScheduler {
 }
 
 func (gs graceRunScheduler) planVoice(
+	stepIdx int,
 	events []note.Event,
 	barStart measure.Fraction,
 	totalBeat measure.Fraction,
@@ -122,7 +123,7 @@ func (gs graceRunScheduler) planVoice(
 			actualSteal, _ := lastPitchedEnd.Sub(graceStart)
 			if actualSteal.IsPositive() {
 				vp.slicesByRun[runStart] = buildEqualSlices(runStart, k, graceStart, actualSteal)
-				anyCont, allCont := tieContinuationStatus(prevEv, tg)
+				anyCont, allCont := tieContinuationStatus(stepIdx, prevEv, tg)
 				if !allCont {
 					vp.hostEndTrim[lastPitchedIdx] = actualSteal
 				}
@@ -217,14 +218,14 @@ func buildEqualSlices(runStart, k int, start, total measure.Fraction) []graceSli
 	return slices
 }
 
-func tieContinuationStatus(ev note.Event, tg tieGraph) (anyCont, allCont bool) {
+func tieContinuationStatus(stepIdx int, ev note.Event, tg tieGraph) (anyCont, allCont bool) {
 	pitches := ev.AllPitches()
 	if len(pitches) == 0 {
 		return false, false
 	}
 	allCont = true
 	for _, p := range pitches {
-		if tg.isContinuation(ev.EventID, p.MIDI()) {
+		if tg.isContinuation(stepIdx, ev.EventID, p.MIDI()) {
 			anyCont = true
 		} else {
 			allCont = false
@@ -235,6 +236,7 @@ func tieContinuationStatus(ev note.Event, tg tieGraph) (anyCont, allCont bool) {
 
 func trimEmittedTail(
 	events *[]TimedEvent,
+	stepIdx int,
 	prevEventID string,
 	cutoffBeat measure.Fraction,
 	beatToSec func(measure.Fraction) float64,
@@ -243,6 +245,10 @@ func trimEmittedTail(
 	cutoffSec := beatToSec(cutoffBeat)
 	out := src[:0]
 	for _, te := range src {
+		if te.tailStepIdx != stepIdx {
+			out = append(out, te)
+			continue
+		}
 		belongs := te.EventID == prevEventID
 		if !belongs && len(te.TiedEventIDs) > 0 {
 			belongs = te.TiedEventIDs[len(te.TiedEventIDs)-1] == prevEventID

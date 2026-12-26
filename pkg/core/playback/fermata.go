@@ -35,9 +35,9 @@ func fermataHoldFactor(kind note.FermataKind) measure.Fraction {
 	}
 }
 
-func newFermataTimeline(s *score.Score, barStartBeats []measure.Fraction, totalBeat measure.Fraction) fermataTimeline {
-	intervals := collectFermataIntervals(s, barStartBeats, totalBeat)
-	bps := collectBreakpoints(barStartBeats, totalBeat, intervals)
+func newFermataTimeline(s *score.Score, steps []unrolledStep, totalBeat measure.Fraction) fermataTimeline {
+	intervals := collectFermataIntervals(s, steps, totalBeat)
+	bps := collectBreakpoints(steps, totalBeat, intervals)
 
 	segCount := len(bps) - 1
 	if segCount < 0 {
@@ -49,7 +49,10 @@ func newFermataTimeline(s *score.Score, barStartBeats []measure.Fraction, totalB
 
 	for k := 0; k < segCount; k++ {
 		segStart, segEnd := bps[k], bps[k+1]
-		mIdx := enclosingMeasureIndex(barStartBeats, segStart)
+		mIdx := 0
+		if len(steps) > 0 {
+			mIdx = steps[enclosingStepIndex(steps, segStart)].writtenMeasureIdx
+		}
 		tempo := s.ActiveTempo(mIdx)
 		maxFactor := maxCoveringFermataFactor(intervals, segStart, segEnd)
 
@@ -69,14 +72,16 @@ func newFermataTimeline(s *score.Score, barStartBeats []measure.Fraction, totalB
 	}
 }
 
-func collectFermataIntervals(s *score.Score, barStartBeats []measure.Fraction, totalBeat measure.Fraction) []fermataInterval {
+func collectFermataIntervals(s *score.Score, steps []unrolledStep, totalBeat measure.Fraction) []fermataInterval {
 	zero := measure.Fraction{Num: 0, Den: 1}
 	var out []fermataInterval
-	for _, p := range s.Parts {
-		for _, st := range p.Staves {
-			for mIdx, m := range st.Measures {
+	for _, stp := range steps {
+		mIdx := stp.writtenMeasureIdx
+		for _, p := range s.Parts {
+			for _, st := range p.Staves {
+				m := st.Measures[mIdx]
 				for _, v := range m.Voices {
-					pos := barStartBeats[mIdx]
+					pos := stp.startBeat
 					for _, ev := range v.Events {
 						end, _ := pos.Add(ev.Duration)
 						if ev.Fermata != nil {
@@ -99,9 +104,11 @@ func collectFermataIntervals(s *score.Score, barStartBeats []measure.Fraction, t
 	return out
 }
 
-func collectBreakpoints(barStartBeats []measure.Fraction, totalBeat measure.Fraction, intervals []fermataInterval) []measure.Fraction {
-	raw := make([]measure.Fraction, 0, len(barStartBeats)+1+len(intervals)*2)
-	raw = append(raw, barStartBeats...)
+func collectBreakpoints(steps []unrolledStep, totalBeat measure.Fraction, intervals []fermataInterval) []measure.Fraction {
+	raw := make([]measure.Fraction, 0, len(steps)+1+len(intervals)*2)
+	for _, stp := range steps {
+		raw = append(raw, stp.startBeat)
+	}
 	raw = append(raw, totalBeat)
 	for _, iv := range intervals {
 		raw = append(raw, iv.start, iv.end)
@@ -130,9 +137,9 @@ func maxCoveringFermataFactor(intervals []fermataInterval, segStart, segEnd meas
 	return maxF
 }
 
-func enclosingMeasureIndex(barStartBeats []measure.Fraction, beat measure.Fraction) int {
-	for i := len(barStartBeats) - 1; i >= 0; i-- {
-		if beat.Cmp(barStartBeats[i]) >= 0 {
+func enclosingStepIndex(steps []unrolledStep, beat measure.Fraction) int {
+	for i := len(steps) - 1; i >= 0; i-- {
+		if beat.Cmp(steps[i].startBeat) >= 0 {
 			return i
 		}
 	}

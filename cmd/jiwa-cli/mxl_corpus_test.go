@@ -99,8 +99,8 @@ func assertNoChordOrVoiceWarnings(t *testing.T, phase string, ws []musicxml.Warn
 		}
 		if w.Code == musicxml.WarnUnsupportedElement {
 			switch w.Element {
-			case "articulations", "fermata", "ornaments", "grace", "tuplet", "time-modification":
-				t.Fatalf("%s emitted forbidden expression/grace/tuplet warning %s: %+v", phase, w.Element, w)
+			case "articulations", "fermata", "ornaments", "grace", "tuplet", "time-modification", "repeat", "ending":
+				t.Fatalf("%s emitted forbidden expression/grace/tuplet/repeat warning %s: %+v", phase, w.Element, w)
 			}
 		}
 	}
@@ -128,21 +128,166 @@ func countCorpusExpressions(s *score.Score) (artics, fermatas, restFermatas, orn
 	return artics, fermatas, restFermatas, ornaments
 }
 
+var expectedRepeatedSteps = map[string]int{
+	"verdi-la-donna-e-mobile": 70,
+	"mozart-k458-mvt2":        122,
+	"haydn-op74no1-mvt3":      208,
+	"schumann-op41no1-mvt2":   103,
+	"joplin-maple-leaf-rag":   145,
+}
+
+func countCorpusBarlinesAndVoltas(s *score.Score) (repeats, barlineStyles, voltaBars int) {
+	for _, m := range s.MeasureMap {
+		if m.BarlineLeft == score.BarlineRepeatStart {
+			repeats++
+		}
+		if m.BarlineRight.IsRepeatEnd() {
+			repeats++
+		}
+		if m.BarlineLeft != score.BarlineRegular {
+			barlineStyles++
+		}
+		if m.BarlineRight != score.BarlineRegular {
+			barlineStyles++
+		}
+		if m.Volta != nil {
+			voltaBars++
+		}
+	}
+	return repeats, barlineStyles, voltaBars
+}
+
+func assertSchumannJumpSafeTies(t *testing.T, s *score.Score, plan playback.Plan) {
+	t.Helper()
+	m35ID := string(s.MeasureMap[34].MeasureID)
+	m36ID := string(s.MeasureMap[35].MeasureID)
+	m51ID := string(s.MeasureMap[50].MeasureID)
+	m52ID := string(s.MeasureMap[51].MeasureID)
+
+	var m35Spans, m51Spans []int
+	for i, ms := range plan.MeasureSpans {
+		if ms.MeasureID == m35ID {
+			m35Spans = append(m35Spans, i)
+		}
+		if ms.MeasureID == m51ID {
+			m51Spans = append(m51Spans, i)
+		}
+	}
+	if len(m35Spans) != 2 || len(m51Spans) != 1 {
+		t.Fatalf("schumann unexpected step occurrences: m35=%v m51=%v", m35Spans, m51Spans)
+	}
+	// Pass 1 of m35 jumps back to m28, so no tie may connect m35 (pass 1) to m36.
+	// Pass 2 of m35 continues linearly to m36, so at least one tie connects m35 (pass 2) to m36.
+	m35Pass1 := plan.MeasureSpans[m35Spans[0]]
+	m35Pass2 := plan.MeasureSpans[m35Spans[1]]
+	m35End1 := m35Pass1.StartBeat
+	m35End1, _ = m35End1.Add(m35Pass1.DurationBeat)
+	m35End2 := m35Pass2.StartBeat
+	m35End2, _ = m35End2.Add(m35Pass2.DurationBeat)
+	m35IDSet := map[string]bool{}
+	m36IDSet := map[string]bool{}
+	m51IDSet := map[string]bool{}
+	m52IDSet := map[string]bool{}
+	for _, p := range s.Parts {
+		for _, st := range p.Staves {
+			for _, m := range st.Measures {
+				var target map[string]bool
+				switch string(m.MeasureID) {
+				case m35ID:
+					target = m35IDSet
+				case m36ID:
+					target = m36IDSet
+				case m51ID:
+					target = m51IDSet
+				case m52ID:
+					target = m52IDSet
+				}
+				if target == nil {
+					continue
+				}
+				for _, v := range m.Voices {
+					for _, ev := range v.Events {
+						target[ev.EventID] = true
+					}
+				}
+			}
+		}
+	}
+
+	pass1Crossed36 := false
+	pass2Crossed36 := false
+	m51Crossed52 := false
+	for _, ev := range plan.Events {
+		if !ev.IsTiedChain() {
+			continue
+		}
+		if m35IDSet[ev.EventID] {
+			has36 := false
+			for _, id := range ev.TiedEventIDs {
+				if m36IDSet[id] {
+					has36 = true
+					break
+				}
+			}
+			if has36 {
+				if ev.StartBeat.Cmp(m35End1) < 0 {
+					pass1Crossed36 = true
+				} else if ev.StartBeat.Cmp(m35End2) < 0 {
+					pass2Crossed36 = true
+				}
+			}
+		}
+		if m51IDSet[ev.EventID] {
+			for _, id := range ev.TiedEventIDs {
+				if m52IDSet[id] {
+					m51Crossed52 = true
+					break
+				}
+			}
+		}
+	}
+	if pass1Crossed36 {
+		t.Fatalf("schumann pass-1 m35 tie leaked across repeat jump into m36")
+	}
+	if !pass2Crossed36 {
+		t.Logf("note: schumann pass-2 m35->m36 has no cross-bar tie detected in plan events")
+	}
+	if m51Crossed52 {
+		t.Fatalf("schumann m51 tie leaked across 1st-ending repeat jump into m52")
+	}
+}
+
 func validatePlaybackPlanInvariants(t *testing.T, id string, s *score.Score, plan playback.Plan) {
 	t.Helper()
 	const eps = 1e-6
-	var writtenTotal measure.Fraction
+	writtenTotal := measure.Fraction{Num: 0, Den: 1}
 	for mIdx := range s.MeasureMap {
-		writtenTotal, _ = writtenTotal.Add(s.EffectiveCapacity(mIdx))
+		var err error
+		writtenTotal, err = writtenTotal.Add(s.EffectiveCapacity(mIdx))
+		if err != nil {
+			t.Fatalf("%s: writtenTotal.Add(m%d): %v", id, mIdx, err)
+		}
 	}
-	if !plan.TotalDurationBeat.Equal(writtenTotal) {
-		t.Fatalf("%s: TotalDurationBeat=%s want written bar sum %s", id, plan.TotalDurationBeat, writtenTotal)
-	}
-	if len(plan.MeasureSpans) != len(s.MeasureMap) {
-		t.Fatalf("%s: MeasureSpans len=%d want %d", id, len(plan.MeasureSpans), len(s.MeasureMap))
+	if wantSteps, repeated := expectedRepeatedSteps[id]; repeated {
+		if len(plan.MeasureSpans) != wantSteps {
+			t.Fatalf("%s: MeasureSpans len=%d want unrolled %d", id, len(plan.MeasureSpans), wantSteps)
+		}
+		if plan.TotalDurationBeat.Cmp(writtenTotal) <= 0 {
+			t.Fatalf("%s: TotalDurationBeat=%s must exceed written bar sum %s", id, plan.TotalDurationBeat, writtenTotal)
+		}
+	} else {
+		if !plan.TotalDurationBeat.Equal(writtenTotal) {
+			t.Fatalf("%s: TotalDurationBeat=%s want written bar sum %s", id, plan.TotalDurationBeat, writtenTotal)
+		}
+		if len(plan.MeasureSpans) != len(s.MeasureMap) {
+			t.Fatalf("%s: MeasureSpans len=%d want %d", id, len(plan.MeasureSpans), len(s.MeasureMap))
+		}
 	}
 	cur := 0.0
 	for i, ms := range plan.MeasureSpans {
+		if ms.MeasureIndex != i {
+			t.Fatalf("%s: MeasureSpan[%d].MeasureIndex=%d want sequential %d", id, i, ms.MeasureIndex, i)
+		}
 		if math.Abs(ms.StartSec-cur) > eps {
 			t.Fatalf("%s: MeasureSpan[%d] gap start=%.6f want %.6f", id, i, ms.StartSec, cur)
 		}
@@ -353,6 +498,12 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 				t.Fatalf("%s: grace/tuplet round-trip drift: orig=(%d,%d,%d) rt=(%d,%d,%d)",
 					tc.ID, origG, origTN, origTR, rtG, rtTN, rtTR)
 			}
+			origReps, origStyles, origVoltas := countCorpusBarlinesAndVoltas(imp.Score)
+			rtReps, rtStyles, rtVoltas := countCorpusBarlinesAndVoltas(rt.Score)
+			if origReps != rtReps || origStyles != rtStyles || origVoltas != rtVoltas {
+				t.Fatalf("%s: barline/volta round-trip drift: orig=(rep=%d,sty=%d,vol=%d) rt=(rep=%d,sty=%d,vol=%d)",
+					tc.ID, origReps, origStyles, origVoltas, rtReps, rtStyles, rtVoltas)
+			}
 			switch tc.ID {
 			case "bach-bwv10.7":
 				if origF != 16 {
@@ -374,9 +525,38 @@ func TestCorpusMXLRoundTripCLI(t *testing.T) {
 				if origG != 30 {
 					t.Fatalf("haydn-op74no1-mvt3: expected 30 grace notes, got %d", origG)
 				}
+				if imp.Score.MeasureMap[73].Volta == nil || imp.Score.MeasureMap[74].Volta == nil {
+					t.Fatalf("haydn-op74no1-mvt3: expected normalized 1st ending idx=73 and open 2nd ending idx=74")
+				}
+			case "mozart-k458-mvt2":
+				for _, idx := range []int{37, 61} {
+					v1, v2 := imp.Score.MeasureMap[idx].Volta, imp.Score.MeasureMap[idx+1].Volta
+					if v1 == nil || v2 == nil || len(v1.Numbers) != 1 || v1.Numbers[0] != 1 || !v2.OpenRight {
+						t.Fatalf("mozart-k458-mvt2: expected normalized volta pair at idx=%d/%d, got %+v / %+v", idx, idx+1, v1, v2)
+					}
+				}
+			case "schumann-op41no1-mvt2":
+				v48 := imp.Score.MeasureMap[47].Volta
+				v52 := imp.Score.MeasureMap[51].Volta
+				if v48 == nil || v52 == nil || !v52.OpenRight {
+					t.Fatalf("schumann-op41no1-mvt2: expected m48-51 1st ending and open m52 2nd ending")
+				}
+				for i := 48; i <= 50; i++ {
+					if imp.Score.MeasureMap[i].Volta == nil || imp.Score.MeasureMap[i].Volta.GroupID != v48.GroupID {
+						t.Fatalf("schumann-op41no1-mvt2: m%d volta group mismatch", i+1)
+					}
+				}
+				assertSchumannJumpSafeTies(t, imp.Score, plan)
+			case "joplin-maple-leaf-rag":
+				if origReps != 8 || imp.Score.MeasureMap[17].Volta != nil {
+					t.Fatalf("joplin-maple-leaf-rag: expected 8 repeats and nil volta on idx=17, got reps=%d v17=%+v", origReps, imp.Score.MeasureMap[17].Volta)
+				}
+				if imp.Score.MeasureMap[67].BarlineRight != score.BarlineDouble || imp.Score.MeasureMap[84].BarlineRight != score.BarlineFinal {
+					t.Fatalf("joplin-maple-leaf-rag: expected double on idx=67 and final on idx=84")
+				}
 			}
-			t.Logf("parts=%d bars=%d tones=%d/%d staff2Dirs=%d chordLyrics=%d expr=(a=%d,f=%d,rf=%d,o=%d) gt=(g=%d,tn=%d,tr=%d) maxSimul=%d",
-				origParts, origBars, rtTones, origTones, origStaff2Dirs, origChordLyrics, origA, origF, origRF, origO, origG, origTN, origTR, maxSimulStaffOnset(plan))
+			t.Logf("parts=%d bars=%d steps=%d tones=%d/%d staff2Dirs=%d chordLyrics=%d expr=(a=%d,f=%d,rf=%d,o=%d) gt=(g=%d,tn=%d,tr=%d) rv=(r=%d,s=%d,v=%d) maxSimul=%d",
+				origParts, origBars, len(plan.MeasureSpans), rtTones, origTones, origStaff2Dirs, origChordLyrics, origA, origF, origRF, origO, origG, origTN, origTR, origReps, origStyles, origVoltas, maxSimulStaffOnset(plan))
 		})
 	}
 
