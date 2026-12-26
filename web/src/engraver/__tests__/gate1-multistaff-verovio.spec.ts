@@ -871,27 +871,32 @@ function buildGoldenRepeatsVoltasScore(): ScoreDTO {
   });
 
   const measureMap: MeasureMetaDTO[] = [
+    // Plain lead-in bar before left="rptstart" triggers Verovio's empty <g class="barLine"></g> (joplin m_1/m_18)
     {
-      measureId: "m_rv_1",
+      measureId: "m_rv_0",
       index: 0,
       timeSignature: { beats: 4, beatType: 4 },
       keySignature: { fifths: 0, mode: "major" },
+    },
+    {
+      measureId: "m_rv_1",
+      index: 1,
       barlineLeft: "repeat-start",
     },
-    { measureId: "m_rv_2", index: 1, barlineRight: "repeat-end" },
-    { measureId: "m_rv_3", index: 2, barlineLeft: "repeat-start", barlineRight: "repeat-both" },
-    { measureId: "m_rv_4", index: 3, barlineLeft: "double", barlineRight: "double" },
+    { measureId: "m_rv_2", index: 2, barlineRight: "repeat-end" },
+    { measureId: "m_rv_3", index: 3, barlineLeft: "repeat-start", barlineRight: "repeat-both" },
+    { measureId: "m_rv_4", index: 4, barlineLeft: "double", barlineRight: "double" },
     // Opening bar of 2-bar closed 1st ending changes key -> <scoreDef> BEFORE <ending>
     {
       measureId: "m_rv_5",
-      index: 4,
+      index: 5,
       keySignature: { fifths: 1, mode: "major" },
       volta: { groupId: "rv_v1", numbers: [1], openRight: false },
     },
     // Second bar inside 2-bar 1st ending changes key & meter -> <scoreDef> INSIDE <ending>
     {
       measureId: "m_rv_6",
-      index: 5,
+      index: 6,
       timeSignature: { beats: 3, beatType: 4 },
       keySignature: { fifths: 2, mode: "major" },
       barlineRight: "repeat-end",
@@ -900,19 +905,20 @@ function buildGoldenRepeatsVoltasScore(): ScoreDTO {
     // Open discontinue 2nd ending
     {
       measureId: "m_rv_7",
-      index: 6,
+      index: 7,
       volta: { groupId: "rv_v2", numbers: [2], openRight: true },
     },
     // Custom text label ending + final barline
     {
       measureId: "m_rv_8",
-      index: 7,
+      index: 8,
       barlineRight: "final",
       volta: { groupId: "rv_v3", numbers: [1, 2], text: "1., 2.", openRight: false },
     },
   ];
 
   const barEvents: EventDTO[][] = [
+    [note("rv_e0", 1, 1, "B", 0, 4)],
     [note("rv_e1a", 1, 2, "C", 0, 5), note("rv_e1b", 1, 2, "D", 0, 5)],
     [note("rv_e2", 1, 1, "E", 0, 5)],
     [note("rv_e3", 1, 1, "F", 0, 5)],
@@ -1467,10 +1473,10 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   expect(report.gtAnchorLeadingOk).toBe(true);
   expect(report.gtAnchorTrailingOk).toBe(true);
   expect(report.gtPollutedKeys).toEqual([]);
-  expect(report.rvEventsCount).toBe(9);
-  expect(report.rvMeasuresCount).toBe(8);
+  expect(report.rvEventsCount).toBe(10);
+  expect(report.rvMeasuresCount).toBe(9);
   expect(report.rvVoltaBracketVisible).toBe(3);
-  expect(report.rvBarLineTotal).toBe(10);
+  expect(report.rvBarLineTotal).toBe(11);
   expect(report.rvBarLineVisible).toBe(7);
   expect(report.rvBarLineCountByMeasure.find((m) => m.id === "m_rv_3")?.barLines).toBe(1);
   expect(report.rvKeySigCount).toBeGreaterThanOrEqual(3);

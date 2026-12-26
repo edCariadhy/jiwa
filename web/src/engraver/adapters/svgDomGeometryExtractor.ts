@@ -254,7 +254,7 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
           }
 
           const contentStartX = Number.isFinite(minEventX) ? minEventX : measureRect.x;
-          const contentEndX = this.extractContentEndX(measureEl, measureRect, cache);
+          const contentEndX = this.extractContentEndX(measureEl, measureRect, contentStartX, cache);
 
           measures.push({
             measureId,
@@ -390,21 +390,24 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
   private extractContentEndX(
     measureEl: Element,
     measureRect: Rect,
+    contentStartX: number,
     cache: PageProjectionCache
   ): number {
     const barLines = Array.from(measureEl.querySelectorAll("g.barLine"));
-    if (barLines.length === 0) {
-      return measureRect.x + measureRect.width;
-    }
     let maxBarX = -Infinity;
     for (const barLine of barLines) {
+      if (barLine.children.length === 0) continue;
       const rect = projectElement(barLine as unknown as SVGGraphicsElement, cache);
+      if (rect.width <= 0 && rect.height <= 0) continue;
       const centerX = rect.x + rect.width / 2;
       if (centerX > maxBarX) {
         maxBarX = centerX;
       }
     }
-    return Number.isFinite(maxBarX) ? maxBarX : measureRect.x + measureRect.width;
+    if (Number.isFinite(maxBarX) && maxBarX >= contentStartX) {
+      return maxBarX;
+    }
+    return Math.max(contentStartX, measureRect.x + measureRect.width);
   }
 
   private extractEventAnchor(
