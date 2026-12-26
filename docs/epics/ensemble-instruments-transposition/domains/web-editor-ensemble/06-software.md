@@ -36,6 +36,19 @@ Wave 3 completes Final Vertical Slice 6 by mirroring Wave 1 ensemble command wir
 - **Corpus Oracle:** `./scripts/goal-corpus-oracle.sh` — `BIZWF_ORACLE_METRIC=100.0`, `CORPUS_SUMMARY: scores=16/16 pillars=8/8 threshold_ok=True`.
 - **Protected-Path Audit:** clean (zero edits to `docs/ontology.cue`, `testdata/corpus/**`, `scripts/goal-*.sh`, `.bizwf/goals/**`, `.github/workflows/**`, `Makefile`, `go.mod`, `go.sum`).
 
+## Review Revision (`FIX-AC13-01` E2E Race Fix)
+
+- **Root Cause:** After switching from String Quartet (16 `g.staff` elements across 4 measures) to Clarinet + Piano, `expect.poll(() => g.staff.count()).toBeGreaterThanOrEqual(3)` resolved immediately against the stale String Quartet SVG before rAF mounted the new SVG, causing `assertPositiveBBox` to read a detached element under `CI=1`.
+- **Fix (`web/e2e/ac26-ensemble-instruments-transposition.spec.ts`):**
+  - Asserted exact per-measure staff counts via `.jiwa-page svg g.measure >> nth=0 >> g.staff` (`4` for String Quartet, `3` for Clarinet + Piano) across Empty Picker, header dropdown, and `?preset=` URLs.
+  - Waited for preset-specific HUD/select state (`part-instrument-select == "clarinet"`, `part-transposition-select == "bb"`, Micro-HUD contains `"in Bb (-2)"`) before asserting positive bounding boxes.
+  - Verified exported `.jiwa.json` via `exportJiwaJsonText` (`"Save .jiwa.json"` download): String Quartet roles `["violin", "violin", "viola", "cello"]`, Clarinet + Piano roles `["clarinet", "piano"]` with Clarinet `transpose` matching `{ diatonic: -1, chromatic: -2 }`.
+- **Re-Verification:**
+  - `cd web && npm run typecheck && npm run build` — PASS (`481ms`).
+  - `CI=1 npx playwright test e2e/ac26-ensemble-instruments-transposition.spec.ts` (2 consecutive runs):
+    - Run 1: `5 passed (14.6s)`
+    - Run 2: `5 passed (14.9s)`
+
 ## Minor Test Alignments
 
 - `testdata/corpus/chamber/corelli-op3no1-grave.xml` is an uncompressed `.xml` trio sonata with 3 parts (`["violin", "violin", "organ"]`); updated `gate2Parity.test.ts` accordingly.

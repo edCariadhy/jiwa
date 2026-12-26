@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { attachOfflineGuard } from "./helpers/offlineHarness";
+import type { ScoreDTO } from "../src/contracts";
+import { attachOfflineGuard, exportJiwaJsonText } from "./helpers/offlineHarness";
 
 const WEBER_MXL = resolve(process.cwd(), "..", "testdata", "corpus", "ensemble", "weber-concertino-clarinet.mxl");
 const MOZART_MXL = resolve(process.cwd(), "..", "testdata", "corpus", "chamber", "mozart-k155-mvt1.mxl");
@@ -30,35 +31,43 @@ async function assertPositiveBBox(locator: Locator, label: string, maxSample = 5
 test("FIX-AC13-01: String Quartet & Clarinet + Piano presets via Empty Picker, header dropdown, and ?preset=", async ({ page }) => {
   const guard = await attachOfflineGuard(page);
 
-  // 1. Empty Picker -> New: String Quartet (4 staves)
+  // 1. Empty Picker -> New: String Quartet (4 staves per measure)
   await page.goto("/?audio=synth");
   await page.locator(".jiwa-header").waitFor({ state: "visible", timeout: 15_000 });
   await page.getByRole("button", { name: "New: String Quartet" }).click();
   await expect(page.locator(".jiwa-micro-hud")).toContainText("Note Entry", { timeout: 15_000 });
-  await expect.poll(async () => page.locator(".jiwa-page svg g.staff").count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
-  await assertPositiveBBox(page.locator(".jiwa-page svg g.staff"), "String Quartet g.staff", 4);
   await expect(page.getByTestId("part-instrument-select")).toHaveValue("violin");
   await expect(page.getByTestId("part-transposition-select")).toHaveValue("concert");
+  const sqFirstMeasureStaves = page.locator(".jiwa-page svg g.measure >> nth=0 >> g.staff");
+  await expect.poll(async () => sqFirstMeasureStaves.count(), { timeout: 10_000 }).toBe(4);
+  await assertPositiveBBox(sqFirstMeasureStaves, "String Quartet measure[0] g.staff", 4);
+  const sqScore = JSON.parse(await exportJiwaJsonText(page)) as ScoreDTO;
+  expect(sqScore.parts.map((p) => p.role)).toEqual(["violin", "violin", "viola", "cello"]);
 
-  // 2. Header dropdown -> New: Clarinet + Piano (3 staves: Bb clarinet + grand-staff piano)
+  // 2. Header dropdown -> New: Clarinet + Piano (3 staves per measure: Bb clarinet + grand-staff piano)
   await page.getByRole("button", { name: "jiwa ▾" }).click();
   await page.locator(".jiwa-dropdown-menu").getByRole("button", { name: "New: Clarinet + Piano" }).click();
-  await expect.poll(async () => page.locator(".jiwa-page svg g.staff").count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
-  await assertPositiveBBox(page.locator(".jiwa-page svg g.staff"), "Clarinet + Piano g.staff", 3);
-  await expect(page.getByTestId("part-instrument-select")).toHaveValue("clarinet");
+  await expect(page.getByTestId("part-instrument-select")).toHaveValue("clarinet", { timeout: 10_000 });
   await expect(page.getByTestId("part-transposition-select")).toHaveValue("bb");
   await expect(page.locator(".jiwa-micro-hud")).toContainText("in Bb (-2)");
+  const cpFirstMeasureStaves = page.locator(".jiwa-page svg g.measure >> nth=0 >> g.staff");
+  await expect.poll(async () => cpFirstMeasureStaves.count(), { timeout: 10_000 }).toBe(3);
+  await assertPositiveBBox(cpFirstMeasureStaves, "Clarinet + Piano measure[0] g.staff", 3);
+  const cpScore = JSON.parse(await exportJiwaJsonText(page)) as ScoreDTO;
+  expect(cpScore.parts.map((p) => p.role)).toEqual(["clarinet", "piano"]);
+  expect(cpScore.parts[0]?.transpose).toMatchObject({ diatonic: -1, chromatic: -2 });
 
   // 3. Direct URL ?preset=string-quartet
   await page.goto("/?audio=synth&preset=string-quartet");
   await expect(page.locator(".jiwa-micro-hud")).toContainText("Note Entry", { timeout: 15_000 });
-  await expect.poll(async () => page.locator(".jiwa-page svg g.staff").count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(4);
   await expect(page.getByTestId("part-instrument-select")).toHaveValue("violin");
+  await expect.poll(async () => page.locator(".jiwa-page svg g.measure >> nth=0 >> g.staff").count(), { timeout: 10_000 }).toBe(4);
 
   // 4. Direct URL ?preset=clarinet-piano
   await page.goto("/?audio=synth&preset=clarinet-piano");
   await expect(page.locator(".jiwa-micro-hud")).toContainText("in Bb (-2)", { timeout: 15_000 });
-  await expect.poll(async () => page.locator(".jiwa-page svg g.staff").count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+  await expect(page.getByTestId("part-instrument-select")).toHaveValue("clarinet");
+  await expect.poll(async () => page.locator(".jiwa-page svg g.measure >> nth=0 >> g.staff").count(), { timeout: 10_000 }).toBe(3);
 
   guard.assertZeroErrors();
 });
