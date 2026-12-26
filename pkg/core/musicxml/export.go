@@ -18,12 +18,24 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 
 	divisions := computeExportDivisions(s)
 
-	// Precompute span lookup maps by eventId.
-	tieStartSet := make(map[string]bool)
-	tieStopSet := make(map[string]bool)
+	// Precompute event lookup and span lookup maps by (eventId, midi) / eventId.
+	eventByID := make(map[score.NodeID]note.Event)
+	for _, p := range s.Parts {
+		for _, st := range p.Staves {
+			for _, m := range st.Measures {
+				for _, v := range m.Voices {
+					for _, ev := range v.Events {
+						eventByID[score.NodeID(ev.EventID)] = ev
+					}
+				}
+			}
+		}
+	}
+
+	tieStartSet := make(map[tiePitchKey]bool)
+	tieStopSet := make(map[tiePitchKey]bool)
 	slurStarts := make(map[string][]int)
 	slurEnds := make(map[string][]int)
-	slurNums := make(map[string]int)
 	dynAtEvent := make(map[string]score.DynamicLevel)
 	hpStarts := make(map[string]score.HairpinDirection)
 	hpEnds := make(map[string]bool)
@@ -32,15 +44,23 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 	for _, sp := range s.Spans {
 		switch sp.Kind {
 		case score.SpanTie:
-			tieStartSet[string(sp.StartEventID)] = true
-			tieStopSet[string(sp.EndEventID)] = true
+			startEv, okS := eventByID[sp.StartEventID]
+			endEv, okE := eventByID[sp.EndEventID]
+			if !okS || !okE {
+				continue
+			}
+			midi, ok := resolveImportTieMIDI(sp, startEv, endEv)
+			if !ok {
+				continue
+			}
+			tieStartSet[tiePitchKey{eventID: sp.StartEventID, midi: midi}] = true
+			tieStopSet[tiePitchKey{eventID: sp.EndEventID, midi: midi}] = true
 		case score.SpanSlur:
 			num := nextSlurNum
 			nextSlurNum++
 			if nextSlurNum > 6 {
 				nextSlurNum = 1
 			}
-			slurNums[string(sp.SpanID)] = num
 			slurStarts[string(sp.StartEventID)] = append(slurStarts[string(sp.StartEventID)], num)
 			slurEnds[string(sp.EndEventID)] = append(slurEnds[string(sp.EndEventID)], num)
 		case score.SpanDynamic:
@@ -50,7 +70,6 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 			hpEnds[string(sp.EndEventID)] = true
 		}
 	}
-	_ = slurNums
 
 	var buf bytes.Buffer
 	buf.WriteString(xml.Header)
@@ -113,23 +132,24 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 					if vIdx > 0 {
 						fmt.Fprintf(&buf, "      <backup><duration>%d</duration></backup>\n", capUnits)
 					}
-					voiceNum := sIdx*2 + vIdx + 1
+					voiceNum := sIdx*score.MaxVoicesPerStaff + vIdx + 1
+					multiStaff := len(p.Staves) > 1
 					for _, ev := range v.Events {
 						if lvl, ok := dynAtEvent[ev.EventID]; ok {
-							fmt.Fprintf(&buf, "      <direction><direction-type><dynamics><%s/></dynamics></direction-type></direction>\n", lvl)
+							writeDirectionXML(&buf, fmt.Sprintf("<dynamics><%s/></dynamics>", lvl), sIdx+1, multiStaff)
 						}
 						if dir, ok := hpStarts[ev.EventID]; ok {
 							wType := "crescendo"
 							if dir == score.HairpinDim {
 								wType = "diminuendo"
 							}
-							fmt.Fprintf(&buf, "      <direction><direction-type><wedge type=\"%s\" number=\"1\"/></direction-type></direction>\n", wType)
+							writeDirectionXML(&buf, fmt.Sprintf(`<wedge type="%s" number="1"/>`, wType), sIdx+1, multiStaff)
 						}
 
-						writeNoteXML(&buf, ev, sIdx+1, voiceNum, len(p.Staves) > 1, divisions, tieStartSet, tieStopSet, slurStarts, slurEnds)
+						writeNoteXML(&buf, ev, sIdx+1, voiceNum, multiStaff, divisions, tieStartSet, tieStopSet, slurStarts, slurEnds)
 
 						if hpEnds[ev.EventID] {
-							buf.WriteString("      <direction><direction-type><wedge type=\"stop\" number=\"1\"/></direction-type></direction>\n")
+							writeDirectionXML(&buf, `<wedge type="stop" number="1"/>`, sIdx+1, multiStaff)
 						}
 					}
 				}
@@ -173,72 +193,124 @@ func writeAttributes(buf *bytes.Buffer, s *score.Score, p score.Part, mIdx int, 
 	buf.WriteString("      </attributes>\n")
 }
 
+func writeDirectionXML(buf *bytes.Buffer, dirTypeBody string, staffNum int, multiStaff bool) {
+	buf.WriteString("      <direction><direction-type>")
+	buf.WriteString(dirTypeBody)
+	buf.WriteString("</direction-type>")
+	if multiStaff {
+		fmt.Fprintf(buf, "<staff>%d</staff>", staffNum)
+	}
+	buf.WriteString("</direction>\n")
+}
+
+func allEventPitchesTied(ev note.Event, tieStops map[tiePitchKey]bool) bool {
+	pitches := ev.AllPitches()
+	if len(pitches) == 0 {
+		return false
+	}
+	evID := score.NodeID(ev.EventID)
+	for _, p := range pitches {
+		if !tieStops[tiePitchKey{eventID: evID, midi: p.MIDI()}] {
+			return false
+		}
+	}
+	return true
+}
+
 func writeNoteXML(
 	buf *bytes.Buffer,
 	ev note.Event,
 	staffNum, voiceNum int,
 	multiStaff bool,
 	divisions int64,
-	tieStarts, tieStops map[string]bool,
+	tieStarts, tieStops map[tiePitchKey]bool,
 	slurStarts, slurEnds map[string][]int,
 ) {
-	buf.WriteString("      <note>\n")
 	if ev.IsRest() {
+		buf.WriteString("      <note>\n")
 		buf.WriteString("        <rest/>\n")
-	} else if ev.Pitch != nil {
-		buf.WriteString("        <pitch>")
-		fmt.Fprintf(buf, "<step>%s</step>", ev.Pitch.Step)
-		if ev.Pitch.Alter != 0 {
-			fmt.Fprintf(buf, "<alter>%d</alter>", ev.Pitch.Alter)
+		fmt.Fprintf(buf, "        <duration>%d</duration>\n", durationUnits(ev.Duration, divisions))
+		fmt.Fprintf(buf, "        <voice>%d</voice>\n", voiceNum)
+		if typeName, dots, ok := xmlDurationType(ev.Duration); ok {
+			fmt.Fprintf(buf, "        <type>%s</type>\n", typeName)
+			for d := 0; d < dots; d++ {
+				buf.WriteString("        <dot/>\n")
+			}
 		}
-		fmt.Fprintf(buf, "<octave>%d</octave>", ev.Pitch.Octave)
-		buf.WriteString("</pitch>\n")
-	}
-	fmt.Fprintf(buf, "        <duration>%d</duration>\n", durationUnits(ev.Duration, divisions))
-	tStart := tieStarts[ev.EventID]
-	tStop := tieStops[ev.EventID]
-	if tStop {
-		buf.WriteString("        <tie type=\"stop\"/>\n")
-	}
-	if tStart {
-		buf.WriteString("        <tie type=\"start\"/>\n")
-	}
-	fmt.Fprintf(buf, "        <voice>%d</voice>\n", voiceNum)
-	if typeName, dots, ok := xmlDurationType(ev.Duration); ok {
-		fmt.Fprintf(buf, "        <type>%s</type>\n", typeName)
-		for d := 0; d < dots; d++ {
-			buf.WriteString("        <dot/>\n")
+		if multiStaff {
+			fmt.Fprintf(buf, "        <staff>%d</staff>\n", staffNum)
 		}
+		buf.WriteString("      </note>\n")
+		return
 	}
-	if multiStaff {
-		fmt.Fprintf(buf, "        <staff>%d</staff>\n", staffNum)
-	}
+
+	evNodeID := score.NodeID(ev.EventID)
+	durUnits := durationUnits(ev.Duration, divisions)
+	typeName, dots, hasType := xmlDurationType(ev.Duration)
 	sStarts := slurStarts[ev.EventID]
 	sEnds := slurEnds[ev.EventID]
-	if tStart || tStop || len(sStarts) > 0 || len(sEnds) > 0 {
-		buf.WriteString("        <notations>")
+	fullyTied := allEventPitchesTied(ev, tieStops)
+
+	for i, p := range ev.AllPitches() {
+		buf.WriteString("      <note>\n")
+		if i > 0 {
+			buf.WriteString("        <chord/>\n")
+		}
+		buf.WriteString("        <pitch>")
+		fmt.Fprintf(buf, "<step>%s</step>", p.Step)
+		if p.Alter != 0 {
+			fmt.Fprintf(buf, "<alter>%d</alter>", p.Alter)
+		}
+		fmt.Fprintf(buf, "<octave>%d</octave>", p.Octave)
+		buf.WriteString("</pitch>\n")
+		fmt.Fprintf(buf, "        <duration>%d</duration>\n", durUnits)
+		tKey := tiePitchKey{eventID: evNodeID, midi: p.MIDI()}
+		tStart := tieStarts[tKey]
+		tStop := tieStops[tKey]
 		if tStop {
-			buf.WriteString("<tied type=\"stop\"/>")
+			buf.WriteString("        <tie type=\"stop\"/>\n")
 		}
 		if tStart {
-			buf.WriteString("<tied type=\"start\"/>")
+			buf.WriteString("        <tie type=\"start\"/>\n")
 		}
-		for _, n := range sEnds {
-			fmt.Fprintf(buf, "<slur type=\"stop\" number=\"%d\"/>", n)
+		fmt.Fprintf(buf, "        <voice>%d</voice>\n", voiceNum)
+		if hasType {
+			fmt.Fprintf(buf, "        <type>%s</type>\n", typeName)
+			for d := 0; d < dots; d++ {
+				buf.WriteString("        <dot/>\n")
+			}
 		}
-		for _, n := range sStarts {
-			fmt.Fprintf(buf, "<slur type=\"start\" number=\"%d\"/>", n)
+		if multiStaff {
+			fmt.Fprintf(buf, "        <staff>%d</staff>\n", staffNum)
 		}
-		buf.WriteString("</notations>\n")
+		hasSlurs := i == 0 && (len(sStarts) > 0 || len(sEnds) > 0)
+		if tStart || tStop || hasSlurs {
+			buf.WriteString("        <notations>")
+			if tStop {
+				buf.WriteString("<tied type=\"stop\"/>")
+			}
+			if tStart {
+				buf.WriteString("<tied type=\"start\"/>")
+			}
+			if i == 0 {
+				for _, n := range sEnds {
+					fmt.Fprintf(buf, "<slur type=\"stop\" number=\"%d\"/>", n)
+				}
+				for _, n := range sStarts {
+					fmt.Fprintf(buf, "<slur type=\"start\" number=\"%d\"/>", n)
+				}
+			}
+			buf.WriteString("</notations>\n")
+		}
+		if i == 0 && !fullyTied {
+			for _, l := range ev.Lyrics {
+				fmt.Fprintf(buf, "        <lyric number=\"%d\"><syllabic>%s</syllabic><text>", l.Verse, l.Syllabic)
+				_ = xml.EscapeText(buf, []byte(l.Text))
+				buf.WriteString("</text></lyric>\n")
+			}
+		}
+		buf.WriteString("      </note>\n")
 	}
-	if ev.IsNote() && !tStop {
-		for _, l := range ev.Lyrics {
-			fmt.Fprintf(buf, "        <lyric number=\"%d\"><syllabic>%s</syllabic><text>", l.Verse, l.Syllabic)
-			_ = xml.EscapeText(buf, []byte(l.Text))
-			buf.WriteString("</text></lyric>\n")
-		}
-	}
-	buf.WriteString("      </note>\n")
 }
 
 func xmlClefAttrs(clef string) (sign string, line int, octChg int) {

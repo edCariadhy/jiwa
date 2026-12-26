@@ -144,3 +144,98 @@ func TestReconcileImportedSpansWhiteBoxFX36(t *testing.T) {
 		t.Fatalf("expected 7 total warnings, got %d: %+v", len(warnings), warnings)
 	}
 }
+
+func TestReconcilePartialChordTies(t *testing.T) {
+	c4 := note.Pitch{Step: note.StepC, Octave: 4}
+	e4 := note.Pitch{Step: note.StepE, Octave: 4}
+	g4 := note.Pitch{Step: note.StepG, Octave: 4}
+
+	s := &score.Score{
+		SchemaVersion: "2.0",
+		NextID:        1,
+		Metadata:      score.Metadata{Title: "Partial Chord Ties"},
+	}
+	m0ID := s.MintID(score.PrefixMeasure)
+	s.MeasureMap = []score.MeasureMeta{{
+		MeasureID:     m0ID,
+		Index:         0,
+		TimeSignature: &measure.TimeSignature{Beats: 4, BeatType: 4},
+		KeySignature:  &note.KeySignature{Fifths: 0, Mode: "major"},
+		Tempo:         &score.Tempo{BeatUnit: measure.MustFraction(1, 4), BPM: 120},
+	}}
+	pID := s.MintID(score.PrefixPart)
+	stID := s.MintID(score.PrefixStaff)
+	vID := s.MintID(score.PrefixVoice)
+
+	e0 := s.MintID(score.PrefixEvent) // C4 note
+	e1 := s.MintID(score.PrefixEvent) // [C4, E4, G4] chord (partially tied from e0, lyric kept)
+	e2 := s.MintID(score.PrefixEvent) // [C4, E4, G4] chord (2-of-3 tied from e1, lyric kept)
+	e3 := s.MintID(score.PrefixEvent) // [C4, E4] chord (fully tied from e2, lyric stripped)
+
+	ch1, _ := note.NewChord(string(e1), measure.MustFraction(1, 4), []note.Pitch{c4, e4, g4})
+	ch1.Lyrics = []note.Lyric{{Verse: 1, Text: "keep1", Syllabic: note.SyllabicSingle}}
+	ch2, _ := note.NewChord(string(e2), measure.MustFraction(1, 4), []note.Pitch{c4, e4, g4})
+	ch2.Lyrics = []note.Lyric{{Verse: 1, Text: "keep2", Syllabic: note.SyllabicSingle}}
+	ch3, _ := note.NewChord(string(e3), measure.MustFraction(1, 4), []note.Pitch{c4, e4})
+	ch3.Lyrics = []note.Lyric{{Verse: 1, Text: "strip", Syllabic: note.SyllabicSingle}}
+
+	s.Parts = []score.Part{{
+		PartID: pID, Name: "Soprano", ShortName: "S", Role: score.RoleSoprano,
+		Staves: []score.Staff{{
+			StaffID: stID, Clef: string(score.ClefTreble),
+			Measures: []score.Measure{{
+				MeasureID: m0ID,
+				Voices: []note.Voice{{
+					VoiceID: string(vID),
+					Events: []note.Event{
+						note.NewNote(string(e0), measure.MustFraction(1, 4), c4),
+						ch1,
+						ch2,
+						ch3,
+					},
+				}},
+			}},
+		}},
+	}}
+
+	tieC := c4
+	tieE := e4
+	s.Spans = []score.Span{
+		// Note -> Chord with TiePitch == nil: allowed (resolves to C4).
+		{SpanID: s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: e0, EndEventID: e1},
+		// Ambiguous Chord -> Chord with TiePitch == nil: rejected.
+		{SpanID: s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: e1, EndEventID: e2},
+		// 2 distinct MIDIs between e1 and e2: both accepted.
+		{SpanID: s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: e1, EndEventID: e2, TiePitch: &tieC},
+		{SpanID: s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: e1, EndEventID: e2, TiePitch: &tieE},
+		// Duplicate same-MIDI branching tie on (e1, C4): rejected.
+		{SpanID: s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: e1, EndEventID: e2, TiePitch: &tieC},
+		// Fully tie e3 ([C4, E4]) from e2.
+		{SpanID: s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: e2, EndEventID: e3, TiePitch: &tieC},
+		{SpanID: s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: 0, StartEventID: e2, EndEventID: e3, TiePitch: &tieE},
+		// Slur spanning chord endpoints: accepted.
+		{SpanID: s.MintID(score.PrefixSlur), Kind: score.SpanSlur, StaffID: stID, VoiceSlot: 0, StartEventID: e0, EndEventID: e2},
+	}
+
+	warnings := reconcileImportedSpans(s)
+	if err := s.Validate(); err != nil {
+		t.Fatalf("expected valid score after reconcileImportedSpans, got: %v", err)
+	}
+	if len(s.Spans) != 6 {
+		t.Fatalf("expected 6 surviving spans (5 ties + 1 slur), got %d: %+v", len(s.Spans), s.Spans)
+	}
+	if len(warnings) != 2 {
+		t.Fatalf("expected 2 dropped-tie warnings, got %d: %+v", len(warnings), warnings)
+	}
+
+	evs := s.Parts[0].Staves[0].Measures[0].Voices[0].Events
+	if len(evs[1].Lyrics) != 1 || evs[1].Lyrics[0].Text != "keep1" {
+		t.Fatalf("expected lyric keep1 on partially-tied chord e1, got %+v", evs[1].Lyrics)
+	}
+	if len(evs[2].Lyrics) != 1 || evs[2].Lyrics[0].Text != "keep2" {
+		t.Fatalf("expected lyric keep2 on partially-tied chord e2, got %+v", evs[2].Lyrics)
+	}
+	if len(evs[3].Lyrics) != 0 {
+		t.Fatalf("expected lyric stripped on fully-tied chord e3, got %+v", evs[3].Lyrics)
+	}
+}

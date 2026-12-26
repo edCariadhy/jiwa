@@ -194,24 +194,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 		return 0
 	}
 
-	// Build tie forward/backward maps and event beat lookup.
-	tieNext := make(map[string]string)
-	tiePrev := make(map[string]string)
-	for _, sp := range s.Spans {
-		if sp.Kind == score.SpanTie {
-			tieNext[string(sp.StartEventID)] = string(sp.EndEventID)
-			tiePrev[string(sp.EndEventID)] = string(sp.StartEventID)
-		}
-	}
-	tieHead := make(map[string]string)
-	for endID := range tiePrev {
-		cur := endID
-		for p, ok := tiePrev[cur]; ok; p, ok = tiePrev[cur] {
-			cur = p
-		}
-		tieHead[endID] = cur
-	}
-
+	// Build event timing lookup and per-MIDI tie graph.
 	evTiming := make(map[string]eventTiming)
 	for _, p := range s.Parts {
 		for _, st := range p.Staves {
@@ -228,6 +211,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 		}
 	}
 
+	tg := newTieGraph(s, evTiming)
 	dynsByStaff, hairpinsByStaff := buildExpressionTables(s, evTiming)
 
 	var playheadSpans []PlayheadSpan
@@ -250,7 +234,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 						endSec := beatToSec(endBeat)
 						playheadSpans = append(playheadSpans, PlayheadSpan{
 							EventID:      ev.EventID,
-							TiedFromID:   tieHead[ev.EventID],
+							TiedFromID:   tg.playheadTiedFrom(ev),
 							PartID:       string(p.PartID),
 							StaffID:      string(st.StaffID),
 							MeasureID:    string(m.MeasureID),
@@ -260,17 +244,21 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 							DurationSec:  endSec - startSec,
 						})
 
-						if ev.IsNote() && ev.Pitch != nil && tieHead[ev.EventID] == "" {
-							chainIDs := []string{ev.EventID}
-							totalDur := ev.Duration
-							curID := ev.EventID
-							for nxt, ok := tieNext[curID]; ok; nxt, ok = tieNext[curID] {
-								chainIDs = append(chainIDs, nxt)
-								if nt, exists := evTiming[nxt]; exists {
-									totalDur, _ = totalDur.Add(nt.event.Duration)
-								}
-								curID = nxt
+						if !ev.IsPitched() {
+							pos = endBeat
+							continue
+						}
+
+						offsetUs, velDelta := 0, 0
+						if opts.Humanize {
+							offsetUs, velDelta = deterministicHumanize(string(p.PartID), v.VoiceID, ev.EventID, pos)
+						}
+						for _, pitch := range ev.AllPitches() {
+							midi := pitch.MIDI()
+							if tg.isContinuation(ev.EventID, midi) {
+								continue
 							}
+							chainIDs, totalDur := tg.resolveChain(ev.EventID, midi, ev.Duration, evTiming)
 							totalEnd, _ := pos.Add(totalDur)
 							totalEndSec := beatToSec(totalEnd)
 							startVel := resolveVelocityAt(pos, staffDyns, staffHps, false)
@@ -278,10 +266,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 							if !isInsideHairpin(pos, staffHps) && !isInsideHairpin(totalEnd, staffHps) {
 								endVel = startVel
 							}
-							offsetUs := 0
 							if opts.Humanize {
-								var velDelta int
-								offsetUs, velDelta = deterministicHumanize(string(p.PartID), v.VoiceID, ev.EventID, pos)
 								startVel = clampVelocity(startVel + velDelta)
 								endVel = clampVelocity(endVel + velDelta)
 							}
@@ -302,7 +287,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								StartSec:       startSec,
 								DurationSec:    totalEndSec - startSec,
 								TimingOffsetUs: offsetUs,
-								MIDIPitch:      ev.Pitch.MIDI(),
+								MIDIPitch:      midi,
 								Velocity:       startVel,
 								EndVelocity:    endVel,
 								partIdx:        pIdx,

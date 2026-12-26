@@ -161,6 +161,18 @@ func (sp *staffPendingSpans) flushPart(warnings *[]Warning, pName string) {
 	}
 }
 
+type tieOpenKey struct {
+	staffIdx  int
+	voiceSlot int
+	midi      int
+}
+
+type openTieEntry struct {
+	eventID score.NodeID
+	isChord bool
+	pitch   note.Pitch
+}
+
 type measureParseState struct {
 	s                  *score.Score
 	p                  *score.Part
@@ -172,11 +184,21 @@ type measureParseState struct {
 	transposeChromatic int
 	cursor             measure.Fraction
 	lastNoteOffset     measure.Fraction
-	voicesByStaff      [][2][]pendingNote
+	voiceMap           staffVoiceMap
+	voicesByStaff      [][score.MaxVoicesPerStaff][]pendingNote
+	lastPrimaryIdx     [][score.MaxVoicesPerStaff]int
 	spans              *staffPendingSpans
-	openTies           map[[2]int]score.NodeID
+	openTies           map[tieOpenKey]openTieEntry
 	openSlurs          map[[3]int]score.NodeID
 	warnings           *[]Warning
+}
+
+func (st *measureParseState) resetLastPrimary() {
+	for sIdx := range st.lastPrimaryIdx {
+		for vSlot := range st.lastPrimaryIdx[sIdx] {
+			st.lastPrimaryIdx[sIdx][vSlot] = -1
+		}
+	}
 }
 
 func handleImportedNote(st *measureParseState, xn xmlNote) {
@@ -201,55 +223,57 @@ func handleImportedNote(st *measureParseState, xn xmlNote) {
 		return
 	}
 
-	sIdx := xn.Staff - 1
-	if sIdx < 0 || sIdx >= st.staffCount {
-		sIdx = 0
-	}
-	vSlot := 0
-	if xn.Chord != nil {
-		vSlot = 1
-	} else if xn.Voice > 1 {
-		if (st.staffCount == 1 && xn.Voice > 2) || (st.staffCount == 2 && xn.Voice > 4) {
-			*st.warnings = append(*st.warnings, Warning{
-				Code: WarnExtraVoiceDropped, MeasureNumber: st.mNum, PartName: st.pName, Element: "voice",
-				Message: fmt.Sprintf("dropped voice %d (max 2 voices per staff)", xn.Voice),
-			})
+	sIdx := clampStaffIndex(xn.Staff, st.staffCount)
+	vSlot, ok := st.voiceMap.slot(sIdx, xn.Voice)
+	if !ok {
+		*st.warnings = append(*st.warnings, Warning{
+			Code: WarnExtraVoiceDropped, MeasureNumber: st.mNum, PartName: st.pName, Element: "voice",
+			Message: fmt.Sprintf("dropped voice %q (max %d voices per staff)", normalizeVoiceID(xn.Voice), score.MaxVoicesPerStaff),
+		})
+		if xn.Chord == nil {
 			st.cursor, _ = st.cursor.Add(dur)
-			return
 		}
-		if (st.staffCount == 1 && xn.Voice == 2) || (st.staffCount == 2 && (xn.Voice == 2 || xn.Voice == 4)) {
-			vSlot = 1
-		}
+		return
+	}
+
+	if xn.Chord != nil {
+		mergeImportedChordTone(st, sIdx, vSlot, xn)
+		return
 	}
 
 	noteOffset := st.cursor
-	if xn.Chord != nil {
-		noteOffset = st.lastNoteOffset
-		for _, existing := range st.voicesByStaff[sIdx][1] {
-			if existing.offset.Equal(noteOffset) {
-				*st.warnings = append(*st.warnings, Warning{
-					Code: WarnChordTruncated, MeasureNumber: st.mNum, PartName: st.pName, Element: "chord",
-					Message: "truncated 3rd+ chord tone beyond 2-voice staff limit",
-				})
-				return
-			}
-		}
-	} else {
-		st.lastNoteOffset = st.cursor
-		st.cursor, _ = st.cursor.Add(dur)
-	}
+	st.lastNoteOffset = st.cursor
+	st.cursor, _ = st.cursor.Add(dur)
 
 	tStart, tStop, sStarts, sStops := extractNoteArticulationSpans(xn)
 	evID := string(st.s.MintID(score.PrefixEvent))
-	ev := buildImportedEvent(st, evID, dur, xn, tStop)
+	ev := buildImportedEvent(st, evID, dur, xn)
 
-	if ev.IsNote() {
-		st.spans.attachToPitchedNote(st, sIdx, score.NodeID(evID))
+	if ev.IsRest() {
+		st.lastPrimaryIdx[sIdx][vSlot] = -1
+		st.voicesByStaff[sIdx][vSlot] = append(st.voicesByStaff[sIdx][vSlot], newPendingNote(noteOffset, ev, false, false, nil, nil))
+		return
 	}
 
-	st.voicesByStaff[sIdx][vSlot] = append(st.voicesByStaff[sIdx][vSlot], pendingNote{
-		offset: noteOffset, ev: ev, tieStart: tStart, tieStop: tStop, slurStart: sStarts, slurStop: sStops,
-	})
+	st.spans.attachToPitchedNote(st, sIdx, score.NodeID(evID))
+	list := st.voicesByStaff[sIdx][vSlot]
+	list = append(list, newPendingNote(noteOffset, ev, tStart, tStop, sStarts, sStops))
+	st.voicesByStaff[sIdx][vSlot] = list
+	st.lastPrimaryIdx[sIdx][vSlot] = len(list) - 1
+}
+
+func mergeImportedChordTone(st *measureParseState, sIdx, vSlot int, xn xmlNote) {
+	idx := st.lastPrimaryIdx[sIdx][vSlot]
+	if idx < 0 || idx >= len(st.voicesByStaff[sIdx][vSlot]) {
+		return
+	}
+	if xn.Rest != nil || xn.Pitch == nil {
+		return
+	}
+	pVal := resolveImportedPitch(st, xn.Pitch)
+	tStart, tStop, sStarts, sStops := extractNoteArticulationSpans(xn)
+	lyrics := parseImportedLyrics(xn.Lyrics)
+	st.voicesByStaff[sIdx][vSlot][idx].mergeChordTone(pVal, tStart, tStop, sStarts, sStops, lyrics)
 }
 
 func extractNoteArticulationSpans(xn xmlNote) (tStart, tStop bool, sStarts, sStops []int) {
@@ -283,14 +307,11 @@ func extractNoteArticulationSpans(xn xmlNote) (tStart, tStop bool, sStarts, sSto
 	return tStart, tStop, sStarts, sStops
 }
 
-func buildImportedEvent(st *measureParseState, evID string, dur measure.Fraction, xn xmlNote, tStop bool) note.Event {
-	if xn.Rest != nil || xn.Pitch == nil {
-		return note.NewRest(evID, dur)
-	}
+func resolveImportedPitch(st *measureParseState, xp *xmlPitch) note.Pitch {
 	pVal := note.Pitch{
-		Step:   note.PitchStep(strings.ToUpper(strings.TrimSpace(xn.Pitch.Step))),
-		Alter:  xn.Pitch.Alter,
-		Octave: xn.Pitch.Octave,
+		Step:   note.PitchStep(strings.ToUpper(strings.TrimSpace(xp.Step))),
+		Alter:  xp.Alter,
+		Octave: xp.Octave,
 	}
 	if st.transposeChromatic != 0 {
 		pVal = note.PitchFromMIDI(pVal.MIDI()+st.transposeChromatic, st.s.ActiveKeySignature(st.mIdx))
@@ -298,33 +319,38 @@ func buildImportedEvent(st *measureParseState, evID string, dur measure.Fraction
 	if err := pVal.Validate(); err != nil {
 		pVal = note.PitchFromMIDI(pVal.MIDI(), st.s.ActiveKeySignature(st.mIdx))
 	}
-	ev := note.NewNote(evID, dur, pVal)
-	if len(xn.Lyrics) > 0 {
-		if tStop {
-			*st.warnings = append(*st.warnings, Warning{
-				Code: WarnLyricOnTiedNote, MeasureNumber: st.mNum, PartName: st.pName, Element: "lyric",
-				Message: "stripped lyric on tied continuation note",
-			})
-			return ev
-		}
-		var ls []note.Lyric
-		for _, xl := range xn.Lyrics {
-			vNum := xl.Number
-			if vNum < 1 || vNum > 4 {
-				vNum = 1
-			}
-			syl := note.SyllabicKind(strings.ToLower(strings.TrimSpace(xl.Syllabic)))
-			switch syl {
-			case note.SyllabicSingle, note.SyllabicBegin, note.SyllabicMiddle, note.SyllabicEnd:
-			default:
-				syl = note.SyllabicSingle
-			}
-			if xl.Text != "" {
-				ls = append(ls, note.Lyric{Verse: vNum, Text: xl.Text, Syllabic: syl})
-			}
-		}
-		ev.Lyrics = ls
+	return pVal
+}
+
+func parseImportedLyrics(xmlLyrics []xmlLyric) []note.Lyric {
+	if len(xmlLyrics) == 0 {
+		return nil
 	}
+	var ls []note.Lyric
+	for _, xl := range xmlLyrics {
+		vNum := xl.Number
+		if vNum < 1 || vNum > 4 {
+			vNum = 1
+		}
+		syl := note.SyllabicKind(strings.ToLower(strings.TrimSpace(xl.Syllabic)))
+		switch syl {
+		case note.SyllabicSingle, note.SyllabicBegin, note.SyllabicMiddle, note.SyllabicEnd:
+		default:
+			syl = note.SyllabicSingle
+		}
+		if xl.Text != "" {
+			ls = append(ls, note.Lyric{Verse: vNum, Text: xl.Text, Syllabic: syl})
+		}
+	}
+	return ls
+}
+
+func buildImportedEvent(st *measureParseState, evID string, dur measure.Fraction, xn xmlNote) note.Event {
+	if xn.Rest != nil || xn.Pitch == nil {
+		return note.NewRest(evID, dur)
+	}
+	ev := note.NewNote(evID, dur, resolveImportedPitch(st, xn.Pitch))
+	ev.Lyrics = parseImportedLyrics(xn.Lyrics)
 	return ev
 }
 
@@ -362,18 +388,29 @@ func finalizeImportedMeasure(st *measureParseState, xm xmlMeasure) error {
 
 	for sIdx := 0; sIdx < st.staffCount; sIdx++ {
 		stID := st.p.Staves[sIdx].StaffID
-		var voices []note.Voice
-		for vSlot := 0; vSlot < 2; vSlot++ {
-			pns := st.voicesByStaff[sIdx][vSlot]
-			if vSlot == 1 && len(pns) == 0 {
-				continue
+		maxActiveSlot := 0
+		for vSlot := 0; vSlot < score.MaxVoicesPerStaff; vSlot++ {
+			if len(st.voicesByStaff[sIdx][vSlot]) > 0 {
+				maxActiveSlot = vSlot
 			}
+		}
+		var voices []note.Voice
+		for vSlot := 0; vSlot <= maxActiveSlot; vSlot++ {
+			pns := st.voicesByStaff[sIdx][vSlot]
 			var pinned []note.PinnedSpan
 			var rawSum measure.Fraction
 			trimmedOrPadded := false
-			for _, pn := range pns {
+			for i := range pns {
+				pn := &pns[i]
+				if len(pn.ev.Lyrics) > 0 && pn.isFullyTiedStop() {
+					pn.ev.Lyrics = nil
+					*st.warnings = append(*st.warnings, Warning{
+						Code: WarnLyricOnTiedNote, MeasureNumber: st.mNum, PartName: st.pName, Element: "lyric",
+						Message: "stripped lyric on tied continuation note",
+					})
+				}
 				rawSum, _ = rawSum.Add(pn.ev.Duration)
-				if pn.ev.IsNote() && pn.offset.Cmp(cap) < 0 {
+				if pn.ev.IsPitched() && pn.offset.Cmp(cap) < 0 {
 					evCopy := pn.ev.Clone()
 					end, _ := pn.offset.Add(evCopy.Duration)
 					if end.Cmp(cap) > 0 {
@@ -401,36 +438,53 @@ func finalizeImportedMeasure(st *measureParseState, xm xmlMeasure) error {
 				return score.ToDomainError(err)
 			}
 			voices = append(voices, normV)
-
-			for _, pn := range pns {
-				eID := score.NodeID(pn.ev.EventID)
-				if pn.tieStop {
-					if startID, ok := st.openTies[[2]int{sIdx, vSlot}]; ok {
-						st.s.Spans = append(st.s.Spans, score.Span{
-							SpanID: st.s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: vSlot,
-							StartEventID: startID, EndEventID: eID,
-						})
-						delete(st.openTies, [2]int{sIdx, vSlot})
-					}
-				}
-				if pn.tieStart {
-					st.openTies[[2]int{sIdx, vSlot}] = eID
-				}
-				for _, num := range pn.slurStop {
-					if startID, ok := st.openSlurs[[3]int{sIdx, vSlot, num}]; ok {
-						st.s.Spans = append(st.s.Spans, score.Span{
-							SpanID: st.s.MintID(score.PrefixSlur), Kind: score.SpanSlur, StaffID: stID, VoiceSlot: vSlot,
-							StartEventID: startID, EndEventID: eID,
-						})
-						delete(st.openSlurs, [3]int{sIdx, vSlot, num})
-					}
-				}
-				for _, num := range pn.slurStart {
-					st.openSlurs[[3]int{sIdx, vSlot, num}] = eID
-				}
-			}
+			recordVoicePendingSpans(st, stID, sIdx, vSlot, pns)
 		}
 		st.p.Staves[sIdx].Measures[st.mIdx] = score.Measure{MeasureID: st.s.MeasureMap[st.mIdx].MeasureID, Voices: voices}
 	}
 	return nil
+}
+
+func recordVoicePendingSpans(st *measureParseState, stID score.NodeID, sIdx, vSlot int, pns []pendingNote) {
+	for _, pn := range pns {
+		eID := score.NodeID(pn.ev.EventID)
+		for _, p := range pn.ev.AllPitches() {
+			midi := p.MIDI()
+			key := tieOpenKey{staffIdx: sIdx, voiceSlot: vSlot, midi: midi}
+			if _, isStop := pn.tieStops[midi]; isStop {
+				if open, ok := st.openTies[key]; ok {
+					var tiePitch *note.Pitch
+					if open.isChord || pn.ev.IsChord() {
+						pCopy := p
+						tiePitch = &pCopy
+					}
+					st.s.Spans = append(st.s.Spans, score.Span{
+						SpanID: st.s.MintID(score.PrefixTie), Kind: score.SpanTie, StaffID: stID, VoiceSlot: vSlot,
+						StartEventID: open.eventID, EndEventID: eID, TiePitch: tiePitch,
+					})
+					delete(st.openTies, key)
+				} else {
+					*st.warnings = append(*st.warnings, Warning{
+						Code: WarnUnclosedSpan, MeasureNumber: st.mNum, PartName: st.pName, Element: "tie",
+						Message: fmt.Sprintf("ignored unmatched tie stop on MIDI %d", midi),
+					})
+				}
+			}
+			if _, isStart := pn.tieStarts[midi]; isStart {
+				st.openTies[key] = openTieEntry{eventID: eID, isChord: pn.ev.IsChord(), pitch: p}
+			}
+		}
+		for _, num := range pn.slurStop {
+			if startID, ok := st.openSlurs[[3]int{sIdx, vSlot, num}]; ok {
+				st.s.Spans = append(st.s.Spans, score.Span{
+					SpanID: st.s.MintID(score.PrefixSlur), Kind: score.SpanSlur, StaffID: stID, VoiceSlot: vSlot,
+					StartEventID: startID, EndEventID: eID,
+				})
+				delete(st.openSlurs, [3]int{sIdx, vSlot, num})
+			}
+		}
+		for _, num := range pn.slurStart {
+			st.openSlurs[[3]int{sIdx, vSlot, num}] = eID
+		}
+	}
 }

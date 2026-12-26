@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jiwa/jiwa/pkg/core/measure"
-	"github.com/jiwa/jiwa/pkg/core/note"
 	"github.com/jiwa/jiwa/pkg/core/score"
 )
 
@@ -124,7 +122,7 @@ type xmlNote struct {
 	Rest      *struct{}     `xml:"rest"`
 	Pitch     *xmlPitch     `xml:"pitch"`
 	Duration  int64         `xml:"duration"`
-	Voice     int           `xml:"voice"`
+	Voice     string        `xml:"voice"`
 	Staff     int           `xml:"staff"`
 	Ties      []xmlTie      `xml:"tie"`
 	Notations *xmlNotations `xml:"notations"`
@@ -156,15 +154,6 @@ type xmlLyric struct {
 	Number   int    `xml:"number,attr"`
 	Syllabic string `xml:"syllabic"`
 	Text     string `xml:"text"`
-}
-
-type pendingNote struct {
-	offset    measure.Fraction
-	ev        note.Event
-	tieStart  bool
-	tieStop   bool
-	slurStart []int
-	slurStop  []int
 }
 
 func defaultShortName(role score.PartRole, name string) string {

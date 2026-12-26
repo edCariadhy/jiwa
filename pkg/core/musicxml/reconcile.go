@@ -30,14 +30,20 @@ type hairpinBeatRange struct {
 	end   measure.Fraction
 }
 
+type tiePitchKey struct {
+	eventID score.NodeID
+	midi    int
+}
+
 // spanReconciler mirrors score.SpanIntegritySpec and UniqueIDSpec for imported
 // scores before Score.Validate(), dropping invalid spans with WarnUnclosedSpan.
 type spanReconciler struct {
 	tl              map[score.NodeID]importTimelineSlot
 	staffPartName   map[score.NodeID]string
 	seenSpanID      map[score.NodeID]bool
-	tieOut          map[score.NodeID]bool
-	tieIn           map[score.NodeID]bool
+	tieOut          map[tiePitchKey]bool
+	tieIn           map[tiePitchKey]bool
+	tieInMIDIs      map[score.NodeID]map[int]bool
 	seenDyn         map[dynSpanKey]bool
 	hairpinsByStaff map[score.NodeID][]hairpinBeatRange
 	warnings        []Warning
@@ -49,8 +55,9 @@ func newSpanReconciler(s *score.Score) *spanReconciler {
 		tl:              tl,
 		staffPartName:   partNames,
 		seenSpanID:      make(map[score.NodeID]bool, len(s.Spans)),
-		tieOut:          make(map[score.NodeID]bool),
-		tieIn:           make(map[score.NodeID]bool),
+		tieOut:          make(map[tiePitchKey]bool),
+		tieIn:           make(map[tiePitchKey]bool),
+		tieInMIDIs:      make(map[score.NodeID]map[int]bool),
 		seenDyn:         make(map[dynSpanKey]bool),
 		hairpinsByStaff: make(map[score.NodeID][]hairpinBeatRange),
 	}
@@ -158,24 +165,31 @@ func (r *spanReconciler) acceptTie(sp score.Span, start importTimelineSlot, mNum
 		r.warn(sp, mNum, "dropped tie with voiceSlot mismatch")
 		return false
 	}
-	if !isPitchedEvent(start.event) || !isPitchedEvent(end.event) {
+	if !start.event.IsPitched() || !end.event.IsPitched() {
 		r.warn(sp, mNum, "dropped tie on non-pitched endpoint")
 		return false
 	}
-	if start.event.Pitch.MIDI() != end.event.Pitch.MIDI() {
-		r.warn(sp, mNum, "dropped tie with pitch mismatch")
+	midi, ok := resolveImportTieMIDI(sp, start.event, end.event)
+	if !ok {
+		r.warn(sp, mNum, "dropped tie with pitch mismatch or ambiguous chord tie")
 		return false
 	}
 	if !start.endBeat.Equal(end.onsetBeat) {
 		r.warn(sp, mNum, "dropped non-contiguous tie")
 		return false
 	}
-	if r.tieOut[sp.StartEventID] || r.tieIn[sp.EndEventID] {
+	outKey := tiePitchKey{eventID: sp.StartEventID, midi: midi}
+	inKey := tiePitchKey{eventID: sp.EndEventID, midi: midi}
+	if r.tieOut[outKey] || r.tieIn[inKey] {
 		r.warn(sp, mNum, "dropped branching tie")
 		return false
 	}
-	r.tieOut[sp.StartEventID] = true
-	r.tieIn[sp.EndEventID] = true
+	r.tieOut[outKey] = true
+	r.tieIn[inKey] = true
+	if r.tieInMIDIs[sp.EndEventID] == nil {
+		r.tieInMIDIs[sp.EndEventID] = make(map[int]bool)
+	}
+	r.tieInMIDIs[sp.EndEventID][midi] = true
 	return true
 }
 
@@ -189,7 +203,7 @@ func (r *spanReconciler) acceptSlur(sp score.Span, start importTimelineSlot, mNu
 		r.warn(sp, mNum, "dropped slur with voiceSlot mismatch")
 		return false
 	}
-	if !start.event.IsNote() || !end.event.IsNote() {
+	if !start.event.IsPitched() || !end.event.IsPitched() {
 		r.warn(sp, mNum, "dropped slur on non-pitched endpoint")
 		return false
 	}
@@ -232,9 +246,9 @@ func (r *spanReconciler) acceptHairpin(sp score.Span, start importTimelineSlot, 
 }
 
 func (r *spanReconciler) stripTiedContinuationLyrics(s *score.Score) {
-	for id := range r.tieIn {
+	for id, midis := range r.tieInMIDIs {
 		slot, ok := r.tl[id]
-		if !ok {
+		if !ok || !allPitchesInSet(slot.event, midis) {
 			continue
 		}
 		ev := &s.Parts[slot.partIdx].Staves[slot.staffIdx].Measures[slot.measureIdx].Voices[slot.voiceSlot].Events[slot.eventIdx]
@@ -254,6 +268,23 @@ func (r *spanReconciler) warn(sp score.Span, mNum int, msg string) {
 	})
 }
 
-func isPitchedEvent(ev note.Event) bool {
-	return ev.IsNote() && ev.Pitch != nil
+func resolveImportTieMIDI(sp score.Span, startEv, endEv note.Event) (int, bool) {
+	midi, err := sp.ResolveTieMIDI(startEv, endEv)
+	if err != nil {
+		return 0, false
+	}
+	return midi, true
+}
+
+func allPitchesInSet(ev note.Event, midis map[int]bool) bool {
+	pitches := ev.AllPitches()
+	if len(pitches) == 0 || len(midis) == 0 {
+		return false
+	}
+	for _, p := range pitches {
+		if !midis[p.MIDI()] {
+			return false
+		}
+	}
+	return true
 }
