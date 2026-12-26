@@ -62,6 +62,10 @@ func (s *Score) applyInitEnsemblePreset(c InitEnsemblePresetCommand) (*Score, Pa
 }
 
 func (s *Score) applyAddPart(c AddPartCommand) (*Score, Patch, []string, string, bool, error) {
+	normTimbre := c.Timbre.Normalize()
+	if err := s.validateCustomTimbreRef(normTimbre); err != nil {
+		return nil, Patch{}, nil, "", false, err
+	}
 	next := cloneScoreShallow(s)
 	p := Part{
 		PartID:    next.MintID(PrefixPart),
@@ -69,6 +73,7 @@ func (s *Score) applyAddPart(c AddPartCommand) (*Score, Patch, []string, string,
 		ShortName: c.ShortName,
 		Role:      c.Role,
 		Transpose: c.Transpose.Normalize(),
+		Timbre:    normTimbre,
 		Staves:    make([]Staff, 0, len(c.Clefs)),
 	}
 	for _, cl := range c.Clefs {

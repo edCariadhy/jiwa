@@ -129,6 +129,7 @@ type AddPartCommand struct {
 	ShortName string             `json:"shortName"`
 	Clefs     []string           `json:"clefs"`
 	Transpose *PartTransposition `json:"transpose,omitempty"`
+	Timbre    *PartTimbre        `json:"timbre,omitempty"`
 }
 
 func (c AddPartCommand) CommandType() CommandKind { return CmdAddPart }
@@ -147,7 +148,10 @@ func (c AddPartCommand) Validate() error {
 			return NewDomainError(ErrInvalidClef, fmt.Sprintf("unsupported clef %q", cl))
 		}
 	}
-	return c.Transpose.Normalize().Validate()
+	if err := c.Transpose.Normalize().Validate(); err != nil {
+		return err
+	}
+	return c.Timbre.Validate()
 }
 
 // RemovePartCommand removes an existing Part (rejects removing sole remaining part).
@@ -481,6 +485,12 @@ func (s *Score) applyWithoutReconcile(cmd Command) (*Score, Patch, []string, str
 		return s.applySetPartInstrument(c)
 	case SetPartTranspositionCommand:
 		return s.applySetPartTransposition(c)
+	case SetPartTimbreCommand:
+		return s.applySetPartTimbre(c)
+	case SaveCustomTimbreCommand:
+		return s.applySaveCustomTimbre(c)
+	case DeleteCustomTimbreCommand:
+		return s.applyDeleteCustomTimbre(c)
 	default:
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unsupported command %s", cmd.CommandType()))
 	}

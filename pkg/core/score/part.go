@@ -251,6 +251,7 @@ type Part struct {
 	ShortName string             `json:"shortName"`
 	Role      PartRole           `json:"role"`
 	Transpose *PartTransposition `json:"transpose,omitempty"`
+	Timbre    *PartTimbre        `json:"timbre,omitempty"`
 	Staves    []Staff            `json:"staves"`
 }
 
@@ -287,6 +288,7 @@ func (p Part) Clone() Part {
 		ShortName: p.ShortName,
 		Role:      p.Role,
 		Transpose: p.Transpose.Clone(),
+		Timbre:    p.Timbre.Clone(),
 		Staves:    staves,
 	}
 }
@@ -303,6 +305,9 @@ func (p Part) Validate() error {
 		if err := p.Transpose.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := p.Timbre.Validate(); err != nil {
+		return err
 	}
 	if len(p.Staves) < 1 || len(p.Staves) > 2 {
 		return NewDomainError(ErrInvalidScore, fmt.Sprintf("part %s must have 1..2 staves, got %d", p.PartID, len(p.Staves)))

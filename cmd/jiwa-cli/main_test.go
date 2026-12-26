@@ -152,3 +152,195 @@ func TestCLISubcommands(t *testing.T) {
 		}
 	})
 }
+
+func TestCLITimbreSubcommands(t *testing.T) {
+	initScript := `{"preset":"satb-choir","ops":[]}`
+	var initOut, initErr bytes.Buffer
+	if code := run([]string{"replay", "-"}, strings.NewReader(initScript), &initOut, &initErr); code != 0 {
+		t.Fatalf("SATB init replay failed: %s", initErr.String())
+	}
+	satbScore, err := score.DecodeJSON(initOut.Bytes())
+	if err != nil {
+		t.Fatalf("DecodeJSON satbScore failed: %v", err)
+	}
+	pID := string(satbScore.Parts[0].PartID)
+
+	t.Run("FIX-AC10-01 SetPartTimbre lifecycle on demo score", func(t *testing.T) {
+		script := `{
+			"preset": "satb-choir",
+			"ops": [
+				{ "op": "dispatch", "command": {
+					"type": "SetPartTimbre",
+					"partId": "` + pID + `",
+					"timbre": {
+						"presetId": "choir-ooh",
+						"shape": {
+							"brightnessPct": 0,
+							"attackMs": 35,
+							"releaseMs": 220,
+							"vibratoDepthCents": 0,
+							"vibratoRateTenthsHz": 0,
+							"warmthPct": 0,
+							"vowelMorphPct": 0
+						}
+					}
+				}}
+			]
+		}`
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"replay", "-"}, strings.NewReader(script), &out, &errBuf); code != 0 {
+			t.Fatalf("replay exited %d: %s", code, errBuf.String())
+		}
+		compact := strings.ReplaceAll(out.String(), " ", "")
+		for _, want := range []string{
+			`"brightnessPct":0`,
+			`"vibratoDepthCents":0`,
+			`"vibratoRateTenthsHz":0`,
+			`"warmthPct":0`,
+			`"vowelMorphPct":0`,
+		} {
+			if !strings.Contains(compact, want) {
+				t.Errorf("expected %s preserved in CLI JSON output", want)
+			}
+		}
+
+		var valOut, valErr bytes.Buffer
+		if code := run([]string{"validate", "-"}, bytes.NewReader(out.Bytes()), &valOut, &valErr); code != 0 {
+			t.Fatalf("validate exited %d: %s", code, valErr.String())
+		}
+		var pbOut, pbErr bytes.Buffer
+		if code := run([]string{"compile-playback", "--no-humanize", "-"}, bytes.NewReader(out.Bytes()), &pbOut, &pbErr); code != 0 {
+			t.Fatalf("compile-playback exited %d: %s", code, pbErr.String())
+		}
+
+		undoScript := `{
+			"preset": "satb-choir",
+			"ops": [
+				{ "op": "dispatch", "command": { "type": "SetPartTimbre", "partId": "` + pID + `", "timbre": { "presetId": "choir-ooh" } } },
+				{ "op": "undo" }
+			]
+		}`
+		var undoOut, undoErr bytes.Buffer
+		if code := run([]string{"replay", "-"}, strings.NewReader(undoScript), &undoOut, &undoErr); code != 0 {
+			t.Fatalf("undo replay exited %d: %s", code, undoErr.String())
+		}
+		if strings.Contains(undoOut.String(), `"timbre"`) {
+			t.Fatalf("expected timbre cleared after undo: %s", undoOut.String())
+		}
+
+		redoScript := `{
+			"preset": "satb-choir",
+			"ops": [
+				{ "op": "dispatch", "command": { "type": "SetPartTimbre", "partId": "` + pID + `", "timbre": { "presetId": "choir-ooh" } } },
+				{ "op": "undo" },
+				{ "op": "redo" }
+			]
+		}`
+		var redoOut, redoErr bytes.Buffer
+		if code := run([]string{"replay", "-"}, strings.NewReader(redoScript), &redoOut, &redoErr); code != 0 {
+			t.Fatalf("redo replay exited %d: %s", code, redoErr.String())
+		}
+		if !strings.Contains(redoOut.String(), `"choir-ooh"`) {
+			t.Fatalf("expected choir-ooh restored after redo: %s", redoOut.String())
+		}
+	})
+
+	t.Run("FIX-AC10-02 SaveCustomTimbre, SetPartTimbre, DeleteCustomTimbre lifecycle", func(t *testing.T) {
+		deleteScript := `{
+			"preset": "satb-choir",
+			"ops": [
+				{ "op": "dispatch", "command": { "type": "SaveCustomTimbre", "preset": { "id": "velvet-choir", "name": "Velvet Choir", "basePresetId": "choir-aah", "shape": { "brightnessPct": 40, "warmthPct": 85 } } } },
+				{ "op": "dispatch", "command": { "type": "SetPartTimbre", "partId": "` + pID + `", "timbre": { "presetId": "custom:velvet-choir", "shape": { "warmthPct": 90 } } } },
+				{ "op": "dispatch", "command": { "type": "DeleteCustomTimbre", "id": "velvet-choir" } }
+			]
+		}`
+		var delOut, delErr bytes.Buffer
+		if code := run([]string{"replay", "-"}, strings.NewReader(deleteScript), &delOut, &delErr); code != 0 {
+			t.Fatalf("delete replay exited %d: %s", code, delErr.String())
+		}
+		if strings.Contains(delOut.String(), `"customTimbres"`) {
+			t.Fatalf("expected customTimbres omitted after delete: %s", delOut.String())
+		}
+		var valOut, valErr bytes.Buffer
+		if code := run([]string{"validate", "-"}, bytes.NewReader(delOut.Bytes()), &valOut, &valErr); code != 0 {
+			t.Fatalf("validate after delete exited %d: %s", code, valErr.String())
+		}
+		delScore, err := score.DecodeJSON(delOut.Bytes())
+		if err != nil {
+			t.Fatalf("DecodeJSON: %v", err)
+		}
+		if delScore.Parts[0].Timbre == nil || delScore.Parts[0].Timbre.PresetID != "choir-aah" ||
+			delScore.Parts[0].Timbre.Shape == nil || *delScore.Parts[0].Timbre.Shape.WarmthPct != 90 ||
+			*delScore.Parts[0].Timbre.Shape.BrightnessPct != 40 {
+			t.Fatalf("unexpected detached timbre: %+v", delScore.Parts[0].Timbre)
+		}
+
+		undoScript := `{
+			"preset": "satb-choir",
+			"ops": [
+				{ "op": "dispatch", "command": { "type": "SaveCustomTimbre", "preset": { "id": "velvet-choir", "name": "Velvet Choir", "basePresetId": "choir-aah" } } },
+				{ "op": "dispatch", "command": { "type": "SetPartTimbre", "partId": "` + pID + `", "timbre": { "presetId": "custom:velvet-choir" } } },
+				{ "op": "dispatch", "command": { "type": "DeleteCustomTimbre", "id": "velvet-choir" } },
+				{ "op": "undo" }
+			]
+		}`
+		var undoOut, undoErr bytes.Buffer
+		if code := run([]string{"replay", "-"}, strings.NewReader(undoScript), &undoOut, &undoErr); code != 0 {
+			t.Fatalf("undo replay exited %d: %s", code, undoErr.String())
+		}
+		if !strings.Contains(undoOut.String(), `"custom:velvet-choir"`) || !strings.Contains(undoOut.String(), `"customTimbres"`) {
+			t.Fatalf("expected custom preset and ref restored on undo: %s", undoOut.String())
+		}
+	})
+
+	t.Run("FIX-AC10-03 all 14 built-in presets and negative exit-1 checks", func(t *testing.T) {
+		for _, spec := range score.BuiltinTimbrePresets() {
+			script := `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SetPartTimbre","partId":"` + pID + `","timbre":{"presetId":"` + string(spec.ID) + `"}}}]}`
+			var out, errBuf bytes.Buffer
+			if code := run([]string{"replay", "-"}, strings.NewReader(script), &out, &errBuf); code != 0 {
+				t.Fatalf("preset %s replay failed (%d): %s", spec.ID, code, errBuf.String())
+			}
+			var valOut, valErr bytes.Buffer
+			if code := run([]string{"validate", "-"}, bytes.NewReader(out.Bytes()), &valOut, &valErr); code != 0 {
+				t.Fatalf("preset %s validate failed (%d): %s", spec.ID, code, valErr.String())
+			}
+			var pbOut, pbErr bytes.Buffer
+			if code := run([]string{"compile-playback", "--no-humanize", "-"}, bytes.NewReader(out.Bytes()), &pbOut, &pbErr); code != 0 {
+				t.Fatalf("preset %s compile-playback failed (%d): %s", spec.ID, code, pbErr.String())
+			}
+		}
+
+		badScripts := []struct {
+			name   string
+			script string
+		}{
+			{"unknown preset", `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SetPartTimbre","partId":"` + pID + `","timbre":{"presetId":"laser-harp"}}}]}`},
+			{"dangling custom ref", `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SetPartTimbre","partId":"` + pID + `","timbre":{"presetId":"custom:missing"}}}]}`},
+			{"invalid custom id", `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SaveCustomTimbre","preset":{"id":"-Bad_ID","name":"Bad","basePresetId":"choir-aah"}}}]}`},
+			{"blank name", `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SaveCustomTimbre","preset":{"id":"ok","name":"   ","basePresetId":"choir-aah"}}}]}`},
+			{"long name", `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SaveCustomTimbre","preset":{"id":"ok","name":"` + strings.Repeat("a", 81) + `","basePresetId":"choir-aah"}}}]}`},
+			{"custom base chain", `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SaveCustomTimbre","preset":{"id":"ok","name":"Ok","basePresetId":"custom:parent"}}}]}`},
+			{"attackMs 0", `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SetPartTimbre","partId":"` + pID + `","timbre":{"presetId":"choir-aah","shape":{"attackMs":0}}}}]}`},
+			{"brightnessPct 150", `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SetPartTimbre","partId":"` + pID + `","timbre":{"presetId":"choir-aah","shape":{"brightnessPct":150}}}}]}`},
+			{"releaseMs 5", `{"preset":"satb-choir","ops":[{"op":"dispatch","command":{"type":"SetPartTimbre","partId":"` + pID + `","timbre":{"presetId":"choir-aah","shape":{"releaseMs":5}}}}]}`},
+		}
+		for _, tc := range badScripts {
+			var out, errBuf bytes.Buffer
+			if code := run([]string{"replay", "-"}, strings.NewReader(tc.script), &out, &errBuf); code != 1 {
+				t.Errorf("%s: expected exit 1, got %d (stderr=%s)", tc.name, code, errBuf.String())
+			}
+		}
+
+		// Duplicate custom preset IDs rejected by validate.
+		dupScore := satbScore.Clone()
+		dupScore.CustomTimbres = []score.CustomTimbrePreset{
+			{ID: "dup", Name: "One", BasePresetID: "choir-aah"},
+			{ID: "dup", Name: "Two", BasePresetID: "choir-ooh"},
+		}
+		dupJSON, _ := json.Marshal(dupScore)
+		var valOut, valErr bytes.Buffer
+		if code := run([]string{"validate", "-"}, bytes.NewReader(dupJSON), &valOut, &valErr); code != 1 {
+			t.Fatalf("duplicate custom IDs: expected exit 1, got %d", code)
+		}
+	})
+}
