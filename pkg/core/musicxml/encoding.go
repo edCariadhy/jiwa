@@ -125,7 +125,11 @@ func (l *latin1ToUTF8Reader) Read(p []byte) (int, error) {
 		}
 	}
 
-	raw := make([]byte, len(p)-written)
+	maxRaw := (len(p) - written) / 2
+	if maxRaw == 0 {
+		maxRaw = 1
+	}
+	raw := make([]byte, maxRaw)
 	n, err := l.r.Read(raw)
 	for i := 0; i < n; i++ {
 		var enc [utf8.UTFMax]byte
@@ -139,7 +143,6 @@ func (l *latin1ToUTF8Reader) Read(p []byte) (int, error) {
 		written += fit
 		l.pStart = 0
 		l.pEnd = copy(l.pending[:], enc[fit:sz])
-		break
 	}
 	if written > 0 && err == io.EOF {
 		return written, nil

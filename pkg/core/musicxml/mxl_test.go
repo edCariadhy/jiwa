@@ -301,6 +301,27 @@ func TestMXLEncodingAndBOM(t *testing.T) {
 		}
 	})
 
+	t.Run("FX-1.9b ISO-8859-1 large >8KiB repeated multi-byte expansion preserves all bytes", func(t *testing.T) {
+		const repeatCount = 9000
+		latin1Name := strings.Repeat("\xe9", repeatCount)
+		wantUTF8 := strings.Repeat("é", repeatCount)
+		latin1 := strings.Replace(minScoreXML, `encoding="UTF-8"`, `encoding="ISO-8859-1"`, 1)
+		latin1 = strings.Replace(latin1, "Soprano", latin1Name, 1)
+		raw := buildTestMXL(t, []zipSpec{
+			{name: "META-INF/container.xml", body: containerXML(`<rootfile full-path="score.xml"/>`)},
+			{name: "score.xml", body: []byte(latin1)},
+		})
+		res, err := codec.Import(raw)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		got := res.Score.Parts[0].Name
+		if got != wantUTF8 {
+			t.Fatalf("ISO-8859-1 >8KiB round-trip mismatch: got %d runes (%d bytes), want %d runes (%d bytes)",
+				len([]rune(got)), len(got), repeatCount, len(wantUTF8))
+		}
+	})
+
 	t.Run("FX-1.10 US-ASCII encoding", func(t *testing.T) {
 		ascii := strings.Replace(minScoreXML, `encoding="UTF-8"`, `encoding="US-ASCII"`, 1)
 		raw := buildTestMXL(t, []zipSpec{

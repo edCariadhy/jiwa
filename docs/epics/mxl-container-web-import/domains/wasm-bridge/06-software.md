@@ -59,7 +59,19 @@ All edits are confined to `wasm-bridge`'s exclusive write scope (`cmd/jiwa-wasm/
 
 ---
 
-## 4. Non-Blocking Critique & Downstream Notes (`coding-ontology/v1`)
+## 4. CI Self-Heal Log (PR #16, Attempt 1/3)
+
+- **Failure (`run 51880156057`, job `160397373339` on `b56fba9`):** All `131/131` Vitest tests passed, but Vitest exited `1` with `3` unhandled exceptions: `Error: Go program has already exited` thrown from `public/wasm_exec.js:557` via `Timeout._onTimeout` (`public/wasm_exec.js:285`) after `gate2Parity.test.ts` disposed Go WASM instances.
+- **Root Cause:** Upstream Go `wasm_exec.js` sets `this.exited = true` in `runtime.wasmExit` without clearing pending `runtime.scheduleTimeoutEvent` handles in `this._scheduledTimeouts`. Reproduced deterministically in Node (`after exit scheduledTimeouts: 1 exited: true` -> uncaught throw after `200ms`).
+- **Fix:**
+  - Exported `GoRuntimeTimers` and `clearGoRuntimeTimeouts(go)` in [wasmLoader.ts](../../../../web/src/core-client/wasmLoader.ts) (re-exported from [index.ts](../../../../web/src/core-client/index.ts)) and wired it into `BrowserWasmLoader` on `go.run()` completion and post-exit `dispose()`.
+  - Updated `bootRealWasmClient()` in [gate2Parity.test.ts](../../../../web/src/core-client/__tests__/gate2Parity.test.ts) to call `clearGoRuntimeTimeouts(go)` on `exitPromise.finally(...)` and post-exit `release()`/`dispose()`, and asserted `pendingTimeouts() === 0` in Tests 5 and 6.
+  - Added unit test verifying `clearGoRuntimeTimeouts` cancels armed `setTimeout` callbacks in [wasmClient.test.ts](../../../../web/src/core-client/__tests__/wasmClient.test.ts).
+- **Verification:** `npm run typecheck`, `npm test` (`30/30` files, `132/132` tests, `0` unhandled errors), `npm run build`, standalone Node `250ms` post-exit leak check (`CLEAN_EXIT_ZERO_ERRORS`), and `bizwf check --epic mxl-container-web-import` all pass.
+
+---
+
+## 5. Non-Blocking Critique & Downstream Notes (`coding-ontology/v1`)
 
 - All modified production files stay well under `500` LOC (`main.go`: `181`, `protocol.go`: `393`, `wasmClient.ts`: `177`, `wasmLoader.ts`: `158`, `types.ts`: `51`, `ports.ts`: `86`), with `WasmCommandBridge` at `3` methods (`<= 4` ISP) and `ImportPayloadPolicy` owning its `1..32 MiB` validation behavior.
 - **Bubble (outside blast radius):** `05a-trd-ii.md` §3.1 and `05b-tasks.md` `WB-02` mention `arg.Length()` for JS strings in `syscall/js`; consider updating those docs if reused as a template so future WASM bridges don't hit the Go `syscall/js` primitive-string panic.

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Command, DslStripRequest, EnsemblePreset, MusicXMLWarning, ScoreDTO } from "../../contracts";
 import type { WasmCallArg, WasmCommandBridge, WasmMethod, WasmRuntimeLoader } from "../types";
 import { WasmScoreCoreClient } from "../wasmClient";
+import { clearGoRuntimeTimeouts, type GoRuntimeTimers } from "../wasmLoader";
 
 const WEB_ROOT = path.resolve(__dirname, "../../..");
 const REPO_ROOT = path.resolve(WEB_ROOT, "..");
@@ -42,10 +43,11 @@ async function bootRealWasmClient(): Promise<{
   client: WasmScoreCoreClient;
   bootMs: number;
   exitPromise: Promise<void>;
+  pendingTimeouts(): number;
 }> {
   loadWasmExec();
   const g = globalThis as Record<string, unknown>;
-  const GoCtor = g["Go"] as new () => {
+  const GoCtor = g["Go"] as new () => GoRuntimeTimers & {
     importObject: WebAssembly.Imports;
     run(inst: WebAssembly.Instance): Promise<void>;
   };
@@ -54,7 +56,9 @@ async function bootRealWasmClient(): Promise<{
   const t0 = performance.now();
   const go = new GoCtor();
   const { instance } = await WebAssembly.instantiate(wasmBytes, go.importObject);
-  const exitPromise = go.run(instance);
+  const exitPromise = go.run(instance).finally(() => {
+    clearGoRuntimeTimeouts(go);
+  });
 
   while (!g["__jiwaCore"]) {
     await new Promise<void>((r) => setTimeout(r, 1));
@@ -74,6 +78,7 @@ async function bootRealWasmClient(): Promise<{
           if (!alive) return;
           const raw = g["__jiwaCore"] as Record<WasmMethod, (a?: WasmCallArg) => string> | undefined;
           raw?.dispose();
+          if (go.exited) clearGoRuntimeTimeouts(go);
           alive = false;
         },
       };
@@ -81,12 +86,18 @@ async function bootRealWasmClient(): Promise<{
     dispose() {
       const raw = g["__jiwaCore"] as Record<WasmMethod, (a?: WasmCallArg) => string> | undefined;
       raw?.dispose();
+      if (go.exited) clearGoRuntimeTimeouts(go);
     },
   };
 
   const client = new WasmScoreCoreClient(loader);
   await client.init();
-  return { client, bootMs, exitPromise };
+  return {
+    client,
+    bootMs,
+    exitPromise,
+    pendingTimeouts: () => go._scheduledTimeouts?.size ?? 0,
+  };
 }
 
 function runReplayViaWasm(
@@ -467,7 +478,7 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
   });
 
   it("5. AC-6 binary Uint8Array, string compat, OOM guards, invalid JS args & non-poisoning recovery", async () => {
-    const { client, exitPromise } = await bootRealWasmClient();
+    const { client, exitPromise, pendingTimeouts } = await bootRealWasmClient();
     const rawBridge = (globalThis as Record<string, unknown>)["__jiwaCore"] as {
       importMusicXml(arg?: unknown): string;
     };
@@ -562,10 +573,11 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
 
     client.dispose();
     await exitPromise;
+    expect(pendingTimeouts()).toBe(0);
   });
 
   it("6. AC-7 CLI <-> WASM byte parity on bach-bwv1.6.mxl and mozart-k155-mvt1.mxl", async () => {
-    const { client, exitPromise } = await bootRealWasmClient();
+    const { client, exitPromise, pendingTimeouts } = await bootRealWasmClient();
     const core = (globalThis as Record<string, unknown>)["__jiwaCore"] as {
       compilePlayback(opts?: string): string;
       lint(): string;
@@ -609,5 +621,6 @@ describe("Gate #2 — Go 1.27 WASM Payload, Latency, Leak Safety & CLI Parity", 
 
     client.dispose();
     await exitPromise;
+    expect(pendingTimeouts()).toBe(0);
   });
 });

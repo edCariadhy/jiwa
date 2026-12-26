@@ -81,7 +81,15 @@ $ frozen-file diff check & float grep check
 
 ---
 
-## 4. Non-Blocking Craft Critiques (`coding-ontology/v1` Bubble)
+## 4. Revision Log — TL Code Review (PR #18 `review_id=6511722528`)
+
+1. **Fixed `latin1ToUTF8Reader.Read` data-corruption bug** in `pkg/core/musicxml/encoding.go`: capped raw read size to `maxRaw := (len(p) - written) / 2` (with `if maxRaw == 0 { maxRaw = 1 }`) so 2-byte UTF-8 expansions can never truncate/drop trailing bytes read into `raw`. Removed the early `break` inside the expansion loop.
+   - Repro-first proof in `pkg/core/musicxml/mxl_test.go` (`TestMXLEncodingAndBOM/FX-1.9b`): 9,000 repeated `\xe9` bytes previously failed Red (`got 4946 runes (9892 bytes), want 9000 runes (18000 bytes)`) and now passes Green.
+2. **Added white-box `FX-3.6` mutant-killing test** in `pkg/core/musicxml/reconcile_internal_test.go` (`package musicxml`, `TestReconcileImportedSpansWhiteBoxFX36`) calling `reconcileImportedSpans(s)` directly across duplicate `(StaffID, StartEventID)` `SpanDynamic`, overlapping `SpanHairpin` on one staff, reversed and unpitched `SpanSlur`, dangling/non-contiguous/branching `SpanTie`, and lyric stripping on a surviving `SpanTie` continuation note. Verifies `s.Validate() == nil`, `3` surviving spans, stripped continuation lyrics, and exact `WarnUnclosedSpan` counts by `Element == string(sp.Kind)` (`dynamic: 1`, `hairpin: 1`, `slur: 2`, `tie: 3`).
+
+---
+
+## 5. Non-Blocking Craft Critiques (`coding-ontology/v1` Bubble)
 
 - **Existing `parseXMLPart` length (`pkg/core/musicxml/import.go`):** Pre-existing function remains ~180 LOC with the item `switch` loop; kept unsplit here to keep the diff strictly minimal. A follow-up cleanup can extract per-tag measure handlers (`applyAttributes`, `applyDirection`, etc.).
 - **Test file size (`pkg/core/musicxml/mxl_test.go`):** 707 LOC due to inline coverage of all 11 red-team attack classes and encoding/bounds fixtures; optional split into `mxl_security_test.go` if more fixtures are added in Slice 2+.
