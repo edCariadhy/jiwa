@@ -1329,11 +1329,14 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         return valid;
       };
       const rvVoltaBracketVisible = countRvPositive("g.voltaBracket");
+      const rvBarLineTotal = rvHost.querySelectorAll("g.barLine").length;
       const rvBarLineVisible = countRvPositive("g.barLine");
       const rvBarLineCountByMeasure = Array.from(rvHost.querySelectorAll("g.measure")).map((m) => ({
         id: m.id,
         barLines: m.querySelectorAll("g.barLine").length,
       }));
+      const rvKeySigCount = rvHost.querySelectorAll("g.keySig").length;
+      const rvMeterSigCount = rvHost.querySelectorAll("g.meterSig").length;
       const rvEndingEventBoxesOk = ["rv_e5", "rv_e6", "rv_e7", "rv_e8"].every((id) => {
         const ev = rvRes.events.get(id);
         return ev !== undefined && ev.bbox.width > 0 && ev.bbox.height > 0;
@@ -1398,8 +1401,11 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         rvEventsCount: rvRes.events.size,
         rvMeasuresCount: rvRes.measures.size,
         rvVoltaBracketVisible,
+        rvBarLineTotal,
         rvBarLineVisible,
         rvBarLineCountByMeasure,
+        rvKeySigCount,
+        rvMeterSigCount,
         rvEndingEventBoxesOk,
         rvMeasureContentBoundsOk,
         leakedHosts,
@@ -1463,8 +1469,12 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   expect(report.gtPollutedKeys).toEqual([]);
   expect(report.rvEventsCount).toBe(9);
   expect(report.rvMeasuresCount).toBe(8);
-  expect(report.rvVoltaBracketVisible).toBeGreaterThanOrEqual(3);
-  expect(report.rvBarLineVisible).toBeGreaterThanOrEqual(8);
+  expect(report.rvVoltaBracketVisible).toBe(3);
+  expect(report.rvBarLineTotal).toBe(10);
+  expect(report.rvBarLineVisible).toBe(7);
+  expect(report.rvBarLineCountByMeasure.find((m) => m.id === "m_rv_3")?.barLines).toBe(1);
+  expect(report.rvKeySigCount).toBeGreaterThanOrEqual(3);
+  expect(report.rvMeterSigCount).toBeGreaterThanOrEqual(2);
   expect(report.rvEndingEventBoxesOk).toBe(true);
   expect(report.rvMeasureContentBoundsOk).toBe(true);
   expect(report.leakedHosts).toBe(0);
