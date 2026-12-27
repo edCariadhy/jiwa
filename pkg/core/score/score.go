@@ -72,6 +72,7 @@ type EnsemblePreset string
 
 const (
 	PresetSATBChoir     EnsemblePreset = "satb-choir"
+	PresetSSAATTBBChoir EnsemblePreset = "ssaattbb-choir"
 	PresetSATBPiano     EnsemblePreset = "satb-piano"
 	PresetSingleMelody  EnsemblePreset = "single-melody"
 	PresetStringQuartet EnsemblePreset = "string-quartet"

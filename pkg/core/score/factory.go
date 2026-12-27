@@ -156,6 +156,17 @@ func presetTemplates(preset EnsemblePreset) ([]partTemplate, error) {
 			{name: "Tenor", shortName: "T", role: RoleTenor, clefs: []string{string(ClefTreble8vb)}},
 			{name: "Bass", shortName: "B", role: RoleBass, clefs: []string{string(ClefBass)}},
 		}, nil
+	case PresetSSAATTBBChoir:
+		return []partTemplate{
+			{name: "Soprano 1", shortName: "S1", role: RoleSoprano, clefs: []string{string(ClefTreble)}},
+			{name: "Soprano 2", shortName: "S2", role: RoleSoprano, clefs: []string{string(ClefTreble)}},
+			{name: "Alto 1", shortName: "A1", role: RoleAlto, clefs: []string{string(ClefTreble)}},
+			{name: "Alto 2", shortName: "A2", role: RoleAlto, clefs: []string{string(ClefTreble)}},
+			{name: "Tenor 1", shortName: "T1", role: RoleTenor, clefs: []string{string(ClefTreble8vb)}},
+			{name: "Tenor 2", shortName: "T2", role: RoleTenor, clefs: []string{string(ClefTreble8vb)}},
+			{name: "Bass 1", shortName: "B1", role: RoleBass, clefs: []string{string(ClefBass)}},
+			{name: "Bass 2", shortName: "B2", role: RoleBass, clefs: []string{string(ClefBass)}},
+		}, nil
 	case PresetSATBPiano:
 		return []partTemplate{
 			{name: "Soprano", shortName: "S", role: RoleSoprano, clefs: []string{string(ClefTreble)}},
