@@ -9,6 +9,13 @@ import type {
   StagePosition,
   TempoTrainerConfig,
 } from "../../contracts";
+import type { StudioMood } from "./studioMood";
+
+export interface PartShareSlugEntry {
+  readonly partId: string;
+  readonly slug: string;
+  readonly label: string;
+}
 
 export const CHORAL_ARC_DEFAULTS: Record<PartRole, StagePosition> = {
   soprano: { x: 0.22, y: 0.20 },
@@ -88,6 +95,94 @@ function clampRateBps(bps: number): number {
 
 function normalizeShortName(shortName: string): string {
   return shortName.trim().toLowerCase();
+}
+
+function sanitizeShareSlug(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function claimUniqueSlug(base: string, used: Set<string>): string {
+  const root = base.length > 0 ? base : "part";
+  if (!used.has(root)) {
+    used.add(root);
+    return root;
+  }
+  let suffix = 2;
+  while (used.has(`${root}-${suffix}`)) {
+    suffix += 1;
+  }
+  const unique = `${root}-${suffix}`;
+  used.add(unique);
+  return unique;
+}
+
+export function resolvePartShareSlugs(score: ScoreDTO): readonly PartShareSlugEntry[] {
+  const roleCounts = new Map<PartRole, number>();
+  const shortSlugCounts = new Map<string, number>();
+  for (const part of score.parts) {
+    roleCounts.set(part.role, (roleCounts.get(part.role) ?? 0) + 1);
+    const shortSlug = sanitizeShareSlug(part.shortName);
+    if (shortSlug.length > 0) {
+      shortSlugCounts.set(shortSlug, (shortSlugCounts.get(shortSlug) ?? 0) + 1);
+    }
+  }
+
+  const used = new Set<string>();
+  const entries: PartShareSlugEntry[] = [];
+  for (const part of score.parts) {
+    const shortSlug = sanitizeShareSlug(part.shortName);
+    const roleSlug = sanitizeShareSlug(part.role);
+    let base: string;
+    if ((roleCounts.get(part.role) ?? 0) === 1) {
+      base = roleSlug;
+    } else if (shortSlug.length > 0 && (shortSlugCounts.get(shortSlug) ?? 0) === 1) {
+      base = shortSlug;
+    } else {
+      base = sanitizeShareSlug(part.partId) || shortSlug || roleSlug || "part";
+    }
+    const slug = claimUniqueSlug(base, used);
+    const label = part.name.trim() || part.shortName.trim() || part.role;
+    entries.push(Object.freeze({ partId: part.partId, slug, label }));
+  }
+  return Object.freeze(entries);
+}
+
+export function resolvePartShareSlug(score: ScoreDTO, partId: string): string {
+  const match = resolvePartShareSlugs(score).find((entry) => entry.partId === partId);
+  if (match) return match.slug;
+  return sanitizeShareSlug(partId) || "part";
+}
+
+export function buildRehearsalShareUrl(
+  baseOriginPath: string,
+  hash: string,
+  mood: StudioMood,
+): string {
+  const withoutHash = baseOriginPath.split("#")[0] ?? "";
+  const withoutQuery = (withoutHash.split("?")[0] ?? "").trim();
+  const cleanBase =
+    withoutQuery === "" || withoutQuery === "null" || withoutQuery.startsWith("null/")
+      ? ""
+      : withoutQuery;
+
+  const trimmedHash = hash.trim();
+  let normalizedHash: string;
+  if (trimmedHash.startsWith("#s=")) {
+    normalizedHash = trimmedHash;
+  } else if (trimmedHash.startsWith("s=")) {
+    normalizedHash = `#${trimmedHash}`;
+  } else if (trimmedHash.startsWith("#")) {
+    const rest = trimmedHash.slice(1);
+    normalizedHash = rest.startsWith("s=") ? `#${rest}` : `#s=${rest}`;
+  } else {
+    normalizedHash = `#s=${trimmedHash}`;
+  }
+
+  return `${cleanBase}?theme=${mood}${normalizedHash}`;
 }
 
 function countRolesAndShortNames(score: ScoreDTO): {
@@ -327,8 +422,13 @@ export class RehearsalState {
     return staffNByStaffId.get(staffId) ?? null;
   }
 
-  public toRehearsalLinkParams(score: ScoreDTO): RehearsalLinkParams {
-    const focus = encodeFocusedPart(score, this.mixState.focusedPartId);
+  public toRehearsalLinkParams(
+    score: ScoreDTO,
+    focusPartIdOverride?: string | null,
+  ): RehearsalLinkParams {
+    const effectivePartId =
+      focusPartIdOverride === undefined ? this.mixState.focusedPartId : focusPartIdOverride;
+    const focus = encodeFocusedPart(score, effectivePartId);
     return {
       mode: "rehearse",
       focus,

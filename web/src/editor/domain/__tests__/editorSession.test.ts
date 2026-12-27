@@ -639,4 +639,292 @@ describe("EditorSession Aggregate Root Reducer", () => {
       command: { type: "SetVolta", measureIds: ["m1"], numbers: [1], openRight: false },
     });
   });
+
+  it("AC-1: tracks loopRepCount across 18-step wrap sequence, pause/resume preservation, and resets (M1.1–M1.6)", () => {
+    const score = makeScore();
+    const tick = (timeSec: number) => ({
+      type: "PlayheadTick" as const,
+      frame: {
+        timeSec,
+        effectiveRateBps: 10000,
+        activeMeasureId: "m1",
+        activeEventIdsByStaff: {},
+        progressInMeasure: 0,
+        activeEventId: null,
+        progressInEvent: 0,
+      },
+    });
+
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+
+    // Step 0: Initial state
+    expect(session.snapshot().loopRepCount).toBe(1);
+    expect(session.snapshot().activePlayheadFrame).toBeNull();
+
+    // Step 1: SetLoopBracket([0, 0])
+    session.applyAction({ type: "SetLoopBracket", loop: { startMeasureIndex: 0, endMeasureIndex: 0 } });
+    expect(session.snapshot().loopRepCount).toBe(1);
+    expect(session.snapshot().activePlayheadFrame).toBeNull();
+
+    // Step 2: Play from Stopped
+    session.applyAction({ type: "PlayToggle" });
+    expect(session.snapshot().transport).toBe("Playing");
+    expect(session.snapshot().loopRepCount).toBe(1);
+
+    // Steps 3–5: Forward ticks + 40ms jitter (< 50ms)
+    session.applyAction(tick(0.40));
+    expect(session.snapshot().loopRepCount).toBe(1);
+    session.applyAction(tick(2.45));
+    expect(session.snapshot().loopRepCount).toBe(1);
+    session.applyAction(tick(2.41));
+    expect(session.snapshot().loopRepCount).toBe(1);
+    expect(session.snapshot().activePlayheadFrame?.timeSec).toBe(2.41);
+
+    // Step 6: Wrap > 50ms -> 2
+    session.applyAction(tick(0.05));
+    expect(session.snapshot().loopRepCount).toBe(2);
+    expect(session.snapshot().activePlayheadFrame?.timeSec).toBe(0.05);
+
+    // Step 7: Second wrap -> 3
+    session.applyAction(tick(2.48));
+    session.applyAction(tick(0.02));
+    expect(session.snapshot().loopRepCount).toBe(3);
+    expect(session.snapshot().activePlayheadFrame?.timeSec).toBe(0.02);
+
+    // Step 8: Pause preserves rep count & activePlayheadFrame (M1.5)
+    session.applyAction({ type: "PlayToggle" });
+    expect(session.snapshot().transport).toBe("Paused");
+    expect(session.snapshot().loopRepCount).toBe(3);
+    expect(session.snapshot().activePlayheadFrame?.timeSec).toBe(0.02);
+
+    // Step 9: Resume preserves rep count & activePlayheadFrame (M1.5)
+    session.applyAction({ type: "PlayToggle" });
+    expect(session.snapshot().transport).toBe("Playing");
+    expect(session.snapshot().loopRepCount).toBe(3);
+    expect(session.snapshot().activePlayheadFrame?.timeSec).toBe(0.02);
+
+    // Step 10: Forward tick after resume does not falsely bump
+    session.applyAction(tick(0.12));
+    expect(session.snapshot().loopRepCount).toBe(3);
+
+    // Boundary checks while playing: exact 0.05 (M1.1) vs 0.051 (M1.2)
+    session.applyAction(tick(1.05));
+    session.applyAction(tick(1.00));
+    expect(session.snapshot().loopRepCount).toBe(3);
+    session.applyAction(tick(1.051));
+    session.applyAction(tick(1.00));
+    expect(session.snapshot().loopRepCount).toBe(4);
+
+    // Step 11: ToggleLoopBracket off resets to 1
+    session.applyAction({ type: "ToggleLoopBracket" });
+    expect(session.snapshot().rehearsal.loopBracket).toBeNull();
+    expect(session.snapshot().loopRepCount).toBe(1);
+    expect(session.snapshot().activePlayheadFrame).toBeNull();
+
+    // Step 12: Backward jump with loop off stays 1
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    expect(session.snapshot().loopRepCount).toBe(1);
+
+    // Step 13: SetLoopBracket while playing resets to 1
+    session.applyAction({ type: "SetLoopBracket", loop: { startMeasureIndex: 0, endMeasureIndex: 0 } });
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    expect(session.snapshot().loopRepCount).toBe(2);
+    session.applyAction({ type: "SetLoopBracket", loop: { startMeasureIndex: 0, endMeasureIndex: 1 } });
+    expect(session.snapshot().loopRepCount).toBe(1);
+    expect(session.snapshot().activePlayheadFrame).toBeNull();
+
+    // Step 14: PlayFromStart resets to 1
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    expect(session.snapshot().loopRepCount).toBe(3);
+    session.applyAction({ type: "PlayFromStart" });
+    expect(session.snapshot().loopRepCount).toBe(1);
+    expect(session.snapshot().activePlayheadFrame).toBeNull();
+
+    // Step 15: StopRequested resets to 1
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    expect(session.snapshot().loopRepCount).toBe(3);
+    session.applyAction({ type: "StopRequested" });
+    expect(session.snapshot().loopRepCount).toBe(1);
+    expect(session.snapshot().activePlayheadFrame).toBeNull();
+
+    // Step 16: PlaybackEnded resets to 1
+    session.applyAction({ type: "PlayToggle" });
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    expect(session.snapshot().loopRepCount).toBe(2);
+    session.applyAction({ type: "PlaybackEnded" });
+    expect(session.snapshot().loopRepCount).toBe(1);
+    expect(session.snapshot().activePlayheadFrame).toBeNull();
+
+    // Step 17: Score load/preset resets to 1
+    session.applyAction({ type: "PlayToggle" });
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    expect(session.snapshot().loopRepCount).toBe(2);
+    session.applyAction({ type: "DispatchSucceeded", origin: "load", score, history: CLEAN_HIST, diagnostics: [] });
+    expect(session.snapshot().loopRepCount).toBe(1);
+    expect(session.snapshot().rehearsal.loopBracket).toBeNull();
+
+    // VisibilityHidden preserves rep count & activePlayheadFrame (same as pause)
+    session.applyAction({ type: "StopRequested" });
+    session.applyAction({ type: "SetLoopBracket", loop: { startMeasureIndex: 0, endMeasureIndex: 0 } });
+    session.applyAction({ type: "PlayToggle" });
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    expect(session.snapshot().loopRepCount).toBe(2);
+    session.applyAction({ type: "VisibilityHidden" });
+    expect(session.snapshot().transport).toBe("Paused");
+    expect(session.snapshot().loopRepCount).toBe(2);
+    expect(session.snapshot().activePlayheadFrame?.timeSec).toBe(0.10);
+
+    // Paused edit stops playback and resets loopRepCount
+    session.applyAction({ type: "EnterPitch", step: "C" });
+    expect(session.snapshot().transport).toBe("Stopped");
+    expect(session.snapshot().loopRepCount).toBe(1);
+
+    // CancelOrNavigate while playing stops playback and resets loopRepCount
+    session.applyAction({ type: "PlayToggle" });
+    session.applyAction(tick(2.00));
+    session.applyAction(tick(0.10));
+    expect(session.snapshot().loopRepCount).toBe(2);
+    session.applyAction({ type: "CancelOrNavigate" });
+    expect(session.snapshot().transport).toBe("Stopped");
+    expect(session.snapshot().loopRepCount).toBe(1);
+  });
+
+  it("AC-2: resets custom stage positions, loop, rep count, popover, and share link on load/preset (M2.2)", () => {
+    const satb = makeScore();
+    const divisi: ScoreDTO = {
+      ...satb,
+      parts: (
+        [
+          ["p_1", "Soprano 1", "S1", "soprano"],
+          ["p_2", "Soprano 2", "S2", "soprano"],
+          ["p_3", "Alto 1", "A1", "alto"],
+          ["p_4", "Alto 2", "A2", "alto"],
+          ["p_5", "Tenor 1", "T1", "tenor"],
+          ["p_6", "Tenor 2", "T2", "tenor"],
+          ["p_7", "Bass 1", "B1", "bass"],
+          ["p_8", "Bass 2", "B2", "bass"],
+        ] as const
+      ).map(([partId, name, shortName, role], idx) => ({
+        partId,
+        name,
+        shortName,
+        role,
+        staves: [
+          {
+            staffId: `s_${idx + 1}`,
+            clef: role === "bass" ? "bass" : role === "tenor" ? "treble-8vb" : "treble",
+            measures: [{ measureId: "m1", voices: [{ voiceId: `v_${idx + 1}`, events: [] }] }],
+          },
+        ],
+      })),
+    };
+
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: satb, history: CLEAN_HIST, diagnostics: [] });
+    session.applyAction({ type: "SetStagePosition", partId: "p_a", position: { x: 0.9, y: 0.9 } });
+    session.applyAction({ type: "SetLoopBracket", loop: { startMeasureIndex: 0, endMeasureIndex: 0 } });
+    session.applyAction({ type: "ToggleActivePopover", popover: "share-sheet" });
+    session.applyAction({ type: "RecordShareLink", url: "http://127.0.0.1:4173/?theme=indigo#s=old", label: "Alto" });
+
+    const presetRes = session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "preset",
+      score: divisi,
+      history: CLEAN_HIST,
+      diagnostics: [],
+    });
+    expect(presetRes.state.rehearsal.loopBracket).toBeNull();
+    expect(presetRes.state.loopRepCount).toBe(1);
+    expect(presetRes.state.activePopover).toBe("none");
+    expect(presetRes.state.lastShareLink).toBeNull();
+    expect(presetRes.state.rehearsal.stagePositions.size).toBe(8);
+    expect(presetRes.state.rehearsal.stagePositions.get("p_1")).toEqual({ x: 0.14, y: 0.18 });
+    expect(presetRes.state.rehearsal.stagePositions.get("p_6")).toEqual({ x: 0.38, y: 0.68 });
+    expect(presetRes.state.rehearsal.stagePositions.get("p_8")).toEqual({ x: 0.80, y: 0.62 });
+    expect(presetRes.effects.some((e) => e.type === "SyncMixState")).toBe(true);
+    expect(presetRes.effects.some((e) => e.type === "SyncLoopBracket" && e.loop === null)).toBe(true);
+    expect(presetRes.effects.some((e) => e.type === "SyncTempoTrainer")).toBe(true);
+
+    // Repeat with origin: "load"
+    session.applyAction({ type: "SetStagePosition", partId: "p_2", position: { x: 0.95, y: 0.95 } });
+    session.applyAction({ type: "SetLoopBracket", loop: { startMeasureIndex: 0, endMeasureIndex: 0 } });
+    const loadRes = session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "load",
+      score: satb,
+      history: CLEAN_HIST,
+      diagnostics: [],
+    });
+    expect(loadRes.state.rehearsal.loopBracket).toBeNull();
+    expect(loadRes.state.loopRepCount).toBe(1);
+    expect(loadRes.state.rehearsal.stagePositions.get("p_a")).toEqual({ x: 0.78, y: 0.20 });
+    expect(loadRes.effects.some((e) => e.type === "SyncMixState")).toBe(true);
+    expect(loadRes.effects.some((e) => e.type === "SyncLoopBracket" && e.loop === null)).toBe(true);
+    expect(loadRes.effects.some((e) => e.type === "SyncTempoTrainer")).toBe(true);
+  });
+
+  it("AC-3: enforces bidirectional activePopover <-> timbrePanelOpen mutual exclusion, posture resets, and legacy ShareRehearsalLink (M3.1–M3.4)", () => {
+    const score = makeScore();
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+
+    // Open share-sheet in Arrange -> open TimbrePanel clears activePopover -> reopen share-sheet clears timbrePanelOpen
+    expect(session.applyAction({ type: "ToggleActivePopover", popover: "share-sheet" }).state.activePopover).toBe("share-sheet");
+    expect(session.snapshot().focusScope).toBe("Canvas");
+
+    const timbreOn = session.applyAction({ type: "ToggleTimbrePanel" });
+    expect(timbreOn.state.timbrePanelOpen).toBe(true);
+    expect(timbreOn.state.activePopover).toBe("none");
+    expect(timbreOn.state.focusScope).toBe("Canvas");
+
+    const shareAgain = session.applyAction({ type: "ToggleActivePopover", popover: "share-sheet" });
+    expect(shareAgain.state.activePopover).toBe("share-sheet");
+    expect(shareAgain.state.timbrePanelOpen).toBe(false);
+    expect(shareAgain.state.focusScope).toBe("Canvas");
+
+    // TogglePosture resets activePopover to none
+    const toRehearse = session.applyAction({ type: "TogglePosture" });
+    expect(toRehearse.state.posture).toBe("rehearse");
+    expect(toRehearse.state.activePopover).toBe("none");
+
+    // SetPosture resets activePopover to none
+    session.applyAction({ type: "ToggleActivePopover", popover: "share-sheet" });
+    const toArrange = session.applyAction({ type: "SetPosture", posture: "arrange" });
+    expect(toArrange.state.posture).toBe("arrange");
+    expect(toArrange.state.activePopover).toBe("none");
+
+    // ForkToArrange resets activePopover to none
+    session.applyAction({
+      type: "BootSucceeded",
+      score,
+      history: CLEAN_HIST,
+      diagnostics: [],
+      linkParams: { mode: "rehearse", focus: "a" },
+    });
+    expect(session.applyAction({ type: "ToggleActivePopover", popover: "share-sheet" }).state.activePopover).toBe("share-sheet");
+    const forked = session.applyAction({ type: "ForkToArrange" });
+    expect(forked.state.posture).toBe("arrange");
+    expect(forked.state.activePopover).toBe("none");
+
+    // Legacy ShareRehearsalLink without optional fields still emits EncodeAndCopyRehearsalLink (M3.4)
+    const legacyShare = session.applyAction({ type: "ShareRehearsalLink" });
+    expect(legacyShare.effects).toEqual([
+      {
+        type: "EncodeAndCopyRehearsalLink",
+        params: { mode: "rehearse", focus: "a", loop: undefined, rate: 1 },
+      },
+    ]);
+  });
 });

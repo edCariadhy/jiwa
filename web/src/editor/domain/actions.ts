@@ -39,6 +39,12 @@ export type EditorPosture = "arrange" | "rehearse";
 export type ArrangeSubstate = "Booting" | "EmptyPresetPicker" | "NoteEntry" | "ChordStack" | "Navigate";
 export type TransportLifecycle = "Stopped" | "Playing" | "Paused";
 export type FocusScope = "Canvas" | "MiniDslStrip" | "InlineTokenEditor" | "CommandPalette";
+export type ActiveEditorPopover = "none" | "loop-stepper" | "mobile-stage" | "share-sheet";
+
+export interface RecordedShareLink {
+  readonly url: string;
+  readonly label: string;
+}
 
 export interface EditorSnapshot {
   readonly posture: EditorPosture;
@@ -59,6 +65,9 @@ export interface EditorSnapshot {
   readonly chordInputMode: boolean;
   readonly pedalLock: boolean;
   readonly rehearsal: RehearsalState;
+  readonly loopRepCount: number;
+  readonly activePopover: ActiveEditorPopover;
+  readonly lastShareLink: RecordedShareLink | null;
   readonly hoveredEventId: string | null;
   readonly lastEnteredEventId: string | null;
   readonly activePlayheadFrame: PlayheadFrame | null;
@@ -90,7 +99,10 @@ export type EditorAction =
   | { readonly type: "ImportMusicXmlRequested" }
   | { readonly type: "SaveJsonRequested" }
   | { readonly type: "ExportMusicXmlRequested" }
-  | { readonly type: "ShareRehearsalLink" }
+  | { readonly type: "ShareRehearsalLink"; readonly focusPartId?: string | null; readonly label?: string }
+  | { readonly type: "ToggleActivePopover"; readonly popover: Exclude<ActiveEditorPopover, "none">; readonly open?: boolean }
+  | { readonly type: "CloseActivePopover" }
+  | { readonly type: "RecordShareLink"; readonly url: string; readonly label: string }
   | { readonly type: "SelectDuration"; readonly slot: DurationSlot }
   | { readonly type: "ToggleDotted" }
   | { readonly type: "EnterPitch"; readonly step: PitchStep }
