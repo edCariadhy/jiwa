@@ -311,6 +311,52 @@ describe("StagePositionVO & PartMixPolicy", () => {
     expect(targets.find((t) => t.partId === "p_cl")!.partMixGain).toBe(1.0);
     expect(targets.find((t) => t.partId === "p_vn1")!.partMixGain).toBe(SPOTLIGHT_NON_FOCUSED_GAIN);
   });
+
+  it("AC-1 (M1.4): pairs 8 numeric vocal parts as S,S,A,A,T,T,B,B, recognizes divisi IDs, and keeps 1/4-part mapping unchanged", () => {
+    const eightNumeric = DEFAULT_PART_PROFILE_RESOLVER.resolveFromEvents(
+      ["p_1", "p_2", "p_3", "p_4", "p_5", "p_6", "p_7", "p_8"].map((partId, idx) =>
+        makeTimedEvent({ eventId: `e_${idx + 1}`, partId, staffId: `s_${idx + 1}` })
+      )
+    );
+    expect(eightNumeric.map((p) => p.role)).toEqual([
+      "soprano",
+      "soprano",
+      "alto",
+      "alto",
+      "tenor",
+      "tenor",
+      "bass",
+      "bass",
+    ]);
+
+    const eightDivisiIds = DEFAULT_PART_PROFILE_RESOLVER.resolveFromEvents(
+      ["p_s1", "p_s2", "p_a1", "p_a2", "p_t1", "p_t2", "p_b1", "p_b2"].map((partId, idx) =>
+        makeTimedEvent({ eventId: `d_${idx + 1}`, partId, staffId: `ds_${idx + 1}` })
+      )
+    );
+    expect(eightDivisiIds.map((p) => p.role)).toEqual([
+      "soprano",
+      "soprano",
+      "alto",
+      "alto",
+      "tenor",
+      "tenor",
+      "bass",
+      "bass",
+    ]);
+
+    const fourNumeric = DEFAULT_PART_PROFILE_RESOLVER.resolveFromEvents(
+      ["p_1", "p_2", "p_3", "p_4"].map((partId, idx) =>
+        makeTimedEvent({ eventId: `q_${idx + 1}`, partId, staffId: `qs_${idx + 1}` })
+      )
+    );
+    expect(fourNumeric.map((p) => p.role)).toEqual(["soprano", "alto", "tenor", "bass"]);
+
+    const singlePart = DEFAULT_PART_PROFILE_RESOLVER.resolveFromEvents([
+      makeTimedEvent({ eventId: "m_1", partId: "p_1", staffId: "s_1" }),
+    ]);
+    expect(singlePart.map((p) => p.role)).toEqual(["melody"]);
+  });
 });
 
 describe("TempoTrainerState & LoopWindow", () => {

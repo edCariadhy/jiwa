@@ -141,7 +141,7 @@ export class EditorSession {
 
   private handleTogglePosture(next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
     if (next.posture === "rehearse" && next.rehearsal.readOnlyHashLock) {
-      return this.commit(next, [{ type: "AnnouncePolite", message: "Read-only rehearsal link — click Fork to Arrange to edit." }]);
+      return this.commit(next, [{ type: "AnnouncePolite", message: "Read-only rehearsal link — click Edit copy to edit." }]);
     }
     const toRehearse = next.posture === "arrange";
     next = { ...next, posture: toRehearse ? "rehearse" : "arrange", substate: toRehearse ? "Navigate" : next.substate === "ChordStack" ? "NoteEntry" : next.substate, chordStack: null, chordInputMode: false };

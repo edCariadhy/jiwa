@@ -224,10 +224,13 @@ describe("OverlayProjector & SpatialHitTestIndex", () => {
       rendered,
       plan,
     )!;
-    // e_s2 is on systemIndex 1 (anchorX 90 < 110), so interpolation clamps to contentEndX (350)
-    expect(geom.x).toBe(230);
+    // Beat-clicking playhead snaps strictly to activeHit.anchorX (110) with active-bar glow
+    expect(geom.x).toBe(110);
     expect(geom.y1).toBe(28);
     expect(geom.y2).toBe(172);
+    expect(geom.measureId).toBe("m1");
+    expect(geom.barGlow).toEqual({ x: 50, y: 28, width: 300, height: 144 });
+    expect(geom.onsetKey).toBe("m1@0:e_s1");
   });
 
   it("performs 0-WASM hit-testing for events, measure numbers, staves, and 2D drag rects", () => {
@@ -367,7 +370,7 @@ describe("OverlayProjector & SpatialHitTestIndex", () => {
       ],
     };
 
-    // Pass 1 at t=0.5 interpolates from 110 toward e_v1 (200) -> 155
+    // Pass 1 at t=0.5 snaps strictly to e_s1 anchorX (110) with pass-1 onsetKey
     const pass1 = PlayheadInterpolationStrategy.project(
       {
         timeSec: 0.5,
@@ -381,9 +384,9 @@ describe("OverlayProjector & SpatialHitTestIndex", () => {
       rendered,
       plan,
     )!;
-    expect(pass1.x).toBe(155);
+    expect(pass1.x).toBe(110);
 
-    // Pass 2 at t=2.5 matches second e_s1 span; nextSpan is in m2, so endX clamps to m1 contentEndX (350) -> 230
+    // Pass 2 at t=2.5 snaps strictly to e_s1 anchorX (110) with a distinct repeat-pass onsetKey
     const pass2 = PlayheadInterpolationStrategy.project(
       {
         timeSec: 2.5,
@@ -397,6 +400,9 @@ describe("OverlayProjector & SpatialHitTestIndex", () => {
       rendered,
       plan,
     )!;
-    expect(pass2.x).toBe(230);
+    expect(pass2.x).toBe(110);
+    expect(pass1.onsetKey).toBeDefined();
+    expect(pass2.onsetKey).toBeDefined();
+    expect(pass1.onsetKey).not.toBe(pass2.onsetKey);
   });
 });

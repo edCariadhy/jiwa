@@ -225,6 +225,12 @@ describe("EditorSession Aggregate Root Reducer", () => {
     // TogglePosture blocked while hash-locked
     const blockedToggle = session.applyAction({ type: "TogglePosture" });
     expect(blockedToggle.state.posture).toBe("rehearse");
+    const announce = blockedToggle.effects.find((e) => e.type === "AnnouncePolite");
+    expect(announce?.type).toBe("AnnouncePolite");
+    if (announce?.type === "AnnouncePolite") {
+      expect(announce.message).toContain("Edit copy");
+      expect(announce.message).not.toContain("Fork to Arrange");
+    }
 
     // ForkToArrange unlocks
     const forked = session.applyAction({ type: "ForkToArrange" });

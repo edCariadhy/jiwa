@@ -40,9 +40,22 @@ export interface MusicXMLImportResult {
   readonly warnings: readonly MusicXMLWarning[];
 }
 
+export type DivisiFocusToken = "s1" | "s2" | "a1" | "a2" | "t1" | "t2" | "b1" | "b2";
+
+export type RehearsalFocus =
+  | "s"
+  | "a"
+  | "t"
+  | "b"
+  | "pno"
+  | "all"
+  | DivisiFocusToken
+  | PartRole
+  | `part:${string}`;
+
 export interface RehearsalLinkParams {
   readonly mode: "rehearse";
-  readonly focus: "s" | "a" | "t" | "b" | "pno" | "all" | PartRole;
+  readonly focus: RehearsalFocus;
   readonly loop?: { readonly startBar: number; readonly endBar: number };
   readonly rate?: number;
 }

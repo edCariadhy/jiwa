@@ -28,6 +28,7 @@ export type PartRole =
   | "organ";
 export type EnsemblePreset =
   | "satb-choir"
+  | "ssaattbb-choir"
   | "satb-piano"
   | "single-melody"
   | "string-quartet"
