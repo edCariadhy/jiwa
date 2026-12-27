@@ -3,6 +3,7 @@ import type { EngraverLayoutMode, EnsemblePreset } from "./contracts";
 import { WasmScoreCoreClient } from "./core-client";
 import { BrowserFileAdapter } from "./editor/adapters/browserFileAdapter";
 import { EditorShell, type EditorConfig } from "./editor/adapters/editorShell";
+import { StudioMoodAdapter } from "./editor/adapters/studioMoodAdapter";
 import { TimbreStorageAdapter } from "./editor/adapters/timbreStorageAdapter";
 import { createVerovioEngraver } from "./engraver";
 import { createWebAudioPlayer } from "./playback";
@@ -18,6 +19,7 @@ function parseConfig(): AppBootstrapConfig {
   const presetParam = params.get("preset");
   const initialPreset: EnsemblePreset | undefined =
     presetParam === "satb-choir" ||
+    presetParam === "ssaattbb-choir" ||
     presetParam === "satb-piano" ||
     presetParam === "single-melody" ||
     presetParam === "string-quartet" ||
@@ -37,6 +39,9 @@ function parseConfig(): AppBootstrapConfig {
 async function bootstrap(): Promise<void> {
   const appRoot = document.getElementById("app");
   if (!appRoot) return;
+
+  const studioMood = new StudioMoodAdapter();
+  studioMood.hydrate(window.location.search);
 
   const config = parseConfig();
   const core = new WasmScoreCoreClient();
@@ -58,6 +63,7 @@ async function bootstrap(): Promise<void> {
     pbDispose: playback,
     files: new BrowserFileAdapter(),
     timbreStorage: new TimbreStorageAdapter(),
+    studioMood,
     config,
   });
 

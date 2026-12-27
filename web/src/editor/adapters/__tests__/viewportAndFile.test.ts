@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { RenderedScore } from "../../../contracts";
 import { BrowserFileAdapter } from "../browserFileAdapter";
 import { SheetViewport } from "../sheetViewport";
+import { SvgOverlayRenderer } from "../svgOverlayRenderer";
 
 function makeRendered(): RenderedScore {
   return {
@@ -118,5 +119,94 @@ describe("SheetViewport, SvgOverlayRenderer & BrowserFileAdapter (EUI-7)", () =>
     window.dispatchEvent(ev);
     expect(ev.defaultPrevented).toBe(true);
     files.dispose();
+  });
+
+  it("renders active-bar glow beneath static/playhead layers, alternates pulse-a/b on onsetKey, and fixes multi-page playhead wipe", () => {
+    const page0 = document.createElement("div");
+    const page1 = document.createElement("div");
+    const renderer = new SvgOverlayRenderer();
+    renderer.attachPage(0, page0, "0 0 1000 400");
+    renderer.attachPage(1, page1, "0 0 1000 400");
+
+    const svg0 = page0.querySelector("svg.jiwa-overlay")!;
+    const svg1 = page1.querySelector("svg.jiwa-overlay")!;
+    const children0 = Array.from(svg0.children).map((el) => el.getAttribute("class"));
+    expect(children0).toEqual(["jiwa-active-bar-glow", "jiwa-overlay-static", "jiwa-playhead"]);
+
+    const baseModel = {
+      viewBox: "0 0 1000 400",
+      selectionRects: [],
+      shadowStems: [],
+      caret: null,
+      ghostSlot: null,
+      overflowBox: null,
+      tessituraHalos: [],
+      voiceLeadingHairlines: [],
+      loopBrackets: [],
+    };
+
+    // Page 0 has playhead while page 1 has playhead: null
+    renderer.renderOverlays([
+      {
+        ...baseModel,
+        pageIndex: 0,
+        playhead: {
+          pageIndex: 0,
+          x: 120,
+          y1: 20,
+          y2: 200,
+          isPaused: false,
+          barGlow: { x: 80, y: 20, width: 180, height: 180 },
+          onsetKey: "m1@0:e1",
+        },
+      },
+      {
+        ...baseModel,
+        pageIndex: 1,
+        playhead: null,
+      },
+    ]);
+
+    const glow0 = svg0.querySelector('[data-testid="active-bar-glow"]')!;
+    const playhead0 = svg0.querySelector(".jiwa-playhead")!;
+    const playhead1 = svg1.querySelector(".jiwa-playhead")!;
+    expect(playhead0.getAttribute("visibility")).toBe("visible");
+    expect(playhead1.getAttribute("visibility")).toBe("hidden");
+    expect(glow0.getAttribute("visibility")).toBe("visible");
+    expect(glow0.getAttribute("x")).toBe("80");
+    expect(glow0.getAttribute("width")).toBe("180");
+
+    const firstPulse = playhead0.classList.contains("jiwa-playhead--pulse-a")
+      ? "jiwa-playhead--pulse-a"
+      : "jiwa-playhead--pulse-b";
+    expect(playhead0.classList.contains(firstPulse)).toBe(true);
+
+    // Same onsetKey does not flip pulse class
+    renderer.updatePlayhead({
+      pageIndex: 0,
+      x: 120,
+      y1: 20,
+      y2: 200,
+      isPaused: false,
+      barGlow: { x: 80, y: 20, width: 180, height: 180 },
+      onsetKey: "m1@0:e1",
+    });
+    expect(playhead0.classList.contains(firstPulse)).toBe(true);
+
+    // New onsetKey flips pulse class without DOM reflow
+    renderer.updatePlayhead({
+      pageIndex: 0,
+      x: 180,
+      y1: 20,
+      y2: 200,
+      isPaused: false,
+      barGlow: { x: 80, y: 20, width: 180, height: 180 },
+      onsetKey: "m1@0:e2",
+    });
+    const otherPulse = firstPulse === "jiwa-playhead--pulse-a"
+      ? "jiwa-playhead--pulse-b"
+      : "jiwa-playhead--pulse-a";
+    expect(playhead0.classList.contains(otherPulse)).toBe(true);
+    expect(playhead0.classList.contains(firstPulse)).toBe(false);
   });
 });

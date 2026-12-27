@@ -1,16 +1,68 @@
-:root {
-  --bg-canvas: #FFFFFF;
-  --bg-surface: #F8FAFC;
-  --bg-hud: #EFF6FF;
-  --text-primary: #0F172A;
-  --text-muted: #64748B;
-  --accent-primary: #2563EB;
+:root,
+:root[data-theme="indigo"] {
+  /* Studio Desk & Archival Paper */
+  --desk-bg: #EEF2F7;
+  --sheet-bg: #FCFCFA;
+  --sheet-ink: #14151A;
+  --dock-bg: rgba(22, 23, 72, 0.94);
+
+  /* Primary Ink & Accents */
+  --ink-primary: #161748;
+  --accent-cta: #161748;
+  --accent-spark: #F95D9B;
+  --border-subtle: #D5DCE8;
+  --text-muted: #525B76;
+
+  /* Chromatic Voice Tokens */
+  --v-soprano: #1C88B5;
+  --v-alto: #F24C8B;
+  --v-tenor: #E59500;
+  --v-bass: #3C8254;
+
+  /* Legacy Alias Bridge */
+  --bg-canvas: var(--sheet-bg);
+  --bg-surface: var(--desk-bg);
+  --bg-hud: #E6ECF8;
+  --text-primary: var(--ink-primary);
+  --accent-primary: var(--accent-cta);
+
+  /* Frozen Layout & Spotlight Constants */
+  --spotlight-dim: 0.28;
+  --header-height: 36px;
   --lint-amber: #F59E0B;
   --lint-amber-bg: #FFFBEB;
   --lint-hairline: #DC2626;
-  --spotlight-dim: 0.28;
-  --header-height: 36px;
-  --border-subtle: #E2E8F0;
-  --font-sans: Inter, system-ui, -apple-system, sans-serif;
+
+  /* Local System Font Stacks (Zero CDN URLs) */
+  --font-sans: "Plus Jakarta Sans", "Avenir Next", system-ui, -apple-system, sans-serif;
+  --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root[data-theme="lilac"] {
+  --desk-bg: #E5EAF5;
+  --dock-bg: rgba(45, 31, 79, 0.93);
+  --ink-primary: #2D1F4F;
+  --accent-cta: #8458B3;
+  --accent-spark: #D0BDF4;
+  --v-soprano: #3FA5D6;
+  --v-alto: #D9659A;
+  --v-tenor: #9B6BDB;
+  --v-bass: #2EA374;
+  --bg-hud: #EDE8F8;
+  --border-subtle: #D2CCE6;
+}
+
+:root[data-theme="pop"] {
+  --desk-bg: #F3F6FF;
+  --dock-bg: rgba(10, 29, 77, 0.95);
+  --ink-primary: #00358A;
+  --accent-cta: #0049B7;
+  --accent-spark: #FF1D58;
+  --v-soprano: #00A8CC;
+  --v-alto: #FF1D58;
+  --v-tenor: #E0A800;
+  --v-bass: #0049B7;
+  --bg-hud: #E5EEFF;
+  --border-subtle: #C9D8FA;
 }

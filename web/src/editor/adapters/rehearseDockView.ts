@@ -26,9 +26,7 @@ export class RehearseDockView {
     this.root.hidden = true;
 
     this.pillsRow = document.createElement("div");
-    this.pillsRow.style.display = "flex";
-    this.pillsRow.style.gap = "4px";
-    this.pillsRow.style.alignItems = "center";
+    this.pillsRow.className = "jiwa-rehearse-pills";
 
     this.loopBtn = document.createElement("button");
     this.loopBtn.type = "button";

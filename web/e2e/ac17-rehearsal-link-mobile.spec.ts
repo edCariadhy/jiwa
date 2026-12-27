@@ -4,7 +4,7 @@ import { bootSatbEditorOffline } from "./helpers/offlineHarness";
 test("AC-17: Mobile 390x844 & Read-Only #s= Rehearsal Link hydration, tap targets >= 44px, and Fork to Arrange", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const guard = await bootSatbEditorOffline(page, "?audio=synth&preset=satb-choir");
-  await page.getByRole("button", { name: "Share #s=" }).click();
+  await page.getByTestId("share-trigger").click();
 
   await page.locator(".jiwa-sheet").focus();
   await page.keyboard.press("\\");

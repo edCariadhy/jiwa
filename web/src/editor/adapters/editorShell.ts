@@ -11,7 +11,7 @@ import { EditorSession, EditorSessionFactory } from "../domain/editorSession";
 import type { EditorEffect } from "../domain/effects";
 import { ImportFilePolicy, JIWA_JSON_FILE_ACCEPT, MUSICXML_FILE_ACCEPT } from "../domain/importFilePolicy";
 import { KeyIntentPolicy } from "../domain/keyIntentPolicy";
-import { OverlayProjector, PlayheadInterpolationStrategy } from "../domain/overlayProjector";
+import { OverlayProjector, PlayheadInterpolationStrategy, resolvePreferredPlayheadStaffId } from "../domain/overlayProjector";
 import type {
   AsyncLifecyclePort,
   BrowserFilePort,
@@ -35,13 +35,14 @@ import { CommandPaletteView } from "./commandPaletteView";
 import demoAbideWithMe from "./demoAbideWithMe.json";
 import { CursorMicroHudView } from "./cursorMicroHudView";
 import { DomFocusAdapter, NativeControlKeyGuard } from "./domFocusAdapter";
-import { EmptyPresetView } from "./emptyPresetView";
+import { EmptyPresetView, HeroAuditionCadence, type HeroAuditionCallbacks, type HeroVoiceRole } from "./emptyPresetView";
 import { ImportErrorBannerView } from "./importErrorBannerView";
 import { ImportWarningBannerView } from "./importWarningBannerView";
 import { MiniDslStripView } from "./miniDslStripView";
 import { RehearseDockView } from "./rehearseDockView";
 import { SheetViewport } from "./sheetViewport";
 import { ShortcutModalView } from "./shortcutModalView";
+import { StudioMoodAdapter, type StudioMoodController } from "./studioMoodAdapter";
 import { TimbrePanelView } from "./timbrePanelView";
 
 export interface EditorConfig {
@@ -78,6 +79,7 @@ export interface EditorShellDeps {
   readonly pbDispose?: { dispose(): void };
   readonly files: BrowserFilePort;
   readonly timbreStorage?: TimbreStoragePort;
+  readonly studioMood?: StudioMoodController;
   readonly ui?: UiInteractionPort;
   readonly config?: EditorConfig;
 }
@@ -123,12 +125,15 @@ export class EditorShell {
   private renderRafId: number | null = null;
   private pendingRenderLayout: EngraverLayoutMode | null = null;
   private overflowTimer: ReturnType<typeof setTimeout> | null = null;
+  private heroAuditionTimers: ReturnType<typeof setTimeout>[] = [];
+  private readonly studioMood: StudioMoodController;
   private unsubs: (() => void)[] = [];
   private disposed = false;
 
   public constructor(deps: EditorShellDeps) {
     this.deps = deps;
     this.config = deps.config ?? {};
+    this.studioMood = deps.studioMood ?? new StudioMoodAdapter();
     this.session = EditorSessionFactory.createBooting({
       layoutMode: this.config.layoutMode,
       overflowFlashMs: this.config.overflowFlashMs,
@@ -149,11 +154,16 @@ export class EditorShell {
     this.ui = this.deps.ui ?? new DomFocusAdapter(this.viewport.root);
 
     const { OnCanvasTokenView } = await import("./onCanvasTokenView");
-    this.header = new ChromeHeaderView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
+    this.header = new ChromeHeaderView({
+      dispatch,
+      focusCanvas: () => this.ui.focusCanvas(),
+      initialMood: this.studioMood.current(),
+      onSelectMood: (mood) => this.studioMood.apply(mood, true),
+    });
     this.banner = new ImportErrorBannerView(dispatch);
     this.warningBanner = new ImportWarningBannerView(dispatch);
     this.tokenView = new OnCanvasTokenView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
-    this.emptyView = new EmptyPresetView(dispatch);
+    this.emptyView = new EmptyPresetView(dispatch, this.createHeroAuditionController());
     this.linterRail = new ChoralLinterRailView();
     this.microHud = new CursorMicroHudView();
     this.dslStrip = new MiniDslStripView({ dispatch });
@@ -283,6 +293,7 @@ export class EditorShell {
 
   public dispose(): void {
     this.disposed = true;
+    this.clearHeroAuditionTimers();
     if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(this.renderRafId);
     }
@@ -294,6 +305,39 @@ export class EditorShell {
     this.deps.pbDispose?.dispose();
     this.deps.coreLife.dispose();
     this.deps.engraver.dispose();
+  }
+
+  private createHeroAuditionController(): HeroAuditionCallbacks {
+    return {
+      playProgression: (onEnded) => {
+        this.clearHeroAuditionTimers();
+        this.deps.pbCtrl.unlock();
+        for (const step of HeroAuditionCadence.steps()) {
+          const timer = setTimeout(() => {
+            if (this.disposed) return;
+            this.deps.pbAudition.auditionChord(step.pitches, "soprano");
+          }, step.delayMs);
+          this.heroAuditionTimers.push(timer);
+        }
+        const endTimer = setTimeout(() => {
+          this.clearHeroAuditionTimers();
+          if (!this.disposed) onEnded();
+        }, HeroAuditionCadence.totalDurationMs());
+        this.heroAuditionTimers.push(endTimer);
+      },
+      stop: () => this.clearHeroAuditionTimers(),
+      playVoice: (role: HeroVoiceRole) => {
+        this.deps.pbCtrl.unlock();
+        this.deps.pbAudition.auditionChord(HeroAuditionCadence.voicePreview(role), role);
+      },
+    };
+  }
+
+  private clearHeroAuditionTimers(): void {
+    for (const timer of this.heroAuditionTimers) {
+      clearTimeout(timer);
+    }
+    this.heroAuditionTimers = [];
   }
 
   private recordCoreCall(): void {
@@ -455,7 +499,13 @@ export class EditorShell {
         case "UpdatePlayheadFastPath":
           if (this.rendered) {
             this.viewport.updatePlayhead(
-              PlayheadInterpolationStrategy.project(eff.frame, this.rendered, this.cachedPlan, snap.transport === "Paused"),
+              PlayheadInterpolationStrategy.project(
+                eff.frame,
+                this.rendered,
+                this.cachedPlan,
+                snap.transport === "Paused",
+                resolvePreferredPlayheadStaffId(snap),
+              ),
             );
           }
           break;
