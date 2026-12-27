@@ -23,7 +23,7 @@ const SHORTCUTS: readonly [string, string][] = [
   ["W / Shift+W", "Select Vertical Slice / Voice Phrase"],
   ["` / L", "Mini-DSL Strip / Lyric Strip"],
   ["\\", "Toggle Arrange ↔ Rehearse posture"],
-  ["1–5 / Shift+1–5 / M / 0", "Rehearse: Spotlight / Hard Solo / Missing-One / All"],
+  ["1–9 / Shift+1–9 / M / 0", "Rehearse: Spotlight / Hard Solo / Missing-One / All"],
   ["Space / Shift+Space", "Play / Pause / Play from start"],
   ["Cmd+K / ?", "Command Palette / Shortcut Legend"],
 ];

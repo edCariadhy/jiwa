@@ -550,4 +550,82 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(palText).toContain("Transpose Part: Bb (-2)");
     expect(palText).toContain("Transpose Part: Concert C (0)");
   });
+
+  it("Wave 2: detoxes Rehearse header copy, mounts 3 mood dots in help, exposes SSAATTBB menu, and renders 60/40 hero testids", () => {
+    const dispatch = vi.fn();
+    const focusCanvas = vi.fn();
+    const onSelectMood = vi.fn();
+    const header = new ChromeHeaderView({
+      dispatch,
+      focusCanvas,
+      initialMood: "lilac",
+      onSelectMood,
+    });
+
+    // Strictly <= 6 control groups, transport & share have strictly 1 button each
+    expect(header.root.querySelectorAll(".jiwa-header-control").length).toBeLessThanOrEqual(6);
+    expect(header.root.querySelectorAll('[data-control-group="transport"] button')).toHaveLength(1);
+    expect(header.root.querySelectorAll('[data-control-group="share"] button')).toHaveLength(1);
+
+    const shareBtn = header.root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement;
+    expect(shareBtn.textContent).toBe("Share");
+
+    const moodIndigo = header.root.querySelector('[data-control-group="help"] [data-testid="mood-btn-indigo"]') as HTMLButtonElement;
+    const moodLilac = header.root.querySelector('[data-control-group="help"] [data-testid="mood-btn-lilac"]') as HTMLButtonElement;
+    const moodPop = header.root.querySelector('[data-control-group="help"] [data-testid="mood-btn-pop"]') as HTMLButtonElement;
+    expect(moodLilac.getAttribute("aria-pressed")).toBe("true");
+    expect(moodIndigo.getAttribute("aria-pressed")).toBe("false");
+    moodPop.click();
+    expect(onSelectMood).toHaveBeenCalledWith("pop");
+    expect(moodPop.getAttribute("aria-pressed")).toBe("true");
+    expect(moodLilac.getAttribute("aria-pressed")).toBe("false");
+
+    // Menu includes SSAATTBB right after SATB Choir while preserving contiguous presets
+    const menuLabels = Array.from(header.root.querySelectorAll(".jiwa-dropdown-menu button")).map((b) => b.textContent);
+    expect(menuLabels[menuLabels.indexOf("New: SATB Choir") + 1]).toBe("New: SSAATTBB Divisi (8-Part)");
+
+    // Rehearse posture hides Cmd+K and uses "Edit copy" instead of "Fork to Arrange"
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: makeScore(), history: HIST, diagnostics: [] });
+    session.applyAction({ type: "SetPosture", posture: "rehearse" });
+    header.render(session.snapshot());
+
+    const paletteBtn = header.root.querySelector(".jiwa-palette-btn") as HTMLButtonElement;
+    expect(paletteBtn.hidden).toBe(true);
+    expect(header.root.textContent).not.toContain("Share #s=");
+    expect(header.root.textContent).not.toContain("Fork to Arrange");
+    expect(header.root.textContent).toContain("Edit copy");
+
+    // Arrange posture shows Cmd+K again
+    session.applyAction({ type: "SetPosture", posture: "arrange" });
+    header.render(session.snapshot());
+    expect(paletteBtn.hidden).toBe(false);
+
+    // Shortcut legend reflects 1-9 Rehearse digit range
+    const shortcuts = new ShortcutModalView(dispatch);
+    expect(shortcuts.root.textContent).toContain("1–9 / Shift+1–9 / M / 0");
+
+    // Asymmetric 60/40 Hero testids and audition callbacks
+    const playProgression = vi.fn();
+    const stop = vi.fn();
+    const playVoice = vi.fn();
+    const hero = new EmptyPresetView(dispatch, { playProgression, stop, playVoice });
+    expect(hero.root.dataset.testid).toBe("hero-screen");
+    expect(hero.root.classList.contains("jiwa-empty-picker")).toBe(true);
+    expect(hero.root.querySelector('[data-testid="hero-preview-card"]')).not.toBeNull();
+    expect(hero.root.querySelector('[data-testid="hero-waveform"]')).not.toBeNull();
+    expect(hero.root.querySelector('[data-testid="hero-open-score-btn"]')?.textContent).toBe("Abide With Me (Demo)");
+
+    const heroPlay = hero.root.querySelector('[data-testid="hero-play-btn"]') as HTMLButtonElement;
+    heroPlay.click();
+    expect(playProgression).toHaveBeenCalledTimes(1);
+    expect(heroPlay.getAttribute("aria-pressed")).toBe("true");
+    heroPlay.click();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(heroPlay.getAttribute("aria-pressed")).toBe("false");
+
+    const sopranoBtn = hero.root.querySelector('[data-testid="hero-audition-soprano"]') as HTMLButtonElement;
+    sopranoBtn.click();
+    expect(playVoice).toHaveBeenCalledWith("soprano");
+  });
 });

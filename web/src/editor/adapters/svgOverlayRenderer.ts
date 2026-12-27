@@ -2,6 +2,39 @@ import type { PageOverlayModel, PlayheadGeometry } from "../domain/overlayProjec
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+export type PulsePhase = "a" | "b";
+
+export function selectActivePlayhead(models: readonly PageOverlayModel[]): PlayheadGeometry | null {
+  for (const model of models) {
+    if (model.playhead) return model.playhead;
+  }
+  return null;
+}
+
+export function nextPulsePhase(
+  prevOnsetKey: string | null,
+  prevPhase: PulsePhase,
+  nextOnsetKey: string | undefined,
+): { readonly onsetKey: string | null; readonly phase: PulsePhase; readonly changed: boolean } {
+  if (!nextOnsetKey) {
+    return { onsetKey: prevOnsetKey, phase: prevPhase, changed: false };
+  }
+  if (prevOnsetKey === nextOnsetKey) {
+    return { onsetKey: prevOnsetKey, phase: prevPhase, changed: false };
+  }
+  const phase: PulsePhase = prevPhase === "a" ? "b" : "a";
+  return { onsetKey: nextOnsetKey, phase, changed: true };
+}
+
+interface PageLayer {
+  readonly svg: SVGSVGElement;
+  readonly barGlow: SVGRectElement;
+  readonly staticGroup: SVGGElement;
+  readonly playhead: SVGLineElement;
+  lastOnsetKey: string | null;
+  pulsePhase: PulsePhase;
+}
+
 function svgEl<K extends keyof SVGElementTagNameMap>(
   tag: K,
   attrs: Record<string, string | number>,
@@ -14,17 +47,24 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
 }
 
 /**
- * Unified-viewBox <svg class="jiwa-overlay"> renderer with 0-allocation 60fps playhead updates.
+ * Unified-viewBox <svg class="jiwa-overlay"> renderer with 0-reflow beat-pulse playhead and active-bar glow.
  */
 export class SvgOverlayRenderer {
-  private readonly pageLayers = new Map<
-    number,
-    { readonly svg: SVGSVGElement; readonly staticGroup: SVGGElement; readonly playhead: SVGLineElement }
-  >();
+  private readonly pageLayers = new Map<number, PageLayer>();
 
   public attachPage(pageIndex: number, container: HTMLElement, viewBox: string): void {
     const svg = svgEl("svg", { class: "jiwa-overlay", viewBox, "aria-hidden": "true" });
     svg.style.pointerEvents = "none";
+    const barGlow = svgEl("rect", {
+      class: "jiwa-active-bar-glow",
+      "data-testid": "active-bar-glow",
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      rx: 4,
+      visibility: "hidden",
+    });
     const staticGroup = svgEl("g", { class: "jiwa-overlay-static" });
     const playhead = svgEl("line", {
       class: "jiwa-playhead",
@@ -32,13 +72,20 @@ export class SvgOverlayRenderer {
       y1: 0,
       x2: 0,
       y2: 0,
-      stroke: "#2563EB",
+      stroke: "var(--accent-cta)",
       "stroke-width": 2,
       visibility: "hidden",
     });
-    svg.append(staticGroup, playhead);
+    svg.append(barGlow, staticGroup, playhead);
     container.appendChild(svg);
-    this.pageLayers.set(pageIndex, { svg, staticGroup, playhead });
+    this.pageLayers.set(pageIndex, {
+      svg,
+      barGlow,
+      staticGroup,
+      playhead,
+      lastOnsetKey: null,
+      pulsePhase: "a",
+    });
   }
 
   public clearAll(): void {
@@ -172,27 +219,55 @@ export class SvgOverlayRenderer {
         );
       }
 
-      this.updatePlayhead(model.playhead);
     }
+
+    // Resolve active playhead once after updating all pages so later null-playhead pages never wipe page 0.
+    this.updatePlayhead(selectActivePlayhead(models));
   }
 
   public updatePlayhead(geometry: PlayheadGeometry | null): void {
     for (const [pageIdx, layer] of this.pageLayers.entries()) {
       if (!geometry || geometry.pageIndex !== pageIdx) {
         layer.playhead.setAttribute("visibility", "hidden");
+        layer.barGlow.setAttribute("visibility", "hidden");
+        layer.lastOnsetKey = null;
+        layer.playhead.classList.remove("jiwa-playhead--pulse-a", "jiwa-playhead--pulse-b");
         continue;
       }
+
       layer.playhead.setAttribute("x1", String(geometry.x));
       layer.playhead.setAttribute("x2", String(geometry.x));
       layer.playhead.setAttribute("y1", String(geometry.y1));
       layer.playhead.setAttribute("y2", String(geometry.y2));
-      layer.playhead.setAttribute("stroke", geometry.isPaused ? "#F59E0B" : "#2563EB");
+      layer.playhead.setAttribute("stroke", geometry.isPaused ? "var(--lint-amber)" : "var(--accent-cta)");
       if (geometry.isPaused) {
         layer.playhead.setAttribute("stroke-dasharray", "5 4");
       } else {
         layer.playhead.removeAttribute("stroke-dasharray");
       }
       layer.playhead.setAttribute("visibility", "visible");
+
+      if (geometry.barGlow) {
+        layer.barGlow.setAttribute("x", String(geometry.barGlow.x));
+        layer.barGlow.setAttribute("y", String(geometry.barGlow.y));
+        layer.barGlow.setAttribute("width", String(geometry.barGlow.width));
+        layer.barGlow.setAttribute("height", String(geometry.barGlow.height));
+        layer.barGlow.setAttribute("visibility", "visible");
+      } else {
+        layer.barGlow.setAttribute("visibility", "hidden");
+      }
+
+      const next = nextPulsePhase(layer.lastOnsetKey, layer.pulsePhase, geometry.onsetKey);
+      layer.lastOnsetKey = next.onsetKey;
+      layer.pulsePhase = next.phase;
+      if (next.changed && !geometry.isPaused) {
+        const activeClass = next.phase === "a" ? "jiwa-playhead--pulse-a" : "jiwa-playhead--pulse-b";
+        const inactiveClass = next.phase === "a" ? "jiwa-playhead--pulse-b" : "jiwa-playhead--pulse-a";
+        layer.playhead.classList.remove(inactiveClass);
+        layer.playhead.classList.add(activeClass);
+      } else if (geometry.isPaused) {
+        layer.playhead.classList.remove("jiwa-playhead--pulse-a", "jiwa-playhead--pulse-b");
+      }
     }
   }
 }

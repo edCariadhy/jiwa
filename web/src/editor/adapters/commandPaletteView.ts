@@ -53,6 +53,7 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
   { label: "Open Lyric Strip", shortcut: "L", action: { type: "OpenFocusScope", scope: "MiniDslStrip", stripMode: "lyric" } },
   { label: "Append Measure", shortcut: "Cmd+B", action: { type: "AppendMeasure" } },
   { label: "New: SATB Choir", shortcut: "", action: { type: "SelectPreset", preset: "satb-choir" } },
+  { label: "New: SSAATTBB Divisi (8-Part)", shortcut: "", action: { type: "SelectPreset", preset: "ssaattbb-choir" } },
   { label: "New: SATB + Piano", shortcut: "", action: { type: "SelectPreset", preset: "satb-piano" } },
   { label: "New: String Quartet", shortcut: "", action: { type: "SelectPreset", preset: "string-quartet" } },
   { label: "New: Clarinet + Piano", shortcut: "", action: { type: "SelectPreset", preset: "clarinet-piano" } },

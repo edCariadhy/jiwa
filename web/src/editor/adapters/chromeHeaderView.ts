@@ -1,18 +1,27 @@
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
+import { DEFAULT_STUDIO_MOOD, STUDIO_MOODS, type StudioMood } from "../domain/studioMood";
 
 export interface ChromeHeaderCallbacks {
   readonly dispatch: (action: EditorAction) => void;
   readonly focusCanvas: () => void;
+  readonly initialMood?: StudioMood;
+  readonly onSelectMood?: (mood: StudioMood) => void;
 }
 
+const MOOD_LABELS: Readonly<Record<StudioMood, string>> = {
+  indigo: "Indigo mood",
+  lilac: "Lilac mood",
+  pop: "Pop mood",
+};
+
 /**
- * 36px Chrome Detox Header with strictly <= 6 top-level controls:
+ * 36px Chrome Detox Header with strictly <= 6 top-level control groups:
  * 1. File Menu (+ Dirty dot)
- * 2. Arrange | Rehearse posture toggle (or Rehearse Read-Only + Fork to Arrange)
+ * 2. Arrange | Rehearse posture toggle (or Rehearse Read-Only + Edit copy)
  * 3. Compact Transport (Play/Pause + Bar M readout)
- * 4. Share #s=
- * 5. Cmd+K Command Palette
- * 6. ? Shortcut Legend
+ * 4. Share
+ * 5. Cmd+K Command Palette (hidden in Rehearse) & Timbre Trigger
+ * 6. Studio Mood dots + ? Shortcut Legend
  */
 export class ChromeHeaderView {
   public readonly root: HTMLElement;
@@ -27,6 +36,7 @@ export class ChromeHeaderView {
   private readonly shareBtn: HTMLButtonElement;
   private readonly paletteBtn: HTMLButtonElement;
   private readonly timbreBtn: HTMLButtonElement;
+  private readonly moodButtons = new Map<StudioMood, HTMLButtonElement>();
   private readonly helpBtn: HTMLButtonElement;
   private readonly politeLive: HTMLSpanElement;
   private readonly assertiveLive: HTMLSpanElement;
@@ -52,6 +62,7 @@ export class ChromeHeaderView {
     this.fileMenu.hidden = true;
     const menuItems: readonly [string, EditorAction][] = [
       ["New: SATB Choir", { type: "SelectPreset", preset: "satb-choir" }],
+      ["New: SSAATTBB Divisi (8-Part)", { type: "SelectPreset", preset: "ssaattbb-choir" }],
       ["New: SATB + Piano", { type: "SelectPreset", preset: "satb-piano" }],
       ["New: Single Melody", { type: "SelectPreset", preset: "single-melody" }],
       ["New: String Quartet", { type: "SelectPreset", preset: "string-quartet" }],
@@ -92,7 +103,7 @@ export class ChromeHeaderView {
       this.cb.dispatch({ type: "SetPosture", posture: "rehearse" });
       this.cb.focusCanvas();
     });
-    this.forkBtn = this.btn("Fork to Arrange", "Unlock read-only link and edit", () => {
+    this.forkBtn = this.btn("Edit copy", "Unlock read-only link and edit", () => {
       this.cb.dispatch({ type: "ForkToArrange" });
       this.cb.focusCanvas();
     });
@@ -110,12 +121,13 @@ export class ChromeHeaderView {
     this.barReadout.textContent = "Bar 1";
     transportGroup.append(this.playBtn, this.barReadout);
 
-    // 4. Share #s=
+    // 4. Share
     const shareGroup = this.group("share");
-    this.shareBtn = this.btn("Share #s=", "Copy rehearsal link", () => {
+    this.shareBtn = this.btn("Share", "Copy rehearsal link", () => {
       this.cb.dispatch({ type: "ShareRehearsalLink" });
       this.cb.focusCanvas();
     });
+    this.shareBtn.dataset.testid = "share-trigger";
     shareGroup.appendChild(this.shareBtn);
 
     // 5. Cmd+K & Timbre Trigger
@@ -123,6 +135,7 @@ export class ChromeHeaderView {
     this.paletteBtn = this.btn("Cmd+K", "Open Command Palette", () => {
       this.cb.dispatch({ type: "OpenFocusScope", scope: "CommandPalette" });
     });
+    this.paletteBtn.classList.add("jiwa-palette-btn");
     this.timbreBtn = this.btn("Timbre", "Playback Timbre", () => {
       this.cb.dispatch({ type: "ToggleTimbrePanel" });
     });
@@ -133,12 +146,33 @@ export class ChromeHeaderView {
     this.timbreBtn.hidden = true;
     paletteGroup.append(this.paletteBtn, this.timbreBtn);
 
-    // 6. ?
+    // 6. Studio Mood dots + ?
     const helpGroup = this.group("help");
+    const moodDots = document.createElement("div");
+    moodDots.className = "jiwa-mood-dots";
+    moodDots.setAttribute("role", "group");
+    moodDots.setAttribute("aria-label", "Studio Mood");
+    for (const mood of STUDIO_MOODS) {
+      const dot = document.createElement("button");
+      dot.type = "button";
+      dot.className = `jiwa-mood-dot jiwa-mood-dot--${mood}`;
+      dot.dataset.testid = `mood-btn-${mood}`;
+      dot.setAttribute("aria-label", MOOD_LABELS[mood]);
+      dot.title = MOOD_LABELS[mood];
+      dot.addEventListener("click", () => {
+        this.cb.onSelectMood?.(mood);
+        this.syncMoodButtons(mood);
+        this.cb.focusCanvas();
+      });
+      this.moodButtons.set(mood, dot);
+      moodDots.appendChild(dot);
+    }
+    this.syncMoodButtons(this.cb.initialMood ?? DEFAULT_STUDIO_MOOD);
+
     this.helpBtn = this.btn("?", "Keyboard Shortcuts", () => {
       this.cb.dispatch({ type: "ToggleShortcutModal" });
     });
-    helpGroup.appendChild(this.helpBtn);
+    helpGroup.append(moodDots, this.helpBtn);
 
     this.politeLive = document.createElement("span");
     this.politeLive.className = "jiwa-sr-only";
@@ -178,6 +212,8 @@ export class ChromeHeaderView {
     this.playBtn.textContent = snap.transport === "Playing" ? "❚❚ Pause" : "▶ Play";
     this.playBtn.setAttribute("aria-pressed", String(snap.transport === "Playing"));
 
+    this.paletteBtn.hidden = isRehearse;
+
     this.timbreBtn.hidden = snap.score === null;
     this.timbreBtn.setAttribute("aria-expanded", String(snap.timbrePanelOpen));
     this.timbreBtn.setAttribute("aria-pressed", String(snap.timbrePanelOpen));
@@ -186,6 +222,12 @@ export class ChromeHeaderView {
     const mId = snap.activePlayheadFrame?.activeMeasureId ?? snap.cursor.measureId;
     const mIdx = snap.score && mId ? snap.score.measureMap.findIndex((m) => m.measureId === mId) : 0;
     this.barReadout.textContent = `Bar ${Math.max(1, mIdx + 1)}`;
+  }
+
+  public syncMoodButtons(activeMood: StudioMood): void {
+    for (const [mood, btn] of this.moodButtons.entries()) {
+      btn.setAttribute("aria-pressed", String(mood === activeMood));
+    }
   }
 
   public announce(message: string, level: "polite" | "assertive"): void {
