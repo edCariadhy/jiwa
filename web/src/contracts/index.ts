@@ -63,11 +63,13 @@ export type {
 } from "./lint";
 
 export type {
+  DivisiFocusToken,
   DslStripRequest,
   DslSyntaxError,
   MusicXMLImportResult,
   MusicXMLWarning,
   MusicXMLWarningCode,
+  RehearsalFocus,
   RehearsalLinkDecodeResult,
   RehearsalLinkEncodeResult,
   RehearsalLinkParams,

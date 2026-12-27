@@ -249,7 +249,8 @@ export class PartProfileResolver {
       if (vocalEntries.length === 1) {
         return { partId, role: "melody", instrument: "vocal" };
       }
-      const assigned = satbOrder[vocalIdx % satbOrder.length]!;
+      const slotIdx = vocalEntries.length === 8 ? Math.floor(vocalIdx / 2) : vocalIdx;
+      const assigned = satbOrder[slotIdx % satbOrder.length]!;
       vocalIdx++;
       return { partId, role: assigned, instrument: "vocal" };
     });
@@ -265,10 +266,10 @@ export class PartProfileResolver {
     if (lower.includes("violin") || /^p?_?vln\b/.test(lower) || /^p?_?vn\d*/.test(lower)) return "violin";
     if (lower.includes("clarinet") || /^p?_?cl\b/.test(lower)) return "clarinet";
     if (lower.includes("horn") || /^p?_?hn\b/.test(lower)) return "horn";
-    if (lower.includes("soprano") || /^p?_?s\b/.test(lower) || lower === "s") return "soprano";
-    if (lower.includes("alto") || /^p?_?a\b/.test(lower) || lower === "a") return "alto";
-    if (lower.includes("tenor") || /^p?_?t\b/.test(lower) || lower === "t") return "tenor";
-    if (lower.includes("bass") || /^p?_?b\b/.test(lower) || lower === "b") return "bass";
+    if (lower.includes("soprano") || /^p?_?s[12]?\b/.test(lower) || lower === "s") return "soprano";
+    if (lower.includes("alto") || /^p?_?a[12]?\b/.test(lower) || lower === "a") return "alto";
+    if (lower.includes("tenor") || /^p?_?t[12]?\b/.test(lower) || lower === "t") return "tenor";
+    if (lower.includes("bass") || /^p?_?b[12]?\b/.test(lower) || lower === "b") return "bass";
     if (lower.includes("melody")) return "melody";
     return null;
   }

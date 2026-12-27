@@ -2,26 +2,31 @@ import type {
   LintCode,
   MeasureHitBox,
   PlaybackPlan,
-  PlayheadFrame,
   RenderedScore,
 } from "../../contracts";
 import { Rational } from "../../contracts";
 import type { EditorSnapshot } from "./actions";
+import {
+  PlayheadInterpolationStrategy,
+  resolvePreferredPlayheadStaffId,
+  type PlayheadGeometry,
+  type RectOverlay,
+} from "./playheadProjector";
 import { ShadowRhythmPolicy } from "./shadowRhythm";
 import { IsArrangeOnlyOverlayVisibleSpec } from "./specifications";
+
+export {
+  PlayheadInterpolationStrategy,
+  resolvePreferredPlayheadStaffId,
+  type PlayheadGeometry,
+  type RectOverlay,
+};
 
 export interface CaretGeometry {
   readonly x: number;
   readonly y1: number;
   readonly y2: number;
   readonly isChordStack: boolean;
-}
-
-export interface RectOverlay {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
 }
 
 export interface ShadowRhythmOverlay {
@@ -55,14 +60,6 @@ export interface LoopBracketOverlay {
   readonly endBar: number;
 }
 
-export interface PlayheadGeometry {
-  readonly pageIndex: number;
-  readonly x: number;
-  readonly y1: number;
-  readonly y2: number;
-  readonly isPaused: boolean;
-}
-
 export interface PageOverlayModel {
   readonly pageIndex: number;
   readonly viewBox: string;
@@ -80,66 +77,6 @@ export interface PageOverlayModel {
 const arrangeVisibleSpec = new IsArrangeOnlyOverlayVisibleSpec();
 
 /**
- * Pure Strategy for system-wrap-safe 60fps multi-staff playhead interpolation.
- */
-export class PlayheadInterpolationStrategy {
-  public static project(
-    frame: PlayheadFrame | null,
-    rendered: RenderedScore,
-    plan: PlaybackPlan | null,
-    isPaused = false,
-  ): PlayheadGeometry | null {
-    if (!frame || !frame.activeMeasureId) return null;
-    const measureHit = rendered.measures.get(frame.activeMeasureId);
-    if (!measureHit) return null;
-
-    const firstStaffEvId = Object.values(frame.activeEventIdsByStaff)[0] ?? frame.activeEventId;
-    const activeHit = firstStaffEvId ? rendered.events.get(firstStaffEvId) : undefined;
-    const sys = rendered.systems.find(
-      (s) => s.pageIndex === measureHit.pageIndex && s.systemIndex === measureHit.systemIndex,
-    );
-    const y1 = (sys ? sys.bbox.y : measureHit.staffTop) - 12;
-    const y2 = (sys ? sys.bbox.y + sys.bbox.height : measureHit.staffBottom) + 12;
-
-    if (!activeHit) {
-      const x =
-        measureHit.contentStartX +
-        (measureHit.contentEndX - measureHit.contentStartX) * Math.max(0, Math.min(1, frame.progressInMeasure));
-      return { pageIndex: measureHit.pageIndex, x, y1, y2, isPaused };
-    }
-
-    let endX = measureHit.contentEndX;
-    if (plan) {
-      let spanIdx = plan.playheadSpans.findIndex(
-        (s) =>
-          s.eventId === activeHit.eventId &&
-          frame.timeSec >= s.startSec - 1e-6 &&
-          frame.timeSec <= s.startSec + s.durationSec + 1e-6,
-      );
-      if (spanIdx < 0) {
-        spanIdx = plan.playheadSpans.findIndex((s) => s.eventId === activeHit.eventId);
-      }
-      const nextSpan = spanIdx >= 0 ? plan.playheadSpans[spanIdx + 1] : undefined;
-      const nextHit =
-        nextSpan && nextSpan.measureId === frame.activeMeasureId
-          ? rendered.events.get(nextSpan.eventId)
-          : undefined;
-      if (
-        nextHit &&
-        nextHit.pageIndex === activeHit.pageIndex &&
-        nextHit.systemIndex === activeHit.systemIndex &&
-        nextHit.anchorX > activeHit.anchorX
-      ) {
-        endX = nextHit.anchorX;
-      }
-    }
-
-    const x = activeHit.anchorX + (endX - activeHit.anchorX) * Math.max(0, Math.min(1, frame.progressInEvent));
-    return { pageIndex: activeHit.pageIndex, x, y1, y2, isPaused };
-  }
-}
-
-/**
  * Pure projection of EditorSnapshot + RenderedScore into per-page SVG overlay models.
  */
 export class OverlayProjector {
@@ -149,11 +86,13 @@ export class OverlayProjector {
     plan: PlaybackPlan | null,
   ): readonly PageOverlayModel[] {
     const arrangeVisible = arrangeVisibleSpec.isSatisfiedBy(snapshot.posture);
+    const preferredStaffId = resolvePreferredPlayheadStaffId(snapshot);
     const playhead = PlayheadInterpolationStrategy.project(
       snapshot.activePlayheadFrame,
       rendered,
       plan,
       snapshot.transport === "Paused",
+      preferredStaffId,
     );
     const selectedIds = new Set(
       snapshot.score && snapshot.selection ? snapshot.selection.resolveEventIds(snapshot.score) : [],

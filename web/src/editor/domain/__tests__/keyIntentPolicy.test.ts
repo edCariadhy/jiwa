@@ -88,14 +88,33 @@ describe("KeyIntentPolicy (4-scope collision-free keymap)", () => {
     expect(KeyIntentPolicy.resolve(key("\\"), ARRANGE_CANVAS)).toEqual({ type: "TogglePosture" });
   });
 
-  it("scopes M and 1..5 to Rehearse and rejects Arrange editing keys in Rehearse", () => {
+  it("scopes M and 1..9 (plus shifted symbols & key fallback) to Rehearse without leaking into Arrange (AC-2)", () => {
     expect(KeyIntentPolicy.resolve(key("m"), REHEARSE_CANVAS)).toEqual({ type: "ToggleMissingOne" });
+    expect(KeyIntentPolicy.resolve(key("0", { code: "Digit0" }), REHEARSE_CANVAS)).toEqual({ type: "SetFullMix" });
+    expect(KeyIntentPolicy.resolve(key("1", { code: "Digit1" }), REHEARSE_CANVAS)).toEqual({ type: "SetSpotlightByIndex", index: 0 });
     expect(KeyIntentPolicy.resolve(key("2"), REHEARSE_CANVAS)).toEqual({ type: "SetSpotlightByIndex", index: 1 });
     expect(KeyIntentPolicy.resolve(key("2", { shiftKey: true }), REHEARSE_CANVAS)).toEqual({
       type: "SetHardSoloByIndex",
       index: 1,
     });
-    expect(KeyIntentPolicy.resolve(key("0"), REHEARSE_CANVAS)).toEqual({ type: "SetFullMix" });
+    expect(KeyIntentPolicy.resolve(key("6", { code: "Digit6" }), REHEARSE_CANVAS)).toEqual({ type: "SetSpotlightByIndex", index: 5 });
+    expect(KeyIntentPolicy.resolve(key("8", { code: "Digit8" }), REHEARSE_CANVAS)).toEqual({ type: "SetSpotlightByIndex", index: 7 });
+    expect(KeyIntentPolicy.resolve(key("9", { code: "Digit9" }), REHEARSE_CANVAS)).toEqual({ type: "SetSpotlightByIndex", index: 8 });
+
+    // Shifted US/UK symbols with physical code
+    expect(KeyIntentPolicy.resolve(key("!", { code: "Digit1", shiftKey: true }), REHEARSE_CANVAS)).toEqual({ type: "SetHardSoloByIndex", index: 0 });
+    expect(KeyIntentPolicy.resolve(key("^", { code: "Digit6", shiftKey: true }), REHEARSE_CANVAS)).toEqual({ type: "SetHardSoloByIndex", index: 5 });
+    expect(KeyIntentPolicy.resolve(key("6", { code: "Digit6", shiftKey: true }), REHEARSE_CANVAS)).toEqual({ type: "SetHardSoloByIndex", index: 5 });
+    expect(KeyIntentPolicy.resolve(key("*", { code: "Digit8", shiftKey: true }), REHEARSE_CANVAS)).toEqual({ type: "SetHardSoloByIndex", index: 7 });
+    expect(KeyIntentPolicy.resolve(key("(", { code: "Digit9", shiftKey: true }), REHEARSE_CANVAS)).toEqual({ type: "SetHardSoloByIndex", index: 8 });
+
+    // Fallback when physical code is omitted
+    expect(KeyIntentPolicy.resolve(key("7", { code: "" }), REHEARSE_CANVAS)).toEqual({ type: "SetSpotlightByIndex", index: 6 });
+    expect(KeyIntentPolicy.resolve(key("&", { code: "", shiftKey: true }), REHEARSE_CANVAS)).toEqual({ type: "SetHardSoloByIndex", index: 6 });
+
+    // Arrange mode retains duration & chord-interval bindings (M2.4)
+    expect(KeyIntentPolicy.resolve(key("6", { code: "Digit6" }), ARRANGE_CANVAS)).toEqual({ type: "SelectDuration", slot: "6" });
+    expect(KeyIntentPolicy.resolve(key("^", { code: "Digit6", shiftKey: true }), ARRANGE_CANVAS)).toEqual({ type: "AddChordInterval", interval: 6 });
     expect(KeyIntentPolicy.resolve(key("l"), REHEARSE_CANVAS)).toEqual({ type: "ToggleLoopBracket" });
     expect(KeyIntentPolicy.resolve(key("c"), REHEARSE_CANVAS)).toMatchObject({ type: "RejectedInRehearse" });
   });

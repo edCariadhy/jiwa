@@ -1,7 +1,9 @@
 import type {
+  DivisiFocusToken,
   LoopBracket,
   MixState,
   PartRole,
+  RehearsalFocus,
   RehearsalLinkParams,
   ScoreDTO,
   StagePosition,
@@ -23,7 +25,24 @@ export const CHORAL_ARC_DEFAULTS: Record<PartRole, StagePosition> = {
   organ: { x: 0.50, y: 0.85 },
 };
 
-const ROLE_TO_FOCUS: Record<PartRole, RehearsalLinkParams["focus"]> = {
+export const DIVISI_ARC_DEFAULTS: Readonly<Record<DivisiFocusToken, StagePosition>> = {
+  s1: { x: 0.14, y: 0.18 },
+  s2: { x: 0.32, y: 0.22 },
+  a1: { x: 0.68, y: 0.22 },
+  a2: { x: 0.86, y: 0.18 },
+  t1: { x: 0.20, y: 0.62 },
+  t2: { x: 0.38, y: 0.68 },
+  b1: { x: 0.62, y: 0.68 },
+  b2: { x: 0.80, y: 0.62 },
+};
+
+const DIVISI_FOCUS_TOKENS: ReadonlySet<string> = new Set<string>(
+  Object.keys(DIVISI_ARC_DEFAULTS),
+);
+
+const PART_ID_PATTERN = /^p_[1-9]\d*$/;
+
+const ROLE_TO_FOCUS: Record<PartRole, RehearsalFocus> = {
   soprano: "s",
   alto: "a",
   tenor: "t",
@@ -67,6 +86,87 @@ function clampRateBps(bps: number): number {
   return Math.max(5000, Math.min(12500, Math.round(bps)));
 }
 
+function normalizeShortName(shortName: string): string {
+  return shortName.trim().toLowerCase();
+}
+
+function countRolesAndShortNames(score: ScoreDTO): {
+  roleCounts: Map<PartRole, number>;
+  shortCounts: Map<string, number>;
+} {
+  const roleCounts = new Map<PartRole, number>();
+  const shortCounts = new Map<string, number>();
+  for (const part of score.parts) {
+    roleCounts.set(part.role, (roleCounts.get(part.role) ?? 0) + 1);
+    const shortLower = normalizeShortName(part.shortName);
+    if (shortLower.length > 0) {
+      shortCounts.set(shortLower, (shortCounts.get(shortLower) ?? 0) + 1);
+    }
+  }
+  return { roleCounts, shortCounts };
+}
+
+function computeDefaultStagePosition(
+  part: ScoreDTO["parts"][number],
+  roleIdx: number,
+  roleCount: number,
+  shortCount: number,
+): StagePosition {
+  const base = CHORAL_ARC_DEFAULTS[part.role] ?? { x: 0.5, y: 0.5 };
+  if (roleCount <= 1) return base;
+
+  const shortLower = normalizeShortName(part.shortName);
+  if (DIVISI_FOCUS_TOKENS.has(shortLower) && shortCount === 1) {
+    return DIVISI_ARC_DEFAULTS[shortLower as DivisiFocusToken];
+  }
+
+  const span = Math.min(0.84, (roleCount - 1) * 0.18);
+  const startX = Math.max(0.08, Math.min(0.92 - span, base.x - span / 2));
+  const x = startX + (span * roleIdx) / (roleCount - 1);
+  const y = clampUnit(base.y + (roleIdx % 2 === 0 ? -0.02 : 0.02));
+  return { x, y };
+}
+
+function resolveFocusedPartId(score: ScoreDTO, focus: string): string | null {
+  const raw = focus.trim();
+  if (raw.length === 0) return null;
+
+  const lower = raw.toLowerCase();
+  if (lower === "all") return null;
+
+  if (raw.startsWith("part:")) {
+    const targetId = raw.slice(5);
+    return score.parts.find((p) => p.partId === targetId)?.partId ?? null;
+  }
+
+  const shortMatch = score.parts.find((p) => normalizeShortName(p.shortName) === lower);
+  if (shortMatch) return shortMatch.partId;
+
+  const role = FOCUS_ALIAS_TO_ROLE[lower];
+  if (!role || role === "all") return null;
+  return score.parts.find((p) => p.role === role)?.partId ?? null;
+}
+
+function encodeFocusedPart(score: ScoreDTO, focusedPartId: string | null): RehearsalFocus {
+  if (!focusedPartId) return "all";
+  const focusedPart = score.parts.find((p) => p.partId === focusedPartId);
+  if (!focusedPart) return "all";
+
+  const { roleCounts, shortCounts } = countRolesAndShortNames(score);
+  if ((roleCounts.get(focusedPart.role) ?? 0) <= 1) {
+    return ROLE_TO_FOCUS[focusedPart.role] ?? "all";
+  }
+
+  const shortLower = normalizeShortName(focusedPart.shortName);
+  if (DIVISI_FOCUS_TOKENS.has(shortLower) && (shortCounts.get(shortLower) ?? 0) === 1) {
+    return shortLower as DivisiFocusToken;
+  }
+  if (PART_ID_PATTERN.test(focusedPart.partId)) {
+    return `part:${focusedPart.partId}`;
+  }
+  return ROLE_TO_FOCUS[focusedPart.role] ?? "all";
+}
+
 /**
  * Immutable Value Object encapsulating zero-AST-mutation Rehearsal state.
  */
@@ -92,9 +192,15 @@ export class RehearsalState {
   }
 
   public static createDefault(score: ScoreDTO, readOnlyHashLock = false): RehearsalState {
+    const { roleCounts, shortCounts } = countRolesAndShortNames(score);
+    const roleSeen = new Map<PartRole, number>();
     const positions = new Map<string, StagePosition>();
     for (const part of score.parts) {
-      positions.set(part.partId, CHORAL_ARC_DEFAULTS[part.role] ?? { x: 0.5, y: 0.5 });
+      const roleIdx = roleSeen.get(part.role) ?? 0;
+      roleSeen.set(part.role, roleIdx + 1);
+      const roleCount = roleCounts.get(part.role) ?? 1;
+      const shortCount = shortCounts.get(normalizeShortName(part.shortName)) ?? 0;
+      positions.set(part.partId, computeDefaultStagePosition(part, roleIdx, roleCount, shortCount));
     }
     return new RehearsalState({
       mixState: { mode: "full", focusedPartId: null, mutedPartIds: [] },
@@ -111,12 +217,9 @@ export class RehearsalState {
     readOnlyHashLock = true,
   ): RehearsalState {
     let state = RehearsalState.createDefault(score, readOnlyHashLock);
-    const normalized = FOCUS_ALIAS_TO_ROLE[params.focus.toLowerCase()] ?? "all";
-    if (normalized !== "all") {
-      const targetPart = score.parts.find((p) => p.role === normalized);
-      if (targetPart) {
-        state = state.withSpotlight(targetPart.partId);
-      }
+    const targetPartId = resolveFocusedPartId(score, params.focus);
+    if (targetPartId !== null) {
+      state = state.withSpotlight(targetPartId);
     }
     if (params.loop) {
       const startIdx = Math.max(0, params.loop.startBar - 1);
@@ -225,10 +328,7 @@ export class RehearsalState {
   }
 
   public toRehearsalLinkParams(score: ScoreDTO): RehearsalLinkParams {
-    const focusedPart = this.mixState.focusedPartId
-      ? score.parts.find((p) => p.partId === this.mixState.focusedPartId)
-      : undefined;
-    const focus = focusedPart ? (ROLE_TO_FOCUS[focusedPart.role] ?? "all") : "all";
+    const focus = encodeFocusedPart(score, this.mixState.focusedPartId);
     return {
       mode: "rehearse",
       focus,

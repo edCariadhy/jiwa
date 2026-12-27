@@ -47,6 +47,28 @@ const SHIFT_INTERVAL_SYMBOLS: Record<string, 2 | 3 | 4 | 5 | 6 | 7 | 8> = {
   "*": 8,
 };
 
+const SHIFT_REHEARSE_DIGIT_SYMBOLS: Readonly<Record<string, number>> = {
+  "!": 1,
+  "@": 2,
+  '"': 2,
+  "#": 3,
+  "£": 3,
+  $: 4,
+  "%": 5,
+  "^": 6,
+  "&": 7,
+  "*": 8,
+  "(": 9,
+};
+
+function resolveRehearseDigit(ev: KeyEventDTO): number | null {
+  const codeMatch = /^Digit([1-9])$/.exec(ev.code);
+  if (codeMatch) return Number(codeMatch[1]);
+  if (/^[1-9]$/.test(ev.key)) return Number(ev.key);
+  if (ev.shiftKey) return SHIFT_REHEARSE_DIGIT_SYMBOLS[ev.key] ?? null;
+  return null;
+}
+
 /**
  * Pure 4-scope collision-free KeyIntentPolicy Strategy (02b Decision 1, AC-6).
  * - Rejects all Alt+* shortcuts.
@@ -96,9 +118,10 @@ export class KeyIntentPolicy {
   private static resolveRehearse(ev: KeyEventDTO, mod: boolean): KeyIntentResult {
     if (mod) return null;
     if (ev.key === "Escape") return { type: "StopRequested" };
-    if (ev.key === "0") return { type: "SetFullMix" };
-    if (/^[1-5]$/.test(ev.key)) {
-      const idx = Number(ev.key) - 1;
+    if (ev.key === "0" || (ev.code === "Digit0" && !ev.shiftKey)) return { type: "SetFullMix" };
+    const digit = resolveRehearseDigit(ev);
+    if (digit !== null) {
+      const idx = digit - 1;
       return ev.shiftKey
         ? { type: "SetHardSoloByIndex", index: idx }
         : { type: "SetSpotlightByIndex", index: idx };
