@@ -23,7 +23,7 @@ export type EditorEffect =
   | { readonly type: "PickAndImportMusicXml" }
   | { readonly type: "SaveJson" }
   | { readonly type: "ExportMusicXml" }
-  | { readonly type: "EncodeAndCopyRehearsalLink"; readonly params: RehearsalLinkParams }
+  | { readonly type: "EncodeAndCopyRehearsalLink"; readonly params: RehearsalLinkParams; readonly label?: string }
   | { readonly type: "DispatchCommand"; readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "preset" | "grace-tuplet"; readonly command: Command }
   | { readonly type: "DispatchTimbreCommand"; readonly command: Command }
   | { readonly type: "PersistCustomTimbres"; readonly presets: readonly CustomTimbrePreset[] }

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { EnsemblePreset, PartRole, RehearsalFocus, ScoreDTO } from "../../../contracts";
 import {
+  buildRehearsalShareUrl,
   CHORAL_ARC_DEFAULTS,
   DIVISI_ARC_DEFAULTS,
   RehearsalState,
+  resolvePartShareSlug,
+  resolvePartShareSlugs,
 } from "../rehearsalState";
 
 function makeScoreFromRoster(
@@ -168,5 +171,145 @@ describe("RehearsalState 8-voice divisi links & stage geometry (AC-1)", () => {
     expect(p1.x).toBeGreaterThanOrEqual(0.08);
     expect(p2.x).toBeLessThanOrEqual(0.92);
     expect(p1.x === p2.x && p1.y === p2.y).toBe(false);
+  });
+});
+
+describe("Share slugs, per-part link overrides & theme URL builder (AC-4)", () => {
+  it("resolves SATB unique roles to soprano/alto/tenor/bass (Fixture 4A)", () => {
+    const entries = resolvePartShareSlugs(FIXTURE_1B_SATB);
+    expect(entries.map((e) => [e.partId, e.slug])).toEqual([
+      ["p_1", "soprano"],
+      ["p_2", "alto"],
+      ["p_3", "tenor"],
+      ["p_4", "bass"],
+    ]);
+    expect(resolvePartShareSlug(FIXTURE_1B_SATB, "p_2")).toBe("alto");
+    expect(resolvePartShareSlug(FIXTURE_1B_SATB, "Missing Part!")).toBe("missing-part");
+    expect(resolvePartShareSlug(FIXTURE_1B_SATB, "   ")).toBe("part");
+  });
+
+  it("resolves SSAATTBB divisi roles to s1..b2 (Fixture 4B)", () => {
+    const entries = resolvePartShareSlugs(FIXTURE_1A_SSAATTBB);
+    expect(entries.map((e) => [e.partId, e.slug])).toEqual([
+      ["p_1", "s1"],
+      ["p_2", "s2"],
+      ["p_3", "a1"],
+      ["p_4", "a2"],
+      ["p_5", "t1"],
+      ["p_6", "t2"],
+      ["p_7", "b1"],
+      ["p_8", "b2"],
+    ]);
+    expect(resolvePartShareSlug(FIXTURE_1A_SSAATTBB, "p_6")).toBe("t2");
+  });
+
+  it("sanitizes shared-role shortNames with spaces and punctuation (Fixture 4C)", () => {
+    const quartet = makeScoreFromRoster([
+      { partId: "p_1", shortName: "Vln 1", role: "violin" },
+      { partId: "p_2", shortName: "Vln 2", role: "violin" },
+    ]);
+    const entries = resolvePartShareSlugs(quartet);
+    expect(entries.map((e) => [e.partId, e.slug])).toEqual([
+      ["p_1", "vln-1"],
+      ["p_2", "vln-2"],
+    ]);
+  });
+
+  it("guarantees strictly unique lowercase slugs for duplicate roles and duplicate shortNames (Fixture 4D, M4.2)", () => {
+    const duplicate = makeScoreFromRoster([
+      { partId: "p_1", shortName: "Voice", role: "soprano" },
+      { partId: "p_2", shortName: "Voice", role: "soprano" },
+      { partId: "p_3", shortName: "Voice", role: "soprano" },
+    ]);
+    const entries = resolvePartShareSlugs(duplicate);
+    const slugs = entries.map((e) => e.slug);
+    expect(new Set(slugs).size).toBe(3);
+    for (const slug of slugs) {
+      expect(slug).toMatch(/^[a-z0-9-]+$/);
+    }
+
+    // Even colliding sanitized partIds get deterministic -2, -3 suffixes.
+    const collidingIds = makeScoreFromRoster([
+      { partId: "p/1", shortName: "Voice", role: "soprano" },
+      { partId: "p-1", shortName: "Voice", role: "soprano" },
+      { partId: "p 1", shortName: "Voice", role: "soprano" },
+    ]);
+    const idSlugs = resolvePartShareSlugs(collidingIds).map((e) => e.slug);
+    expect(idSlugs).toEqual(["p-1", "p-1-2", "p-1-3"]);
+  });
+
+  it("derives share label from trimmed name, then shortName, then role", () => {
+    const score = makeScoreFromRoster([
+      { partId: "p_1", shortName: "S", role: "soprano" },
+      { partId: "p_2", shortName: "A", role: "alto" },
+      { partId: "p_3", shortName: " ", role: "tenor" },
+    ]);
+    const named: ScoreDTO = {
+      ...score,
+      parts: [
+        { ...score.parts[0]!, name: "  Lead Soprano  " },
+        { ...score.parts[1]!, name: "   " },
+        { ...score.parts[2]!, name: "" },
+      ],
+    };
+    expect(resolvePartShareSlugs(named).map((e) => e.label)).toEqual([
+      "Lead Soprano",
+      "A",
+      "tenor",
+    ]);
+  });
+
+  it("supports focusPartIdOverride on toRehearsalLinkParams without colliding T2 with T1 (M4.1)", () => {
+    const state = RehearsalState.createDefault(FIXTURE_1B_SATB)
+      .withSpotlight("p_1")
+      .withLoopBracket({ startMeasureIndex: 0, endMeasureIndex: 2 })
+      .withTempoRate(8500);
+
+    expect(state.toRehearsalLinkParams(FIXTURE_1B_SATB).focus).toBe("s");
+    expect(state.toRehearsalLinkParams(FIXTURE_1B_SATB, null)).toEqual({
+      mode: "rehearse",
+      focus: "all",
+      loop: { startBar: 1, endBar: 3 },
+      rate: 0.85,
+    });
+    const altoParams = state.toRehearsalLinkParams(FIXTURE_1B_SATB, "p_2");
+    expect(altoParams.focus).toBe("a");
+    expect(altoParams.loop).toEqual({ startBar: 1, endBar: 3 });
+    expect(altoParams.rate).toBe(0.85);
+    expect(RehearsalState.fromRehearsalLinkParams(FIXTURE_1B_SATB, altoParams).mixState.focusedPartId).toBe("p_2");
+
+    const divisiState = RehearsalState.createDefault(FIXTURE_1A_SSAATTBB)
+      .withSpotlight("p_5")
+      .withLoopBracket({ startMeasureIndex: 1, endMeasureIndex: 1 })
+      .withTempoRate(9000);
+    const t2Params = divisiState.toRehearsalLinkParams(FIXTURE_1A_SSAATTBB, "p_6");
+    expect(t2Params.focus).toBe("t2");
+    expect(t2Params.loop).toEqual({ startBar: 2, endBar: 2 });
+    expect(t2Params.rate).toBe(0.9);
+    expect(RehearsalState.fromRehearsalLinkParams(FIXTURE_1A_SSAATTBB, t2Params).mixState.focusedPartId).toBe("p_6");
+  });
+
+  it("strips transient query params and places ?theme=<mood> strictly before #s= (M4.3, M4.4)", () => {
+    expect(
+      buildRehearsalShareUrl("http://127.0.0.1:4173/?preset=abide&audio=synth", "#s=abc", "indigo"),
+    ).toBe("http://127.0.0.1:4173/?theme=indigo#s=abc");
+
+    const popUrl = buildRehearsalShareUrl("http://127.0.0.1:4173/?foo=bar&preset=satb", "#s=xyz", "pop");
+    expect(popUrl).toBe("http://127.0.0.1:4173/?theme=pop#s=xyz");
+    expect(popUrl).not.toContain("preset=");
+    expect(popUrl).not.toContain("audio=");
+    expect(popUrl.indexOf("?theme=pop")).toBeLessThan(popUrl.indexOf("#s=xyz"));
+
+    expect(
+      buildRehearsalShareUrl("http://127.0.0.1:4173/", "#s=xyz", "lilac"),
+    ).toBe("http://127.0.0.1:4173/?theme=lilac#s=xyz");
+
+    // Empty / null origins and bare/prefixed hashes normalize cleanly.
+    expect(buildRehearsalShareUrl("", "1.abc", "indigo")).toBe("?theme=indigo#s=1.abc");
+    expect(buildRehearsalShareUrl("null", "s=1.abc", "indigo")).toBe("?theme=indigo#s=1.abc");
+    expect(buildRehearsalShareUrl("null/index.html?preset=satb", "#1.abc", "pop")).toBe("?theme=pop#s=1.abc");
+    expect(buildRehearsalShareUrl("http://127.0.0.1:4173/#old?preset=1", "#s=1.abc", "lilac")).toBe(
+      "http://127.0.0.1:4173/?theme=lilac#s=1.abc",
+    );
   });
 });

@@ -10,6 +10,7 @@ import { EnsemblePartPolicy } from "./ensemblePartPolicy";
 import { ExpressionPolicy } from "./expressionPolicy";
 import { GraceTupletPolicy } from "./graceTupletPolicy";
 import { RepeatVoltaPolicy } from "./repeatVoltaPolicy";
+import { RehearsalPolicy } from "./rehearsalPolicy";
 import { RehearsalState } from "./rehearsalState";
 import { Selection2D } from "./selection2d";
 import { ShadowRhythmPolicy } from "./shadowRhythm";
@@ -47,6 +48,7 @@ export class EditorSessionFactory {
       score: null, history: EMPTY_HISTORY, diagnostics: [], cursor: CursorPosition.ghostEnd(),
       selection: null, duration: DurationSelection.DEFAULT, shadowManualOverrideOffset: null,
       chordStack: null, chordInputMode: false, pedalLock: false, rehearsal: RehearsalState.createDefault(emptyScore, false),
+      loopRepCount: 1, activePopover: "none", lastShareLink: null,
       hoveredEventId: null, lastEnteredEventId: null, activePlayheadFrame: null, pausedSec: 0,
       overflowActive: false, errorBanner: null, dslError: null, warnings: [],
       timbrePanelOpen: false, timbreTargetPartId: null, storedCustomTimbres: [], hydratedCustomTimbreIds: [],
@@ -90,7 +92,6 @@ export class EditorSession {
       case "ImportMusicXmlRequested": return this.commit(next, [{ type: "PickAndImportMusicXml" }]);
       case "SaveJsonRequested": return this.commit(next, [{ type: "SaveJson" }]);
       case "ExportMusicXmlRequested": return this.commit(next, [{ type: "ExportMusicXml" }]);
-      case "ShareRehearsalLink": return this.commit(next, next.score ? [{ type: "EncodeAndCopyRehearsalLink", params: next.rehearsal.toRehearsalLinkParams(next.score) }] : []);
       case "OpenFocusScope": { const m = action.stripMode ?? next.dslStripMode; return this.commit({ ...next, focusScope: action.scope, dslStripMode: m, dslError: null }, [{ type: "FocusScopeElement", scope: action.scope, stripMode: m }]); }
       case "CancelFocusScope": return this.commit({ ...next, focusScope: "Canvas", dslError: null }, [{ type: "FocusCanvas" }]);
       case "ToggleShortcutModal": { const open = !next.shortcutModalOpen; return this.commit({ ...next, shortcutModalOpen: open }, open ? [] : [{ type: "FocusCanvas" }]); }
@@ -99,25 +100,24 @@ export class EditorSession {
       case "TogglePosture": return this.handleTogglePosture(next, effects);
       case "SetPosture": return action.posture === next.posture ? this.commit(next, effects) : this.handleTogglePosture(next, effects);
       case "SaveSucceeded": return this.commit({ ...next, history: action.history }, [{ type: "SyncUnloadGuard", isDirty: action.history.isDirty }]);
-      case "ForkToArrange": return this.commit({ ...next, posture: "arrange", substate: "Navigate", rehearsal: next.rehearsal.withUnlockedHash() }, [{ type: "ClearLocationHash" }, { type: "SyncSpotlightCssAttr", staffN: null }, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
+      case "ForkToArrange": return this.commit({ ...next, posture: "arrange", substate: "Navigate", activePopover: "none", rehearsal: next.rehearsal.withUnlockedHash() }, [{ type: "ClearLocationHash" }, { type: "SyncSpotlightCssAttr", staffN: null }, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
       case "PointerHoverEvent": return next.hoveredEventId === action.eventId ? this.commit(next, effects) : this.commit({ ...next, hoveredEventId: action.eventId }, [{ type: "RenderOverlay" }]);
       case "SetLayoutMode": return this.commit({ ...next, layoutMode: action.layoutMode }, next.score ? [{ type: "CoalescedRenderScore", layoutMode: action.layoutMode }] : []);
       case "DispatchSucceeded": return this.handleDispatchSucceeded(action, next, effects);
       case "DispatchFailed": return this.handleDispatchFailed(action, next, effects);
-      case "SetSpotlight": case "SetSpotlightByIndex": case "SetHardSolo": case "SetHardSoloByIndex":
-      case "ToggleMissingOne": case "SetFullMix": case "ToggleArrangeStaffMute": case "SetLoopBracket": case "ToggleLoopBracket":
-      case "SetTempoTrainerRate": case "ToggleTempoTrainerRamp": case "SetStagePosition":
-        return this.handleRehearsalAction(action, next, effects);
-      case "PlayToggle": case "PlayFromStart": case "PlayheadTick": case "VisibilityHidden":
-      case "PlaybackEnded": case "StopRequested": case "RateChanged":
+      case "SetSpotlight": case "SetSpotlightByIndex": case "SetHardSolo": case "SetHardSoloByIndex": case "ToggleMissingOne": case "SetFullMix":
+      case "ToggleArrangeStaffMute": case "SetLoopBracket": case "ToggleLoopBracket": case "SetTempoTrainerRate": case "ToggleTempoTrainerRamp":
+      case "SetStagePosition": case "ShareRehearsalLink": case "ToggleActivePopover": case "CloseActivePopover": case "RecordShareLink": {
+        const res = RehearsalPolicy.applyAction(action, next); return this.commit(res.state, res.effects);
+      }
+      case "PlayToggle": case "PlayFromStart": case "PlayheadTick": case "VisibilityHidden": case "PlaybackEnded": case "StopRequested": case "RateChanged":
         return this.handleTransportAction(action, next, effects);
       case "HydrateStoredCustomTimbres": case "ToggleTimbrePanel": case "CloseTimbrePanel": case "SelectTimbrePart":
       case "SetPartTimbrePreset": case "UpdatePartTimbreShape": case "ResetPartTimbre": case "SaveCustomTimbre": case "DeleteCustomTimbre": {
         const res = TimbrePolicy.applyAction(action, next);
-        return this.commit(res.state, res.effects);
+        return this.commit(res.state.timbrePanelOpen && res.state.activePopover !== "none" ? { ...res.state, activePopover: "none" } : res.state, res.effects);
       }
-      default:
-        return this.handleArrangeAction(action, next, effects);
+      default: return this.handleArrangeAction(action, next, effects);
     }
   }
 
@@ -130,7 +130,8 @@ export class EditorSession {
     next = {
       ...next, posture, substate: isHash ? "Navigate" : "NoteEntry",
       score: action.score, history: action.history, diagnostics: action.diagnostics,
-      cursor: CursorPosition.startOfScore(action.score), selection: null, rehearsal, errorBanner: null, warnings: [],
+      cursor: CursorPosition.startOfScore(action.score), selection: null, rehearsal,
+      loopRepCount: 1, activePopover: "none", lastShareLink: null, activePlayheadFrame: null, pausedSec: 0, errorBanner: null, warnings: [],
     };
     effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode }, { type: "SyncUnloadGuard", isDirty: action.history.isDirty }, { type: "FocusCanvas" });
     if (isHash) {
@@ -144,7 +145,7 @@ export class EditorSession {
       return this.commit(next, [{ type: "AnnouncePolite", message: "Read-only rehearsal link — click Edit copy to edit." }]);
     }
     const toRehearse = next.posture === "arrange";
-    next = { ...next, posture: toRehearse ? "rehearse" : "arrange", substate: toRehearse ? "Navigate" : next.substate === "ChordStack" ? "NoteEntry" : next.substate, chordStack: null, chordInputMode: false };
+    next = { ...next, posture: toRehearse ? "rehearse" : "arrange", substate: toRehearse ? "Navigate" : next.substate === "ChordStack" ? "NoteEntry" : next.substate, chordStack: null, chordInputMode: false, activePopover: "none" };
     effects.push({ type: "SyncMixState", mixState: next.rehearsal.mixState }, { type: "RenderOverlay" }, { type: "AnnouncePolite", message: toRehearse ? "Rehearse posture" : "Arrange posture" });
     return this.commit(next, effects);
   }
@@ -160,47 +161,27 @@ export class EditorSession {
     return this.commit(next, effects);
   }
 
-  private handleRehearsalAction(action: EditorAction, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
-    const score = next.score;
-    if (!score) return this.commit(next, effects);
-    let reh = next.rehearsal;
-    const currentPartId = next.cursor.partId ?? score.parts[0]?.partId ?? null;
-
-    if (action.type === "SetSpotlight") reh = reh.withSpotlight(action.partId);
-    else if (action.type === "SetSpotlightByIndex" && score.parts[action.index]) reh = reh.withSpotlight(score.parts[action.index]!.partId);
-    else if (action.type === "SetHardSolo") reh = reh.withHardSolo(action.partId);
-    else if (action.type === "SetHardSoloByIndex" && score.parts[action.index]) reh = reh.withHardSolo(score.parts[action.index]!.partId);
-    else if (action.type === "ToggleMissingOne") { const pid = action.partId ?? reh.mixState.focusedPartId ?? currentPartId; if (pid) reh = reh.withToggleMissingOne(pid); }
-    else if (action.type === "SetFullMix") reh = reh.withFullMix();
-    else if (action.type === "ToggleArrangeStaffMute") { const pid = action.partId ?? currentPartId; if (pid) reh = reh.withToggleArrangeMute(pid); }
-    else if (action.type === "SetLoopBracket") { reh = reh.withLoopBracket(action.loop); return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncLoopBracket", loop: reh.loopBracket }, { type: "RenderOverlay" }]); }
-    else if (action.type === "ToggleLoopBracket") { reh = reh.withLoopBracket(reh.loopBracket ? null : { startMeasureIndex: 0, endMeasureIndex: Math.max(0, score.measureMap.length - 1) }); return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncLoopBracket", loop: reh.loopBracket }, { type: "RenderOverlay" }]); }
-    else if (action.type === "SetTempoTrainerRate") { reh = reh.withTempoRate(action.rateBps); return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncTempoTrainer", config: reh.tempoTrainer }]); }
-    else if (action.type === "ToggleTempoTrainerRamp") { reh = reh.withRampToggle(action.enabled); return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncTempoTrainer", config: reh.tempoTrainer }]); }
-    else if (action.type === "SetStagePosition") { reh = reh.withStagePosition(action.partId, action.position); return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncStagePosition", partId: action.partId, position: reh.stagePositions.get(action.partId)! }]); }
-    return this.commit({ ...next, rehearsal: reh }, [{ type: "SyncMixState", mixState: reh.mixState }]);
-  }
-
-  private handleTransportAction(action: EditorAction, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
+  private handleTransportAction(action: Extract<EditorAction, { type: "PlayToggle" | "PlayFromStart" | "PlayheadTick" | "VisibilityHidden" | "PlaybackEnded" | "StopRequested" | "RateChanged" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
     switch (action.type) {
       case "PlayToggle": {
         if (!next.score) return this.commit(next, effects);
         if (next.transport === "Playing") return this.commit({ ...next, transport: "Paused" }, [{ type: "PausePlayback" }, { type: "RenderOverlay" }]);
-        return this.commit({ ...next, transport: "Playing" }, [{ type: "SyncUnlockAudio" }, { type: "StartPlayback", fromSec: next.transport === "Paused" ? next.pausedSec : 0 }, { type: "RenderOverlay" }]);
+        const isResume = next.transport === "Paused";
+        const base = isResume ? next : { ...next, loopRepCount: 1, activePlayheadFrame: null };
+        return this.commit({ ...base, transport: "Playing" }, [{ type: "SyncUnlockAudio" }, { type: "StartPlayback", fromSec: isResume ? next.pausedSec : 0 }, { type: "RenderOverlay" }]);
       }
-      case "PlayFromStart": return !next.score ? this.commit(next, effects) : this.commit({ ...next, transport: "Playing", pausedSec: 0 }, [{ type: "SyncUnlockAudio" }, { type: "StartPlayback", fromSec: 0 }, { type: "RenderOverlay" }]);
-      case "PlayheadTick": return next.transport !== "Playing" ? this.commit(next, effects) : this.commit({ ...next, activePlayheadFrame: action.frame, pausedSec: action.frame.timeSec }, [{ type: "UpdatePlayheadFastPath", frame: action.frame }]);
+      case "PlayFromStart": return !next.score ? this.commit(next, effects) : this.commit({ ...next, transport: "Playing", pausedSec: 0, loopRepCount: 1, activePlayheadFrame: null }, [{ type: "SyncUnlockAudio" }, { type: "StartPlayback", fromSec: 0 }, { type: "RenderOverlay" }]);
+      case "PlayheadTick": return next.transport !== "Playing" ? this.commit(next, effects) : this.commit({ ...next, activePlayheadFrame: action.frame, pausedSec: action.frame.timeSec, loopRepCount: RehearsalPolicy.resolveLoopRepCountOnTick(next, action.frame) }, [{ type: "UpdatePlayheadFastPath", frame: action.frame }]);
       case "VisibilityHidden": return next.transport !== "Playing" ? this.commit(next, effects) : this.commit({ ...next, transport: "Paused" }, [{ type: "PausePlayback" }, { type: "RenderOverlay" }]);
-      case "PlaybackEnded": case "StopRequested": return this.commit({ ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null }, [{ type: "StopPlayback" }, { type: "RenderOverlay" }]);
+      case "PlaybackEnded": case "StopRequested": return this.commit({ ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null, loopRepCount: 1 }, [{ type: "StopPlayback" }, { type: "RenderOverlay" }]);
       case "RateChanged": return this.commit({ ...next, rehearsal: next.rehearsal.withTempoRate(action.rateBps) }, effects);
     }
-    return this.commit(next, effects);
   }
 
   private stopIfPaused(next: EditorSnapshot, effects: EditorEffect[]): EditorSnapshot {
     if (!this.stopBeforeEditSpec.isSatisfiedBy(next.transport)) return next;
     effects.push({ type: "StopPlayback" });
-    return { ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null };
+    return { ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null, loopRepCount: 1 };
   }
 
   private handleArrangeAction(action: EditorAction, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
@@ -232,7 +213,7 @@ export class EditorSession {
       case "CancelOrNavigate": {
         if (next.transport === "Playing") {
           effects.push({ type: "StopPlayback" });
-          next = { ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null };
+          next = { ...next, transport: "Stopped", pausedSec: 0, activePlayheadFrame: null, loopRepCount: 1 };
         }
         const targetId = next.lastEnteredEventId ?? (score ? next.cursor.resolveEventAt(score)?.event.eventId : null) ?? null;
         return this.commit({ ...next, substate: "Navigate", chordStack: null, chordInputMode: false, selection: score && targetId ? Selection2D.single(score, targetId) : null }, [...effects, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
@@ -459,6 +440,7 @@ export class EditorSession {
 
   private handleDispatchSucceeded(action: Extract<EditorAction, { type: "DispatchSucceeded" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
     const tSync = TimbrePolicy.reconcileAfterDispatch(action.origin, next, action.score);
+    const rSync = RehearsalPolicy.reconcileAfterScoreLoad(action.origin, next, action.score);
     let substate: ArrangeSubstate = next.substate, focusScope = next.focusScope, chordInputMode = next.chordInputMode;
     if (action.origin === "preset") { substate = "NoteEntry"; chordInputMode = false; }
     else if (action.origin === "load") { substate = "Navigate"; chordInputMode = false; }
@@ -475,12 +457,14 @@ export class EditorSession {
     next = {
       ...next, substate, focusScope, chordInputMode, score: action.score, history: action.history, diagnostics: action.diagnostics,
       cursor, selection, lastEnteredEventId, overflowActive: false, errorBanner: null, dslError: null,
+      rehearsal: rSync.rehearsal, loopRepCount: rSync.loopRepCount, activePopover: rSync.activePopover,
+      lastShareLink: rSync.lastShareLink, activePlayheadFrame: rSync.activePlayheadFrame, pausedSec: rSync.pausedSec,
       timbreTargetPartId: tSync.timbreTargetPartId, storedCustomTimbres: tSync.storedCustomTimbres, hydratedCustomTimbreIds: tSync.hydratedCustomTimbreIds,
       warnings: action.origin === "load" || action.origin === "preset" ? (action.warnings ?? []) : next.warnings,
     };
     if (this.hotEditSpec.isSatisfiedBy({ posture: next.posture, transport: next.transport }) || (action.origin === "timbre" && next.transport === "Playing")) effects.push({ type: "CompileAndHotSwapPlan" });
     if (action.origin !== "timbre") effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode });
-    effects.push(...tSync.effects, { type: "SyncUnloadGuard", isDirty: action.history.isDirty });
+    effects.push(...rSync.effects, ...tSync.effects, { type: "SyncUnloadGuard", isDirty: action.history.isDirty });
     return this.commit(next, effects);
   }
 
