@@ -1132,3 +1132,84 @@ func TestWasmProtocolTimbreCommandsAndPlayback(t *testing.T) {
 		}
 	})
 }
+
+func TestWasmProtocolSSAATTBBDivisiAndLinks(t *testing.T) {
+	h := NewBridgeHandler()
+
+	presetRaw := h.NewPreset(`"ssaattbb-choir"`)
+	var presetResp DispatchResponse
+	if err := json.Unmarshal([]byte(presetRaw), &presetResp); err != nil || !presetResp.Ok || presetResp.FullScore == nil {
+		t.Fatalf("NewPreset(ssaattbb-choir) failed: %s (%v)", presetRaw, err)
+	}
+	wantShort := []string{"S1", "S2", "A1", "A2", "T1", "T2", "B1", "B2"}
+	wantClefs := []string{"treble", "treble", "treble", "treble", "treble-8vb", "treble-8vb", "bass", "bass"}
+	assertShortAndClefs := func(label string, s *score.Score) {
+		t.Helper()
+		if s == nil || len(s.Parts) != 8 {
+			t.Fatalf("%s expected 8 parts, got %v", label, s)
+		}
+		for i := range wantShort {
+			if s.Parts[i].ShortName != wantShort[i] {
+				t.Fatalf("%s part[%d].ShortName=%q, want %q", label, i, s.Parts[i].ShortName, wantShort[i])
+			}
+			if len(s.Parts[i].Staves) != 1 || s.Parts[i].Staves[0].Clef != wantClefs[i] {
+				t.Fatalf("%s part[%d] staves=%+v, want clef %q", label, i, s.Parts[i].Staves, wantClefs[i])
+			}
+		}
+	}
+	assertShortAndClefs("NewPreset", presetResp.FullScore)
+
+	pbRaw := h.CompilePlayback(`{"humanize":false}`)
+	var plan playback.Plan
+	if err := json.Unmarshal([]byte(pbRaw), &plan); err != nil {
+		t.Fatalf("unmarshal CompilePlayback: %v", err)
+	}
+	if plan.TotalDurationSec != 8.0 || len(plan.MeasureSpans) != 4 {
+		t.Fatalf("unexpected playback plan: duration=%v spans=%d", plan.TotalDurationSec, len(plan.MeasureSpans))
+	}
+
+	encOut := h.EncodeRehearsalLink(`{"mode":"rehearse","focus":"t2","loop":{"startBar":1,"endBar":4},"rate":0.85}`)
+	var encRes score.RehearsalLinkEncodeResult
+	if err := json.Unmarshal([]byte(encOut), &encRes); err != nil || !encRes.Ok {
+		t.Fatalf("EncodeRehearsalLink(t2) failed: %s (%v)", encOut, err)
+	}
+	if encRes.CharLength > score.MaxRehearsalHashChars {
+		t.Fatalf("EncodeRehearsalLink(t2) CharLength=%d > %d", encRes.CharLength, score.MaxRehearsalHashChars)
+	}
+	decOut := h.DecodeRehearsalLink(encRes.Hash)
+	var decResp RehearsalDecodeBridgeResponse
+	if err := json.Unmarshal([]byte(decOut), &decResp); err != nil || !decResp.Ok {
+		t.Fatalf("DecodeRehearsalLink(t2) failed: %s (%v)", decOut, err)
+	}
+	if decResp.Params.Focus != "t2" {
+		t.Fatalf("decoded focus=%q, want t2", decResp.Params.Focus)
+	}
+	assertShortAndClefs("DecodeRehearsalLink(t2)", decResp.Score)
+
+	s2PartFocus := "part:" + string(presetResp.FullScore.Parts[1].PartID)
+	encPartOut := h.EncodeRehearsalLink(`{"mode":"rehearse","focus":"` + s2PartFocus + `"}`)
+	var encPartRes score.RehearsalLinkEncodeResult
+	if err := json.Unmarshal([]byte(encPartOut), &encPartRes); err != nil || !encPartRes.Ok {
+		t.Fatalf("EncodeRehearsalLink(%s) failed: %s (%v)", s2PartFocus, encPartOut, err)
+	}
+	decPartOut := h.DecodeRehearsalLink(encPartRes.Hash)
+	var decPartResp RehearsalDecodeBridgeResponse
+	if err := json.Unmarshal([]byte(decPartOut), &decPartResp); err != nil || !decPartResp.Ok {
+		t.Fatalf("DecodeRehearsalLink(%s) failed: %s (%v)", s2PartFocus, decPartOut, err)
+	}
+	if decPartResp.Params.Focus != s2PartFocus {
+		t.Fatalf("decoded part focus=%q, want %q", decPartResp.Params.Focus, s2PartFocus)
+	}
+	assertShortAndClefs("DecodeRehearsalLink(part)", decPartResp.Score)
+
+	for _, badFocus := range []string{"part:", "part:m_1", "s3"} {
+		raw := h.EncodeRehearsalLink(`{"mode":"rehearse","focus":"` + badFocus + `"}`)
+		var res score.RehearsalLinkEncodeResult
+		if err := json.Unmarshal([]byte(raw), &res); err != nil {
+			t.Fatalf("unmarshal invalid EncodeRehearsalLink(%q): %v (%s)", badFocus, err, raw)
+		}
+		if res.Ok || res.Error == nil || res.Error.Code != score.ErrInvalidTarget {
+			t.Fatalf("expected ErrInvalidTarget for focus %q, got %s", badFocus, raw)
+		}
+	}
+}

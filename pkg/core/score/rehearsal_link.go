@@ -83,12 +83,8 @@ func (p RehearsalLinkParams) Validate(barCount int) error {
 	if p.Mode != "" && p.Mode != "rehearse" {
 		return NewDomainError(ErrInvalidTarget, fmt.Sprintf("unsupported rehearsal mode %q", p.Mode))
 	}
-	switch p.Focus {
-	case "", "s", "a", "t", "b", "pno", "all":
-	default:
-		if !PartRole(p.Focus).IsValid() {
-			return NewDomainError(ErrInvalidTarget, fmt.Sprintf("invalid focus %q", p.Focus))
-		}
+	if err := validateRehearsalFocus(p.Focus); err != nil {
+		return err
 	}
 	if p.Loop != nil {
 		if p.Loop.StartBar < 1 || p.Loop.EndBar < p.Loop.StartBar || (barCount > 0 && p.Loop.EndBar > barCount) {
@@ -99,6 +95,25 @@ func (p RehearsalLinkParams) Validate(barCount int) error {
 		return NewDomainError(ErrInvalidTempo, fmt.Sprintf("rehearsal rateBps %d out of range [5000..12500]", p.RateBps))
 	}
 	return nil
+}
+
+func validateRehearsalFocus(focus string) error {
+	switch focus {
+	case "", "s", "a", "t", "b", "pno", "all",
+		"s1", "s2", "a1", "a2", "t1", "t2", "b1", "b2":
+		return nil
+	}
+	if strings.HasPrefix(focus, "part:") {
+		target := NodeID(strings.TrimPrefix(focus, "part:"))
+		if target.Prefix() == PrefixPart && target.Validate() == nil {
+			return nil
+		}
+		return NewDomainError(ErrInvalidTarget, fmt.Sprintf("invalid focus %q", focus))
+	}
+	if PartRole(focus).IsValid() {
+		return nil
+	}
+	return NewDomainError(ErrInvalidTarget, fmt.Sprintf("invalid focus %q", focus))
 }
 
 // RehearsalLinkEncodeResult captures encode output and char budget metrics.
