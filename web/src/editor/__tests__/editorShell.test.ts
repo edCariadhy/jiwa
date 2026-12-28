@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EditorShell } from "../adapters/editorShell";
 import { ImportFileRejectedError, MUSICXML_FILE_ACCEPT } from "../domain/importFilePolicy";
 import { FakeEngraver, FakeFiles, FakePlayback, FakeScoreCore, FakeUi } from "./fakes";
@@ -249,6 +249,58 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(core.dispatched.some((c) => c.type === "ToggleRepeat" && c.side === "end")).toBe(true);
     expect(core.dispatched.some((c) => c.type === "SetVolta")).toBe(true);
     expect(core.dispatched.some((c) => c.type === "SetBarline")).toBe(true);
+
+    shell.dispose();
+  });
+
+  it("Wave 2 (RD4/AC-8): mounts share-sheet in .jiwa-app (M8.2) and updates share-last-link synchronously on clipboard rejection (M8.1)", async () => {
+    const root = document.createElement("div");
+    const { shell, files } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    const sheet = root.querySelector('[data-testid="share-sheet"]') as HTMLElement;
+    expect(sheet).not.toBeNull();
+    expect(sheet.parentElement?.className).toBe("jiwa-app");
+    expect(root.querySelector('.jiwa-header [data-testid="share-sheet"]')).toBeNull();
+
+    // Open Share Sheet via header trigger
+    (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    expect(sheet.hidden).toBe(false);
+    expect((sheet.querySelector('[data-testid="share-audio-slot"]') as HTMLElement).hidden).toBe(true);
+
+    // Force clipboard rejection and verify synchronous readout with ?theme=indigo#s=
+    vi.spyOn(files, "copyToClipboard").mockRejectedValueOnce(new Error("Clipboard denied"));
+    (sheet.querySelector('[data-testid="share-copy-part-alto"]') as HTMLButtonElement).click();
+    const lastLink = sheet.querySelector('[data-testid="share-last-link"]') as HTMLElement;
+    expect(lastLink.hidden).toBe(false);
+    expect(lastLink.dataset.url).toContain("?theme=indigo#s=1.abc");
+    expect(lastLink.textContent).toBe(lastLink.dataset.url);
+
+    // Wait a microtask to ensure no unhandled rejection
+    await Promise.resolve();
+    shell.dispose();
+  });
+
+  it("Wave 2 (RD4/M6.5): window Escape closes active popover while playing without stopping playback", async () => {
+    const root = document.createElement("div");
+    const { shell, playback } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    shell.dispatch({ type: "SetPosture", posture: "rehearse" });
+    shell.dispatch({ type: "PlayToggle" });
+    expect(shell.snapshot().transport).toBe("Playing");
+
+    const stopsBefore = playback.stopCount;
+    for (const popover of ["loop-stepper", "mobile-stage", "share-sheet"] as const) {
+      shell.dispatch({ type: "ToggleActivePopover", popover });
+      expect(shell.snapshot().activePopover).toBe(popover);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(shell.snapshot().activePopover).toBe("none");
+      expect(shell.snapshot().transport).toBe("Playing");
+      expect(playback.stopCount).toBe(stopsBefore);
+    }
 
     shell.dispose();
   });
