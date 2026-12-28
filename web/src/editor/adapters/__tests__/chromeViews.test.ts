@@ -628,4 +628,33 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     sopranoBtn.click();
     expect(playVoice).toHaveBeenCalledWith("soprano");
   });
+
+  it("Wave 2 (RD4): share-trigger toggles share-sheet popover and syncs ARIA state without adding header buttons", () => {
+    const dispatch = vi.fn();
+    const header = new ChromeHeaderView({ dispatch, focusCanvas: vi.fn() });
+    expect(header.root.querySelectorAll(".jiwa-header-control").length).toBeLessThanOrEqual(6);
+    expect(header.root.querySelectorAll('[data-control-group="share"] button')).toHaveLength(1);
+
+    const shareBtn = header.root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement;
+    expect(shareBtn.getAttribute("aria-controls")).toBe("jiwa-share-sheet");
+    expect(shareBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(shareBtn.getAttribute("aria-pressed")).toBe("false");
+
+    shareBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "ToggleActivePopover", popover: "share-sheet" });
+
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: makeScore(), history: HIST, diagnostics: [] });
+    session.applyAction({ type: "ToggleActivePopover", popover: "share-sheet" });
+    header.render(session.snapshot());
+    expect(shareBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(shareBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(shareBtn.classList.contains("is-active")).toBe(true);
+
+    session.applyAction({ type: "CloseActivePopover" });
+    header.render(session.snapshot());
+    expect(shareBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(shareBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(shareBtn.classList.contains("is-active")).toBe(false);
+  });
 });

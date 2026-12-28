@@ -219,6 +219,36 @@ html, body {
   align-items: center;
   max-width: 540px;
 }
+.jiwa-rehearse-loop,
+.jiwa-rehearse-tempo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+.jiwa-loop-rep-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-hud);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+.jiwa-rate-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.jiwa-mobile-stage-toggle {
+  display: none;
+}
 
 /* Asymmetric 60/40 First-Run Hero (fits above 900px at 1440x900) */
 .jiwa-hero {
@@ -481,10 +511,13 @@ html, body {
 
 /* Rehearse Dock & 2D Stage */
 .jiwa-rehearse-dock {
+  --voice-active: var(--accent-primary);
+  --voice-active-fg: #FFFFFF;
   position: fixed;
   bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 12px;
@@ -494,6 +527,40 @@ html, body {
   align-items: center;
   gap: 12px;
   z-index: 30;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.jiwa-rehearse-dock[data-active-voice="soprano"] {
+  --voice-active: var(--v-soprano);
+  --voice-active-fg: #FFFFFF;
+}
+.jiwa-rehearse-dock[data-active-voice="alto"] {
+  --voice-active: var(--v-alto);
+  --voice-active-fg: #FFFFFF;
+}
+.jiwa-rehearse-dock[data-active-voice="tenor"] {
+  --voice-active: var(--v-tenor);
+  --voice-active-fg: #14151A;
+}
+:root[data-theme="lilac"] .jiwa-rehearse-dock[data-active-voice="tenor"] {
+  --voice-active-fg: #FFFFFF;
+}
+.jiwa-rehearse-dock[data-active-voice="bass"] {
+  --voice-active: var(--v-bass);
+  --voice-active-fg: #FFFFFF;
+}
+.jiwa-rehearse-dock[data-active-voice]:not([data-active-voice="all"]) {
+  border-color: var(--voice-active);
+  box-shadow: 0 8px 28px rgba(22, 23, 72, 0.16), 0 0 0 1px var(--voice-active);
+}
+.jiwa-voice-pill {
+  transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 140ms ease, color 140ms ease;
+}
+.jiwa-rehearse-dock .jiwa-voice-pill[aria-pressed="true"],
+.jiwa-rehearse-dock .jiwa-voice-pill.is-active {
+  background: var(--voice-active);
+  color: var(--voice-active-fg);
+  border-color: var(--voice-active);
+  transform: scale(1.04);
 }
 .jiwa-stage-2d {
   width: 140px;
@@ -502,6 +569,14 @@ html, body {
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   position: relative;
+  touch-action: none;
+  flex-shrink: 0;
+}
+.jiwa-stage-2d--mobile {
+  width: 100%;
+  max-width: 280px;
+  height: 140px;
+  margin: 0 auto;
   touch-action: none;
 }
 .jiwa-stage-node {
@@ -519,6 +594,70 @@ html, body {
   justify-content: center;
   cursor: grab;
   user-select: none;
+  transition: transform 140ms ease;
+}
+.jiwa-stage-node[data-voice-role="soprano"] { background: var(--v-soprano); color: #FFFFFF; }
+.jiwa-stage-node[data-voice-role="alto"] { background: var(--v-alto); color: #FFFFFF; }
+.jiwa-stage-node[data-voice-role="tenor"] { background: var(--v-tenor); color: #14151A; }
+:root[data-theme="lilac"] .jiwa-stage-node[data-voice-role="tenor"] { color: #FFFFFF; }
+.jiwa-stage-node[data-voice-role="bass"] { background: var(--v-bass); color: #FFFFFF; }
+
+.jiwa-loop-popover,
+.jiwa-mobile-stage-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 228px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+  padding: 10px 12px;
+  z-index: 34;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  outline: none;
+}
+.jiwa-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.jiwa-popover-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.jiwa-loop-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.jiwa-loop-popover-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.jiwa-loop-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.jiwa-loop-val {
+  min-width: 28px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.jiwa-popover-tap:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Modals (Cmd+K, ?) */
@@ -658,6 +797,86 @@ html, body {
   color: var(--lint-hairline);
 }
 
+/* Modeless Choral Share Sheet */
+.jiwa-share-sheet {
+  position: fixed;
+  top: calc(var(--header-height) + 8px);
+  right: 12px;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - var(--header-height) - 24px);
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 33;
+  outline: none;
+}
+.jiwa-share-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.jiwa-share-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.jiwa-share-full-btn {
+  width: 100%;
+  font-weight: 600;
+}
+.jiwa-share-parts,
+.jiwa-share-audio-parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.jiwa-share-part-btn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jiwa-share-last-link {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.jiwa-share-audio-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.jiwa-share-audio-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.jiwa-share-audio-status {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 /* Tablet & Mobile 390x844 Rehearsal Dock */
 @media (max-width: 1023px) {
   .jiwa-linter-rail { display: none; }
@@ -677,33 +896,66 @@ html, body {
   }
   .jiwa-bar-readout { display: none; }
   .jiwa-palette-btn { display: none; }
+  .jiwa-workspace {
+    padding-bottom: 180px;
+  }
   .jiwa-timbre-panel {
     left: 8px;
     right: 8px;
     width: auto;
     bottom: 108px;
   }
+  .jiwa-share-sheet {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+  }
   .jiwa-rehearse-dock {
     left: 8px;
     right: 8px;
     bottom: 8px;
     transform: none;
+    max-width: none;
     flex-wrap: wrap;
     justify-content: center;
     gap: 6px;
   }
+  .jiwa-rehearse-pills {
+    max-width: 100%;
+    justify-content: center;
+  }
+  .jiwa-mobile-stage-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
   .jiwa-rehearse-dock button,
-  .jiwa-mobile-tap {
+  .jiwa-mobile-tap,
+  .jiwa-popover-tap {
     min-width: 44px;
     min-height: 44px;
   }
-  .jiwa-stage-2d { display: none; }
+  .jiwa-loop-popover,
+  .jiwa-mobile-stage-popover {
+    left: 0;
+    right: 0;
+    transform: none;
+    max-width: 100%;
+  }
+  .jiwa-rehearse-dock > .jiwa-stage-2d { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .jiwa-hero-wave-bar,
   .jiwa-playhead--pulse-a,
-  .jiwa-playhead--pulse-b {
+  .jiwa-playhead--pulse-b,
+  .jiwa-rehearse-dock,
+  .jiwa-voice-pill,
+  .jiwa-stage-node,
+  .jiwa-loop-popover,
+  .jiwa-mobile-stage-popover,
+  .jiwa-share-sheet {
     animation: none !important;
     transition: none !important;
   }

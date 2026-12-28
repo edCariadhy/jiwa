@@ -123,11 +123,13 @@ export class ChromeHeaderView {
 
     // 4. Share
     const shareGroup = this.group("share");
-    this.shareBtn = this.btn("Share", "Copy rehearsal link", () => {
-      this.cb.dispatch({ type: "ShareRehearsalLink" });
-      this.cb.focusCanvas();
+    this.shareBtn = this.btn("Share", "Share rehearsal links", () => {
+      this.cb.dispatch({ type: "ToggleActivePopover", popover: "share-sheet" });
     });
     this.shareBtn.dataset.testid = "share-trigger";
+    this.shareBtn.setAttribute("aria-controls", "jiwa-share-sheet");
+    this.shareBtn.setAttribute("aria-expanded", "false");
+    this.shareBtn.setAttribute("aria-pressed", "false");
     shareGroup.appendChild(this.shareBtn);
 
     // 5. Cmd+K & Timbre Trigger
@@ -213,6 +215,11 @@ export class ChromeHeaderView {
     this.playBtn.setAttribute("aria-pressed", String(snap.transport === "Playing"));
 
     this.paletteBtn.hidden = isRehearse;
+
+    const shareOpen = snap.activePopover === "share-sheet";
+    this.shareBtn.setAttribute("aria-expanded", String(shareOpen));
+    this.shareBtn.setAttribute("aria-pressed", String(shareOpen));
+    this.shareBtn.classList.toggle("is-active", shareOpen);
 
     this.timbreBtn.hidden = snap.score === null;
     this.timbreBtn.setAttribute("aria-expanded", String(snap.timbrePanelOpen));

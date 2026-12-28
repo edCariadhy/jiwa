@@ -40,10 +40,12 @@ import { ImportErrorBannerView } from "./importErrorBannerView";
 import { ImportWarningBannerView } from "./importWarningBannerView";
 import { MiniDslStripView } from "./miniDslStripView";
 import { RehearseDockView } from "./rehearseDockView";
+import { ShareSheetView } from "./shareSheetView";
 import { SheetViewport } from "./sheetViewport";
 import { ShortcutModalView } from "./shortcutModalView";
 import { StudioMoodAdapter, type StudioMoodController } from "./studioMoodAdapter";
 import { TimbrePanelView } from "./timbrePanelView";
+import { buildRehearsalShareUrl } from "../domain/rehearsalState";
 
 export interface EditorConfig {
   readonly pageWidthPx?: number;
@@ -116,6 +118,7 @@ export class EditorShell {
   private dslStrip!: MiniDslStripView;
   private rehearseDock!: RehearseDockView;
   private timbrePanel!: TimbrePanelView;
+  private shareSheet!: ShareSheetView;
   private palette!: CommandPaletteView;
   private shortcutModal!: ShortcutModalView;
   private ui!: UiInteractionPort;
@@ -172,6 +175,7 @@ export class EditorShell {
       onUnlockAudio: () => this.deps.pbCtrl.unlock(),
     });
     this.timbrePanel = new TimbrePanelView({ dispatch });
+    this.shareSheet = new ShareSheetView({ dispatch });
     this.palette = new CommandPaletteView(dispatch);
     this.shortcutModal = new ShortcutModalView(dispatch);
 
@@ -194,6 +198,7 @@ export class EditorShell {
       this.dslStrip.root,
       this.rehearseDock.root,
       this.timbrePanel.root,
+      this.shareSheet.root,
       this.palette.root,
       this.shortcutModal.root,
     );
@@ -356,6 +361,16 @@ export class EditorShell {
         return;
       }
     }
+    if (
+      ev.key === "Escape" &&
+      snap.focusScope === "Canvas" &&
+      !snap.shortcutModalOpen &&
+      snap.activePopover !== "none"
+    ) {
+      ev.preventDefault();
+      this.dispatch({ type: "CloseActivePopover" });
+      return;
+    }
     const intent = KeyIntentPolicy.resolve(
       {
         key: ev.key,
@@ -471,8 +486,19 @@ export class EditorShell {
           this.recordCoreCall();
           const enc = this.deps.coreInterop.encodeRehearsalLink(eff.params);
           if (enc.ok) {
-            void this.deps.files.copyToClipboard(enc.hash);
-            this.header.announce("Rehearsal link copied.", "polite");
+            const baseOriginPath =
+              typeof window !== "undefined" && window.location.origin && window.location.origin !== "null"
+                ? `${window.location.origin}${window.location.pathname}`
+                : "";
+            const url = buildRehearsalShareUrl(baseOriginPath, enc.hash, this.studioMood.current());
+            const label = eff.label ?? "Rehearsal link";
+            this.dispatch({ type: "RecordShareLink", url, label });
+            try {
+              void Promise.resolve(this.deps.files.copyToClipboard(url)).catch(() => false);
+            } catch {
+              // Clipboard failure must never block synchronous readout or emit unhandled rejections.
+            }
+            this.header.announce(`${label} copied.`, "polite");
           } else if (enc.error.code === "ErrPayloadTooLarge") {
             this.deps.files.downloadTextFile("score.jiwa.json", this.deps.corePersist.exportJson(), "application/json");
             this.header.announce("Score too large for URL; downloaded .jiwa.json instead.", "polite");
@@ -695,6 +721,7 @@ export class EditorShell {
     this.dslStrip.render(snap);
     this.rehearseDock.render(snap);
     this.timbrePanel.render(snap);
+    this.shareSheet.render(snap);
     this.palette.render(snap);
     this.shortcutModal.render(snap);
   }
