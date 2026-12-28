@@ -589,7 +589,16 @@ try {
       await page.locator(".jiwa-sheet").focus();
       await page.keyboard.press("Space");
       await page.locator(".jiwa-active-bar-glow").first().waitFor({ state: "visible", timeout: 5_000 });
-      await page.locator(".jiwa-playhead").first().waitFor({ state: "visible", timeout: 5_000 });
+      await page.waitForFunction(() => {
+        const el = document.querySelector(".jiwa-playhead");
+        if (!el) return false;
+        const vis = el.getAttribute("visibility") ?? getComputedStyle(el).visibility;
+        if (vis !== "visible") return false;
+        const y1 = Number(el.getAttribute("y1") ?? 0);
+        const y2 = Number(el.getAttribute("y2") ?? 0);
+        const rect = el.getBoundingClientRect();
+        return Math.abs(y2 - y1) > 0 || rect.height > 0;
+      }, { timeout: 5_000 });
       // Wait up to 4.5s for 1-bar loop at 96 BPM (~2.5s) to wrap once
       let repHit = false;
       for (let i = 0; i < 25; i++) {
@@ -712,6 +721,7 @@ try {
 
       async function downloadWav(testId) {
         const dlPromise = page.waitForEvent("download", { timeout: 25_000 });
+        dlPromise.catch(() => null);
         await page.getByTestId(testId).click({ timeout: 4_000 });
         const dl = await dlPromise;
         const fp = await dl.path();
