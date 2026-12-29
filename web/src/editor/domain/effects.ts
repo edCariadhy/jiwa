@@ -10,6 +10,7 @@ import type {
   PartTimbrePlan,
   PlayheadFrame,
   RehearsalLinkParams,
+  SetRulePackRequest,
   StagePosition,
   TempoTrainerConfig,
 } from "../../contracts";
@@ -50,5 +51,6 @@ export type EditorEffect =
   | { readonly type: "FocusScopeElement"; readonly scope: Exclude<FocusScope, "Canvas">; readonly stripMode?: "note" | "lyric" }
   | { readonly type: "ScrollEventIntoView"; readonly eventId: string }
   | { readonly type: "TriggerOverflowFlash"; readonly durationMs: number }
+  | { readonly type: "ApplyRulePack"; readonly request: SetRulePackRequest }
   | { readonly type: "AnnouncePolite"; readonly message: string }
   | { readonly type: "AnnounceAssertive"; readonly message: string };

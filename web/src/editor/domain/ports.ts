@@ -19,7 +19,10 @@ import type {
   RehearsalLinkEncodeResult,
   RehearsalLinkParams,
   RenderedScore,
+  RulePackSummary,
   ScoreDTO,
+  SetRulePackRequest,
+  SetRulePackResult,
   StagePosition,
   TempoTrainerConfig,
   TransportState,
@@ -116,6 +119,12 @@ export interface PlaybackAuditionPort {
 export type TimbreStoragePort = {
   loadCustomTimbres(): readonly CustomTimbrePreset[];
   saveCustomTimbres(presets: readonly CustomTimbrePreset[]): void;
+};
+
+/** Ensemble rule-pack catalog & switching port (type alias preserves 15 export interfaces in ports.ts) */
+export type RulePackPort = {
+  listRulePacks(): readonly RulePackSummary[];
+  setRulePack(req: SetRulePackRequest): SetRulePackResult;
 };
 
 /** 11. Playback observer subscription slice (4 methods) */

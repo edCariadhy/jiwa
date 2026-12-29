@@ -657,4 +657,89 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(shareBtn.getAttribute("aria-pressed")).toBe("false");
     expect(shareBtn.classList.contains("is-active")).toBe(false);
   });
+
+  it("F-AC9-DOM/F-AC9-FOCUS/F-AC9-REHEARSE: renders persistent rule-pack controls, preserves textarea focus across hover/ticks, dispatches JumpToDiagnostic, and clears to 0 children in Rehearse", () => {
+    const dispatch = vi.fn();
+    const rail = new ChoralLinterRailView({ dispatch });
+    document.body.appendChild(rail.root);
+
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({
+      type: "BootSucceeded",
+      score: makeScore(),
+      history: HIST,
+      diagnostics: [
+        {
+          id: "d1",
+          code: "TESSITURA_HIGH",
+          severity: "warning",
+          message: "Too high",
+          eventIds: ["e_s1"],
+          partIds: ["p_s"],
+          measureId: "m1",
+          rulePackId: "choral",
+        },
+      ],
+    });
+    rail.render(session.snapshot());
+
+    const select = rail.root.querySelector('[data-testid="rule-pack-select"]') as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      "choral",
+      "strings",
+      "keyboard",
+      "none",
+      "custom",
+    ]);
+    expect(select.value).toBe("choral");
+
+    const itemBtn = rail.root.querySelector('[data-testid="linter-item"]') as HTMLButtonElement;
+    expect(itemBtn.tagName).toBe("BUTTON");
+    expect(itemBtn.dataset.lintCode).toBe("TESSITURA_HIGH");
+    expect(itemBtn.dataset.eventId).toBe("e_s1");
+    itemBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "JumpToDiagnostic", eventId: "e_s1" });
+
+    // Open custom drawer and verify textarea focus + value survive hover & playhead ticks
+    session.applyAction({ type: "OpenCustomRulePackDrawer" });
+    session.applyAction({ type: "UpdateCustomRulePackDraft", draft: '{"id":"custom-1","ranges":{}}' });
+    rail.render(session.snapshot());
+
+    const drawer = rail.root.querySelector('[data-testid="rule-pack-custom-drawer"]') as HTMLElement;
+    const textarea = rail.root.querySelector('[data-testid="rule-pack-custom-json"]') as HTMLTextAreaElement;
+    expect(drawer.hidden).toBe(false);
+    textarea.focus();
+    expect(document.activeElement).toBe(textarea);
+
+    session.applyAction({ type: "PointerHoverEvent", eventId: "e_s1" });
+    rail.render(session.snapshot());
+    session.applyAction({
+      type: "PlayheadTick",
+      frame: {
+        timeSec: 0.25,
+        effectiveRateBps: 10000,
+        activeMeasureId: "m1",
+        activeEventIdsByStaff: { s_s: "e_s1" },
+        progressInMeasure: 0.25,
+        activeEventId: "e_s1",
+        progressInEvent: 0.25,
+      },
+    });
+    rail.render(session.snapshot());
+    expect(document.activeElement).toBe(textarea);
+    expect(textarea.value).toBe('{"id":"custom-1","ranges":{}}');
+
+    // Rehearse posture removes all child nodes
+    session.applyAction({ type: "TogglePosture" });
+    rail.render(session.snapshot());
+    expect(rail.root.hidden).toBe(true);
+    expect(rail.root.children.length).toBe(0);
+
+    // Returning to Arrange re-mounts controls cleanly
+    session.applyAction({ type: "TogglePosture" });
+    rail.render(session.snapshot());
+    expect(rail.root.hidden).toBe(false);
+    expect(rail.root.querySelector('[data-testid="rule-pack-select"]')).not.toBeNull();
+    rail.root.remove();
+  });
 });

@@ -60,6 +60,9 @@ export type {
   LintCode,
   LintDiagnostic,
   LintSeverity,
+  RulePackSummary,
+  SetRulePackRequest,
+  SetRulePackResult,
 } from "./lint";
 
 export type {

@@ -10,8 +10,11 @@ import type {
   RehearsalLinkDecodeResult,
   RehearsalLinkEncodeResult,
   RehearsalLinkParams,
+  RulePackSummary,
   ScoreCorePort,
   ScoreDTO,
+  SetRulePackRequest,
+  SetRulePackResult,
 } from "../contracts";
 import { ImmutableDeltaScoreCache } from "./deltaCache";
 import type {
@@ -91,6 +94,16 @@ export class WasmScoreCoreClient implements ScoreCorePort {
   public lint(): readonly LintDiagnostic[] {
     const raw = this.requireBridge().call("lint");
     return JSON.parse(raw) as readonly LintDiagnostic[];
+  }
+
+  public listRulePacks(): readonly RulePackSummary[] {
+    const raw = this.requireBridge().call("listRulePacks");
+    return JSON.parse(raw) as readonly RulePackSummary[];
+  }
+
+  public setRulePack(req: SetRulePackRequest): SetRulePackResult {
+    const raw = this.requireBridge().call("setRulePack", JSON.stringify(req));
+    return JSON.parse(raw) as SetRulePackResult;
   }
 
   public compilePlayback(options?: { readonly humanize?: boolean }): PlaybackPlan {

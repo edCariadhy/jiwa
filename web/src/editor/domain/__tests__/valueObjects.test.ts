@@ -29,8 +29,10 @@ import type {
   ScoreInteropPort,
   ScorePersistencePort,
   ScoreQueryPort,
+  RulePackPort,
 } from "../ports";
 import { CHORAL_ARC_DEFAULTS, RehearsalState } from "../rehearsalState";
+import { CanInteractWithLinterRailSpec, RulePackCatalogVO, RulePackPolicy } from "../rulePackPolicy";
 import { Selection2D } from "../selection2d";
 import { ShadowRhythmPolicy } from "../shadowRhythm";
 import {
@@ -443,7 +445,8 @@ describe("editor-ui pure multistaff value objects & specifications", () => {
       const _pbc: PlaybackControlPort = playback;
       const _pbp: PlaybackPlanPort = playback;
       const _pbr: PlaybackRehearsePort = playback;
-      return [_cmd, _qry, _per, _int, _eng, _pbc, _pbp, _pbr];
+      const _rpk: RulePackPort = core;
+      return [_cmd, _qry, _per, _int, _eng, _pbc, _pbp, _pbr, _rpk];
     };
     expect(typeof _checkPorts).toBe("function");
 
@@ -604,5 +607,80 @@ describe("editor-ui pure multistaff value objects & specifications", () => {
     const stems = ShadowRhythmPolicy.projectBarStems(graceScore, altoBeat1, null);
     expect(stems).toHaveLength(3);
     expect(stems.every((s) => s.duration.num > 0)).toBe(true);
+  });
+
+  it("validates RulePackCatalogVO, CanInteractWithLinterRailSpec, and RulePackPolicy transitions", () => {
+    const score = makeSatbScore();
+    const fallback = RulePackCatalogVO.fromPacks([]);
+    expect(fallback.packs().map((p) => p.id)).toEqual(["choral", "strings", "keyboard", "none"]);
+    expect(fallback.defaultActive().id).toBe("choral");
+
+    const customActive = { id: "my-pack", name: "My Pack", builtIn: false };
+    expect(fallback.resolveActive(customActive)).toEqual(customActive);
+
+    const spec = new CanInteractWithLinterRailSpec();
+    expect(spec.isSatisfiedBy({ posture: "arrange", score })).toBe(true);
+    expect(spec.isSatisfiedBy({ posture: "rehearse", score })).toBe(false);
+    expect(spec.isSatisfiedBy({ posture: "arrange", score: null })).toBe(false);
+
+    const baseSnap = {
+      posture: "arrange" as const,
+      substate: "NoteEntry" as const,
+      score,
+      cursor: CursorPosition.startOfScore(score),
+      selection: null,
+      chordStack: null,
+      chordInputMode: false,
+      diagnostics: [],
+      ...RulePackPolicy.initialSnapshotFields(),
+    } as unknown as Parameters<typeof RulePackPolicy.applyAction>[1];
+
+    const openRes = RulePackPolicy.applyAction({ type: "OpenCustomRulePackDrawer" }, baseSnap);
+    expect(openRes.state.rulePackCustomOpen).toBe(true);
+
+    const draftRes = RulePackPolicy.applyAction(
+      { type: "UpdateCustomRulePackDraft", draft: '{"id":"","ranges":{}}' },
+      openRes.state,
+    );
+    expect(draftRes.state.rulePackCustomDraft).toBe('{"id":"","ranges":{}}');
+
+    const failRes = RulePackPolicy.applyAction(
+      { type: "RulePackFailed", error: { code: "ErrInvalidTarget", message: "empty id" } },
+      draftRes.state,
+    );
+    expect(failRes.state.activeRulePack.id).toBe("choral");
+    expect(failRes.state.rulePackCustomOpen).toBe(true);
+    expect(failRes.state.rulePackCustomDraft).toBe('{"id":"","ranges":{}}');
+    expect(failRes.state.rulePackError).toBe("empty id");
+
+    const appliedRes = RulePackPolicy.applyAction(
+      {
+        type: "RulePackApplied",
+        activePack: customActive,
+        diagnostics: [
+          {
+            id: "d1",
+            code: "TESSITURA_HIGH",
+            severity: "warning",
+            message: "high",
+            eventIds: ["e_s1"],
+            partIds: ["p_s"],
+            measureId: "m1",
+            rulePackId: "my-pack",
+          },
+        ],
+      },
+      failRes.state,
+    );
+    expect(appliedRes.state.activeRulePack.id).toBe("my-pack");
+    expect(appliedRes.state.rulePackCustomOpen).toBe(false);
+    expect(appliedRes.state.rulePackError).toBeNull();
+    expect(appliedRes.effects.map((e) => e.type)).toEqual(["RenderOverlay", "AnnouncePolite"]);
+    expect(appliedRes.effects.some((e) => e.type === "CoalescedRenderScore")).toBe(false);
+
+    const jumpRes = RulePackPolicy.applyAction({ type: "JumpToDiagnostic", eventId: "e_s1" }, appliedRes.state);
+    expect(jumpRes.state.substate).toBe("Navigate");
+    expect(jumpRes.state.selection?.primaryEventId).toBe("e_s1");
+    expect(jumpRes.effects.map((e) => e.type)).toEqual(["RenderOverlay", "ScrollEventIntoView", "FocusCanvas"]);
   });
 });

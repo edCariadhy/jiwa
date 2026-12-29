@@ -55,6 +55,7 @@ async function bootstrap(): Promise<void> {
     coreQuery: core,
     corePersist: core,
     coreInterop: core,
+    coreRulePacks: core,
     engraver,
     pbCtrl: playback,
     pbPlan: playback,

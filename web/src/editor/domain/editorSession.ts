@@ -12,6 +12,7 @@ import { GraceTupletPolicy } from "./graceTupletPolicy";
 import { RepeatVoltaPolicy } from "./repeatVoltaPolicy";
 import { RehearsalPolicy } from "./rehearsalPolicy";
 import { RehearsalState } from "./rehearsalState";
+import { RulePackPolicy } from "./rulePackPolicy";
 import { Selection2D } from "./selection2d";
 import { ShadowRhythmPolicy } from "./shadowRhythm";
 import { TimbrePolicy } from "./timbrePolicy";
@@ -52,6 +53,7 @@ export class EditorSessionFactory {
       hoveredEventId: null, lastEnteredEventId: null, activePlayheadFrame: null, pausedSec: 0,
       overflowActive: false, errorBanner: null, dslError: null, warnings: [],
       timbrePanelOpen: false, timbreTargetPartId: null, storedCustomTimbres: [], hydratedCustomTimbreIds: [],
+      ...RulePackPolicy.initialSnapshotFields(),
     }, config.overflowFlashMs ?? 600);
   }
 }
@@ -116,6 +118,10 @@ export class EditorSession {
       case "SetPartTimbrePreset": case "UpdatePartTimbreShape": case "ResetPartTimbre": case "SaveCustomTimbre": case "DeleteCustomTimbre": {
         const res = TimbrePolicy.applyAction(action, next);
         return this.commit(res.state.timbrePanelOpen && res.state.activePopover !== "none" ? { ...res.state, activePopover: "none" } : res.state, res.effects);
+      }
+      case "HydrateRulePacks": case "SelectRulePack": case "OpenCustomRulePackDrawer": case "UpdateCustomRulePackDraft":
+      case "ApplyCustomRulePackJson": case "CancelCustomRulePack": case "RulePackApplied": case "RulePackFailed": case "JumpToDiagnostic": {
+        const res = RulePackPolicy.applyAction(action, next); return this.commit(res.state, res.effects);
       }
       default: return this.handleArrangeAction(action, next, effects);
     }

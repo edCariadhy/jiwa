@@ -506,12 +506,85 @@ html, body {
   overflow-y: auto;
   font-size: 12px;
 }
+.jiwa-linter-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.jiwa-linter-heading {
+  font-weight: 600;
+}
+.jiwa-rule-pack-select {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.jiwa-rule-pack-edit-btn {
+  align-self: flex-start;
+}
+.jiwa-rule-pack-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-canvas);
+}
+.jiwa-rule-pack-json {
+  width: 100%;
+  resize: vertical;
+  padding: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.jiwa-rule-pack-actions {
+  display: flex;
+  gap: 6px;
+}
+.jiwa-rule-pack-actions .jiwa-btn {
+  flex: 1;
+}
+.jiwa-rule-pack-error {
+  color: var(--lint-hairline);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  word-break: break-word;
+}
 .jiwa-linter-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
   padding: 6px 8px;
   border-radius: 6px;
   background: var(--lint-amber-bg);
   border: 1px solid var(--lint-amber);
   margin-bottom: 6px;
+}
+.jiwa-linter-item:hover {
+  border-color: var(--accent-primary);
+}
+.jiwa-linter-item:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 1px;
+}
+.jiwa-linter-item.is-selected {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 1px var(--accent-primary);
 }
 
 /* Rehearse Dock & 2D Stage */

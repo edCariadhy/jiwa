@@ -22,6 +22,7 @@ import type {
   PlaybackObserverPort,
   PlaybackPlanPort,
   PlaybackRehearsePort,
+  RulePackPort,
   ScoreEngraverPort,
   ScoreInteropPort,
   ScorePersistencePort,
@@ -77,6 +78,7 @@ export interface EditorShellDeps {
   readonly coreQuery: ScoreQueryPort;
   readonly corePersist: ScorePersistencePort;
   readonly coreInterop: ScoreInteropPort;
+  readonly coreRulePacks?: RulePackPort;
   readonly engraver: ScoreEngraverPort;
   readonly pbCtrl: PlaybackControlPort;
   readonly pbPlan: PlaybackPlanPort;
@@ -176,7 +178,7 @@ export class EditorShell {
     this.warningBanner = new ImportWarningBannerView(dispatch);
     this.tokenView = new OnCanvasTokenView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
     this.emptyView = new EmptyPresetView(dispatch, this.createHeroAuditionController());
-    this.linterRail = new ChoralLinterRailView();
+    this.linterRail = new ChoralLinterRailView({ dispatch });
     this.microHud = new CursorMicroHudView();
     this.dslStrip = new MiniDslStripView({ dispatch });
     this.rehearseDock = new RehearseDockView({
@@ -249,6 +251,13 @@ export class EditorShell {
     );
 
     await Promise.all([this.deps.coreLife.init(), this.deps.engraver.init()]);
+
+    if (this.deps.coreRulePacks) {
+      this.dispatch({
+        type: "HydrateRulePacks",
+        packs: this.deps.coreRulePacks.listRulePacks(),
+      });
+    }
 
     if (this.deps.timbreStorage) {
       this.dispatch({
@@ -613,6 +622,26 @@ export class EditorShell {
           if (this.overflowTimer !== null) clearTimeout(this.overflowTimer);
           this.overflowTimer = setTimeout(() => this.dispatch({ type: "DismissError" }), eff.durationMs);
           break;
+        case "ApplyRulePack": {
+          if (!this.deps.coreRulePacks) break;
+          this.recordCoreCall();
+          const res = this.deps.coreRulePacks.setRulePack(eff.request);
+          if (res.ok) {
+            this.dispatch({
+              type: "RulePackApplied",
+              activePack: res.activePack,
+              diagnostics: res.diagnostics,
+            });
+          } else {
+            this.dispatch({
+              type: "RulePackFailed",
+              error: res.error,
+              activePack: res.activePack,
+              diagnostics: res.diagnostics,
+            });
+          }
+          break;
+        }
         case "AnnouncePolite":
           this.header.announce(eff.message, "polite");
           break;

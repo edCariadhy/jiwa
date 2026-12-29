@@ -23,6 +23,7 @@ function createShell(
     coreQuery: core,
     corePersist: core,
     coreInterop: core,
+    coreRulePacks: core,
     engraver,
     pbCtrl: playback,
     pbPlan: playback,
@@ -444,5 +445,76 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(hiddenSlot.hidden).toBe(true);
     expect(hiddenSlot.querySelectorAll("button")).toHaveLength(0);
     bare.shell.dispose();
+  });
+
+  it("F-AC8-HYDRATE..JUMP: hydrates rule packs, switches without re-engraving, fails closed on invalid JSON, and jumps to diagnostics", async () => {
+    const root = document.createElement("div");
+    const { shell, core, engraver, ui } = createShell({ initialPreset: "satb-choir" });
+    const focusSpy = vi.spyOn(ui, "focusCanvas");
+
+    core.diagnosticsByPack = {
+      strings: [
+        {
+          id: "d_str",
+          code: "TESSITURA_LOW",
+          severity: "warning",
+          message: "Low for violin",
+          eventIds: ["e_s1"],
+          partIds: ["p_s"],
+          measureId: "m1",
+          rulePackId: "strings",
+        },
+      ],
+      none: [],
+    };
+
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    // F-AC8-HYDRATE
+    expect(core.listRulePacksCallCount).toBe(1);
+    expect(shell.snapshot().availableRulePacks.map((p) => p.id)).toEqual([
+      "choral",
+      "strings",
+      "keyboard",
+      "none",
+    ]);
+    expect(shell.snapshot().activeRulePack.id).toBe("choral");
+
+    // F-AC8-SWITCH: 0 additional engraver renders
+    const rendersBefore = engraver.renderCount;
+    shell.dispatch({ type: "SelectRulePack", packId: "strings" });
+    shell.flushPendingRender();
+    expect(shell.snapshot().activeRulePack.id).toBe("strings");
+    expect(shell.snapshot().diagnostics).toHaveLength(1);
+    expect(engraver.renderCount).toBe(rendersBefore);
+
+    // F-AC8-JUMP: clicking linter-item selects event & focuses canvas
+    const itemBtn = root.querySelector('[data-testid="linter-item"]') as HTMLButtonElement;
+    expect(itemBtn).not.toBeNull();
+    focusSpy.mockClear();
+    itemBtn.click();
+    expect(shell.snapshot().selection?.primaryEventId).toBe("e_s1");
+    const selectedItemBtn = root.querySelector('[data-testid="linter-item"]') as HTMLButtonElement;
+    expect(selectedItemBtn.classList.contains("is-selected")).toBe(true);
+    expect(focusSpy).toHaveBeenCalled();
+
+    // Switch to none clears diagnostics with 0 re-renders
+    shell.dispatch({ type: "SelectRulePack", packId: "none" });
+    expect(shell.snapshot().activeRulePack.id).toBe("none");
+    expect(shell.snapshot().diagnostics).toHaveLength(0);
+    expect(engraver.renderCount).toBe(rendersBefore);
+
+    // F-AC8-FAIL: invalid custom JSON preserves draft, keeps drawer open, and leaves active pack unchanged
+    shell.dispatch({ type: "OpenCustomRulePackDrawer" });
+    shell.dispatch({ type: "ApplyCustomRulePackJson", draft: '{"id":"","ranges":{}}' });
+    expect(shell.snapshot().activeRulePack.id).toBe("none");
+    expect(shell.snapshot().rulePackCustomOpen).toBe(true);
+    expect(shell.snapshot().rulePackCustomDraft).toBe('{"id":"","ranges":{}}');
+    expect(shell.snapshot().rulePackError).toContain("rule pack id length");
+    const errEl = root.querySelector('[data-testid="rule-pack-error"]') as HTMLElement;
+    expect(errEl.hidden).toBe(false);
+
+    shell.dispose();
   });
 });
