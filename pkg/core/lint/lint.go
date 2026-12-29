@@ -1,4 +1,4 @@
-// Package lint provides a zero-float, pure-Go choral voice-leading and tessitura linter.
+// Package lint provides a zero-float, pure-Go ensemble rule-pack linter.
 package lint
 
 import (
@@ -11,7 +11,7 @@ import (
 	"github.com/jiwa/jiwa/pkg/core/score"
 )
 
-// LintCode enumerates deterministic choral diagnostic identifiers.
+// LintCode enumerates deterministic lint diagnostic identifiers.
 type LintCode string
 
 const (
@@ -33,21 +33,19 @@ const (
 
 // Diagnostic is an immutable lint finding anchored to stable AST eventIds.
 type Diagnostic struct {
-	ID        string       `json:"id"`
-	Code      LintCode     `json:"code"`
-	Severity  LintSeverity `json:"severity"`
-	Message   string       `json:"message"`
-	EventIDs  []string     `json:"eventIds"`
-	PartIDs   []string     `json:"partIds"`
-	MeasureID string       `json:"measureId"`
-	mIdx      int
-	startBeat measure.Fraction
+	ID         string       `json:"id"`
+	Code       LintCode     `json:"code"`
+	Severity   LintSeverity `json:"severity"`
+	Message    string       `json:"message"`
+	EventIDs   []string     `json:"eventIds"`
+	PartIDs    []string     `json:"partIds"`
+	MeasureID  string       `json:"measureId"`
+	RulePackID string       `json:"rulePackId,omitempty"`
+	mIdx       int
+	startBeat  measure.Fraction
 }
 
-// Key returns the deterministic deduplication key for this diagnostic.
 func (d Diagnostic) Key() string { return d.ID }
-
-// Validate checks that the diagnostic carries a code, severity, and anchor eventIds.
 func (d Diagnostic) Validate() error {
 	if d.Code == "" || d.Severity == "" || len(d.EventIDs) == 0 {
 		return score.NewDomainError(score.ErrInvalidScore, "invalid lint diagnostic")
@@ -55,90 +53,143 @@ func (d Diagnostic) Validate() error {
 	return nil
 }
 
-// Linter defines the 1-method pure choral lint port (<= 4 methods).
+// Linter defines the 1-method pure lint port (<= 4 methods).
 type Linter interface {
 	Analyze(s *score.Score) []Diagnostic
 }
 
-// ChoralLinter implements Linter for sounding SATB vocal parts.
+// ChoralLinter implements Linter using the built-in immutable choral SATB rule pack.
 type ChoralLinter struct{}
 
-type tessituraBounds struct {
-	minMIDI int
-	maxMIDI int
-	strain  int
-}
-
-var satbTessitura = map[score.PartRole]tessituraBounds{
-	score.RoleSoprano: {minMIDI: 60, maxMIDI: 79, strain: 79},
-	score.RoleAlto:    {minMIDI: 55, maxMIDI: 74, strain: -1},
-	score.RoleTenor:   {minMIDI: 48, maxMIDI: 67, strain: 67},
-	score.RoleBass:    {minMIDI: 41, maxMIDI: 62, strain: -1},
+func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
+	return AnalyzeWithPack(s, builtinChoralPack)
 }
 
 type eventMIDIKey struct {
 	eventID string
 	midi    int
 }
-
-type vocalSpan struct {
-	partID       string
-	role         score.PartRole
-	headEventID  string
-	measureID    string
-	measureIdx   int
-	midi         int
-	startBeat    measure.Fraction
-	endBeat      measure.Fraction
-	durationBeat measure.Fraction
+type rangeDedupKey struct {
+	code    LintCode
+	eventID string
 }
-
+type rangeCandidate struct {
+	partID, measureID string
+	role              score.PartRole
+	mIdx, midi        int
+	startBeat, dur    measure.Fraction
+	code              LintCode
+	severity          LintSeverity
+	rule              PartRangeRule
+}
+type partScanCtx struct {
+	partID string
+	role   score.PartRole
+	shift  int
+	rule   PartRangeRule
+}
 type voiceLeadSpan struct {
-	partID      string
-	headEventID string
-	measureID   string
-	measureIdx  int
-	topMIDI     int
-	bottomMIDI  int
-	startBeat   measure.Fraction
-	endBeat     measure.Fraction
+	partID, headEventID, measureID  string
+	measureIdx, topMIDI, bottomMIDI int
+	startBeat, endBeat              measure.Fraction
+}
+type voiceLeadTrack struct {
+	partID                   string
+	role                     score.PartRole
+	roleRank, partIdx, staff int
+	spans                    []voiceLeadSpan
+}
+type lintContext struct {
+	score            *score.Score
+	pack             RulePack
+	barStarts        []measure.Fraction
+	durByID          map[string]measure.Fraction
+	tieNext, tiePrev map[eventMIDIKey]string
+}
+type parallelCtx struct {
+	grid   []measure.Fraction
+	cfg    VoiceLeadingConfig
+	packID string
+	seen   map[string]bool
+}
+type diagSpec struct {
+	code, packID, measureID, msg string
+	sev                          LintSeverity
+	eventIDs, partIDs            []string
+	mIdx                         int
+	beat                         measure.Fraction
 }
 
-// Analyze inspects sounding SATB vocal parts in s and emits deterministic diagnostics (< 1ms SLA).
-func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
-	if s == nil || len(s.MeasureMap) == 0 {
+// AnalyzeWithPack evaluates s against pack without mutating either input.
+// Returns a non-nil slice sorted deterministically by (measureIndex, startBeat, code, id).
+func AnalyzeWithPack(s *score.Score, pack RulePack) []Diagnostic {
+	if s == nil || len(s.MeasureMap) == 0 || pack.IsDisabled() {
 		return []Diagnostic{}
 	}
+	barStarts := buildBarStarts(s)
+	evByID, durByID := indexRelevantEvents(s, pack)
+	tieNext, tiePrev := buildTieIndex(s.Spans, evByID)
+	ctx := lintContext{score: s, pack: pack, barStarts: barStarts, durByID: durByID, tieNext: tieNext, tiePrev: tiePrev}
 
-	barCount := len(s.MeasureMap)
-	barStarts := make([]measure.Fraction, barCount)
+	var diags []Diagnostic
+	if len(pack.Ranges) > 0 {
+		diags = collectRangeDiagnostics(&ctx)
+	}
+	if pack.VoiceLeading.HasChecks() && len(pack.VoiceLeading.RoleOrder) > 0 {
+		diags = append(diags, collectVoiceLeadingDiagnostics(s, pack, barStarts)...)
+	}
+	sortDiagnostics(diags)
+	if len(diags) == 0 {
+		return []Diagnostic{}
+	}
+	return diags
+}
+
+func buildBarStarts(s *score.Score) []measure.Fraction {
+	barStarts := make([]measure.Fraction, len(s.MeasureMap))
 	cur := measure.Fraction{Num: 0, Den: 1}
-	for i := 0; i < barCount; i++ {
+	for i := range s.MeasureMap {
 		barStarts[i] = cur
 		cur, _ = cur.Add(s.EffectiveCapacity(i))
 	}
+	return barStarts
+}
 
-	// Build event and duration lookup across vocal parts for tie resolution & coalescing.
+func isPartRelevant(role score.PartRole, pack RulePack) bool {
+	if _, ok := pack.Ranges[role]; ok {
+		return true
+	}
+	if !pack.VoiceLeading.HasChecks() {
+		return false
+	}
+	_, ok := pack.VoiceLeading.RoleRank(role)
+	return ok
+}
+
+func indexRelevantEvents(s *score.Score, pack RulePack) (map[string]note.Event, map[string]measure.Fraction) {
 	evByID := make(map[string]note.Event)
 	durByID := make(map[string]measure.Fraction)
 	for _, p := range s.Parts {
-		if !p.IsVocal() || len(p.Staves) == 0 {
+		if !isPartRelevant(p.Role, pack) {
 			continue
 		}
-		for _, m := range p.Staves[0].Measures {
-			if len(m.Voices) == 0 {
-				continue
-			}
-			for _, ev := range m.Voices[0].Events {
-				evByID[ev.EventID] = ev
-				durByID[ev.EventID] = ev.Duration
+		for _, st := range p.Staves {
+			for _, m := range st.Measures {
+				for _, v := range m.Voices {
+					for _, ev := range v.Events {
+						evByID[ev.EventID] = ev
+						durByID[ev.EventID] = ev.Duration
+					}
+				}
 			}
 		}
 	}
+	return evByID, durByID
+}
 
-	tieNext := make(map[eventMIDIKey]string)
-	tiePrev := make(map[eventMIDIKey]string)
-	for _, sp := range s.Spans {
+func buildTieIndex(spans []score.Span, evByID map[string]note.Event) (map[eventMIDIKey]string, map[eventMIDIKey]string) {
+	tieNext, tiePrev := make(map[eventMIDIKey]string), make(map[eventMIDIKey]string)
+	for _, sp := range spans {
 		if sp.Kind != score.SpanTie {
 			continue
 		}
@@ -147,204 +198,241 @@ func (ChoralLinter) Analyze(s *score.Score) []Diagnostic {
 		if !okS || !okE {
 			continue
 		}
-		midi, err := sp.ResolveTieMIDI(startEv, endEv)
-		if err != nil {
-			continue
+		if midi, err := sp.ResolveTieMIDI(startEv, endEv); err == nil {
+			tieNext[eventMIDIKey{startEv.EventID, midi}] = endEv.EventID
+			tiePrev[eventMIDIKey{endEv.EventID, midi}] = startEv.EventID
 		}
-		tieNext[eventMIDIKey{eventID: startEv.EventID, midi: midi}] = endEv.EventID
-		tiePrev[eventMIDIKey{eventID: endEv.EventID, midi: midi}] = startEv.EventID
 	}
+	return tieNext, tiePrev
+}
 
-	spansByRole := make(map[score.PartRole][]vocalSpan)
-	leadByRole := make(map[score.PartRole][]voiceLeadSpan)
-	for _, p := range s.Parts {
-		if !p.IsVocal() || len(p.Staves) == 0 {
+func collectRangeDiagnostics(ctx *lintContext) []Diagnostic {
+	bestByKey := make(map[rangeDedupKey]rangeCandidate)
+	for _, p := range ctx.score.Parts {
+		rule, ok := ctx.pack.RangeFor(p.Role)
+		if !ok {
 			continue
 		}
-		partShift := p.Transpose.Semitones()
-		for mIdx, m := range p.Staves[0].Measures {
-			if len(m.Voices) == 0 {
-				continue
-			}
-			pos := barStarts[mIdx]
-			for _, ev := range m.Voices[0].Events {
+		ps := partScanCtx{partID: string(p.PartID), role: p.Role, shift: p.Transpose.Semitones(), rule: rule}
+		for _, st := range p.Staves {
+			scanStaffRanges(ps, st, ctx, bestByKey)
+		}
+	}
+	diags := make([]Diagnostic, 0, len(bestByKey))
+	for key, cand := range bestByKey {
+		diags = append(diags, formatRangeDiagnostic(key.eventID, cand, ctx.pack.ID))
+	}
+	return diags
+}
+
+func scanStaffRanges(ps partScanCtx, st score.Staff, ctx *lintContext, best map[rangeDedupKey]rangeCandidate) {
+	for mIdx, m := range st.Measures {
+		if mIdx >= len(ctx.barStarts) {
+			break
+		}
+		for _, v := range m.Voices {
+			pos := ctx.barStarts[mIdx]
+			for _, ev := range v.Events {
 				if ev.IsPitched() && !ev.IsGrace() {
-					top, _ := ev.TopPitch()
-					bot, _ := ev.BottomPitch()
-					evEnd, _ := pos.Add(ev.Duration)
-					leadByRole[p.Role] = append(leadByRole[p.Role], voiceLeadSpan{
-						partID:      string(p.PartID),
-						headEventID: ev.EventID,
-						measureID:   string(m.MeasureID),
-						measureIdx:  mIdx,
-						topMIDI:     top.MIDI() + partShift,
-						bottomMIDI:  bot.MIDI() + partShift,
-						startBeat:   pos,
-						endBeat:     evEnd,
-					})
-					for _, pt := range ev.AllPitches() {
-						writtenMIDI := pt.MIDI()
-						if tiePrev[eventMIDIKey{eventID: ev.EventID, midi: writtenMIDI}] != "" {
-							continue
-						}
-						totalDur := ev.Duration
-						curID := ev.EventID
-						for nxt, ok := tieNext[eventMIDIKey{eventID: curID, midi: writtenMIDI}]; ok; nxt, ok = tieNext[eventMIDIKey{eventID: curID, midi: writtenMIDI}] {
-							if d, exists := durByID[nxt]; exists {
-								totalDur, _ = totalDur.Add(d)
-							}
-							curID = nxt
-						}
-						endBeat, _ := pos.Add(totalDur)
-						spansByRole[p.Role] = append(spansByRole[p.Role], vocalSpan{
-							partID:       string(p.PartID),
-							role:         p.Role,
-							headEventID:  ev.EventID,
-							measureID:    string(m.MeasureID),
-							measureIdx:   mIdx,
-							midi:         writtenMIDI + partShift,
-							startBeat:    pos,
-							endBeat:      endBeat,
-							durationBeat: totalDur,
-						})
-					}
+					evalEventRanges(ps, m.MeasureID, mIdx, pos, ev, ctx, best)
 				}
 				pos, _ = pos.Add(ev.Duration)
 			}
 		}
 	}
+}
 
+func evalEventRanges(ps partScanCtx, mID score.NodeID, mIdx int, pos measure.Fraction, ev note.Event, ctx *lintContext, best map[rangeDedupKey]rangeCandidate) {
+	for _, pt := range ev.AllPitches() {
+		writtenMIDI := pt.MIDI()
+		if _, isCont := ctx.tiePrev[eventMIDIKey{ev.EventID, writtenMIDI}]; isCont {
+			continue
+		}
+		totalDur := coalesceTieDuration(ev.EventID, writtenMIDI, ev.Duration, ctx)
+		soundingMIDI := writtenMIDI + ps.shift
+		code, sev, violated := ps.rule.EvaluatePitch(soundingMIDI, totalDur)
+		if !violated {
+			continue
+		}
+		key := rangeDedupKey{code: code, eventID: ev.EventID}
+		cand := rangeCandidate{
+			partID: ps.partID, role: ps.role, measureID: string(mID), mIdx: mIdx,
+			startBeat: pos, code: code, severity: sev, midi: soundingMIDI, dur: totalDur, rule: ps.rule,
+		}
+		if prev, exists := best[key]; !exists || isMoreExtremeCandidate(cand, prev) {
+			best[key] = cand
+		}
+	}
+}
+
+func coalesceTieDuration(startID string, writtenMIDI int, startDur measure.Fraction, ctx *lintContext) measure.Fraction {
+	totalDur, curID := startDur, startID
+	var visited map[string]bool
+	for nxt, ok := ctx.tieNext[eventMIDIKey{curID, writtenMIDI}]; ok; nxt, ok = ctx.tieNext[eventMIDIKey{curID, writtenMIDI}] {
+		if visited == nil {
+			visited = map[string]bool{startID: true}
+		}
+		if visited[nxt] {
+			return totalDur
+		}
+		visited[nxt] = true
+		if d, exists := ctx.durByID[nxt]; exists {
+			totalDur, _ = totalDur.Add(d)
+		}
+		curID = nxt
+	}
+	return totalDur
+}
+
+func isMoreExtremeCandidate(cand, prev rangeCandidate) bool {
+	if cand.code == CodeTessituraLow && cand.midi != prev.midi {
+		return cand.midi < prev.midi
+	}
+	if cand.midi != prev.midi {
+		return cand.midi > prev.midi
+	}
+	return cand.dur.Cmp(prev.dur) > 0
+}
+
+func formatRangeDiagnostic(eventID string, c rangeCandidate, packID string) Diagnostic {
+	msg := fmt.Sprintf("%s sustained top-of-range MIDI %d >= %s", c.role, c.midi, c.rule.EffectiveStrainDuration().String())
+	if c.code == CodeTessituraHigh {
+		msg = fmt.Sprintf("%s pitch MIDI %d exceeds tessitura ceiling %d", c.role, c.midi, c.rule.MaxMIDI)
+	} else if c.code == CodeTessituraLow {
+		msg = fmt.Sprintf("%s pitch MIDI %d below tessitura floor %d", c.role, c.midi, c.rule.MinMIDI)
+	}
+	return makeDiag(diagSpec{code: string(c.code), sev: c.severity, msg: msg, eventIDs: []string{eventID}, partIDs: []string{c.partID}, measureID: c.measureID, packID: packID, mIdx: c.mIdx, beat: c.startBeat})
+}
+
+func collectVoiceLeadingDiagnostics(s *score.Score, pack RulePack, barStarts []measure.Fraction) []Diagnostic {
+	tracks := collectVoiceLeadingTracks(s, pack.VoiceLeading, barStarts)
+	grid := collectRationalGrid(tracks)
+	if len(grid) < 2 {
+		return nil
+	}
 	var diags []Diagnostic
-	strainDur := measure.Fraction{Num: 3, Den: 4}
-
-	// 1. Tessitura & sustained strain checks (coalesced across per-pitch ties).
-	for _, role := range []score.PartRole{score.RoleSoprano, score.RoleAlto, score.RoleTenor, score.RoleBass} {
-		bounds := satbTessitura[role]
-		for _, sp := range spansByRole[role] {
-			if sp.midi > bounds.maxMIDI {
-				diags = append(diags, makeDiag(CodeTessituraHigh, SeverityWarning,
-					fmt.Sprintf("%s pitch MIDI %d exceeds tessitura ceiling %d", role, sp.midi, bounds.maxMIDI),
-					[]string{sp.headEventID}, []string{sp.partID}, sp.measureID, sp.measureIdx, sp.startBeat))
-			} else if sp.midi < bounds.minMIDI {
-				diags = append(diags, makeDiag(CodeTessituraLow, SeverityWarning,
-					fmt.Sprintf("%s pitch MIDI %d below tessitura floor %d", role, sp.midi, bounds.minMIDI),
-					[]string{sp.headEventID}, []string{sp.partID}, sp.measureID, sp.measureIdx, sp.startBeat))
-			} else if bounds.strain > 0 && sp.midi == bounds.strain && sp.durationBeat.Cmp(strainDur) >= 0 {
-				diags = append(diags, makeDiag(CodeTessituraStrain, SeverityInfo,
-					fmt.Sprintf("%s sustained top-of-range MIDI %d >= 3/4", role, sp.midi),
-					[]string{sp.headEventID}, []string{sp.partID}, sp.measureID, sp.measureIdx, sp.startBeat))
-			}
-		}
+	if pack.VoiceLeading.VoiceCrossing {
+		diags = append(diags, checkVoiceCrossings(tracks, grid, pack.ID)...)
 	}
-
-	// 2. Build exact rational time grid across all vocal voice-leading spans.
-	grid := collectRationalGrid(leadByRole)
-	if len(grid) >= 2 {
-		adjacentPairs := [][2]score.PartRole{
-			{score.RoleSoprano, score.RoleAlto},
-			{score.RoleAlto, score.RoleTenor},
-			{score.RoleTenor, score.RoleBass},
-		}
-		seenCross := make(map[[2]string]bool)
-		for _, pair := range adjacentPairs {
-			uSpans := leadByRole[pair[0]]
-			lSpans := leadByRole[pair[1]]
-			if len(uSpans) == 0 || len(lSpans) == 0 {
-				continue
-			}
-			for i := 0; i < len(grid)-1; i++ {
-				a := grid[i]
-				u, okU := leadSpanAt(uSpans, a)
-				l, okL := leadSpanAt(lSpans, a)
-				if !okU || !okL || u.bottomMIDI >= l.topMIDI {
-					continue
-				}
-				key := [2]string{u.headEventID, l.headEventID}
-				if seenCross[key] {
-					continue
-				}
-				seenCross[key] = true
-				diags = append(diags, makeDiag(CodeVoiceCrossing, SeverityWarning,
-					fmt.Sprintf("voice crossing between %s (%d) and %s (%d)", pair[0], u.bottomMIDI, pair[1], l.topMIDI),
-					[]string{u.headEventID, l.headEventID}, []string{u.partID, l.partID},
-					u.measureID, u.measureIdx, a))
+	if pack.VoiceLeading.ParallelFifths || pack.VoiceLeading.ParallelOctaves {
+		pctx := parallelCtx{grid: grid, cfg: pack.VoiceLeading, packID: pack.ID, seen: make(map[string]bool)}
+		for a := 0; a < len(tracks); a++ {
+			for b := a + 1; b < len(tracks); b++ {
+				diags = append(diags, checkTrackPairParallels(tracks[a], tracks[b], &pctx)...)
 			}
 		}
-
-		allPairs := [][2]score.PartRole{
-			{score.RoleSoprano, score.RoleAlto},
-			{score.RoleSoprano, score.RoleTenor},
-			{score.RoleSoprano, score.RoleBass},
-			{score.RoleAlto, score.RoleTenor},
-			{score.RoleAlto, score.RoleBass},
-			{score.RoleTenor, score.RoleBass},
-		}
-		seenPar := make(map[string]bool)
-		for _, pair := range allPairs {
-			uSpans := leadByRole[pair[0]]
-			lSpans := leadByRole[pair[1]]
-			if len(uSpans) == 0 || len(lSpans) == 0 {
-				continue
-			}
-			for i := 0; i < len(grid)-2; i++ {
-				t0, t1 := grid[i], grid[i+1]
-				u1, okU1 := leadSpanAt(uSpans, t0)
-				l1, okL1 := leadSpanAt(lSpans, t0)
-				u2, okU2 := leadSpanAt(uSpans, t1)
-				l2, okL2 := leadSpanAt(lSpans, t1)
-				if !okU1 || !okL1 || !okU2 || !okL2 {
-					continue
-				}
-				du := u2.topMIDI - u1.topMIDI
-				dl := l2.bottomMIDI - l1.bottomMIDI
-				if !((du > 0 && dl > 0) || (du < 0 && dl < 0)) {
-					continue
-				}
-				d1 := absInt(u1.topMIDI - l1.bottomMIDI)
-				d2 := absInt(u2.topMIDI - l2.bottomMIDI)
-				var code LintCode
-				if d1 > 0 && d2 > 0 && d1%12 == 7 && d2%12 == 7 {
-					code = CodeParallelFifth
-				} else if d1%12 == 0 && d2%12 == 0 {
-					code = CodeParallelOctave
-				} else {
-					continue
-				}
-				dedup := fmt.Sprintf("%s|%s|%s|%s|%s", code, u1.headEventID, l1.headEventID, u2.headEventID, l2.headEventID)
-				if seenPar[dedup] {
-					continue
-				}
-				seenPar[dedup] = true
-				diags = append(diags, makeDiag(code, SeverityWarning,
-					fmt.Sprintf("%s between %s and %s", code, pair[0], pair[1]),
-					[]string{u1.headEventID, l1.headEventID, u2.headEventID, l2.headEventID},
-					[]string{u1.partID, l1.partID}, u2.measureID, u2.measureIdx, t1))
-			}
-		}
-	}
-
-	sort.Slice(diags, func(i, j int) bool {
-		if diags[i].mIdx != diags[j].mIdx {
-			return diags[i].mIdx < diags[j].mIdx
-		}
-		if cmp := diags[i].startBeat.Cmp(diags[j].startBeat); cmp != 0 {
-			return cmp < 0
-		}
-		if diags[i].Code != diags[j].Code {
-			return diags[i].Code < diags[j].Code
-		}
-		return diags[i].ID < diags[j].ID
-	})
-	if diags == nil {
-		return []Diagnostic{}
 	}
 	return diags
 }
 
-func collectRationalGrid(spansByRole map[score.PartRole][]voiceLeadSpan) []measure.Fraction {
+func collectVoiceLeadingTracks(s *score.Score, cfg VoiceLeadingConfig, barStarts []measure.Fraction) []voiceLeadTrack {
+	var tracks []voiceLeadTrack
+	for pIdx, p := range s.Parts {
+		rank, ok := cfg.RoleRank(p.Role)
+		if !ok {
+			continue
+		}
+		shift := p.Transpose.Semitones()
+		for sIdx, st := range p.Staves {
+			if spans := extractStaffLeadSpans(string(p.PartID), shift, st, barStarts); len(spans) > 0 {
+				tracks = append(tracks, voiceLeadTrack{string(p.PartID), p.Role, rank, pIdx, sIdx, spans})
+			}
+		}
+	}
+	sort.SliceStable(tracks, func(i, j int) bool {
+		if tracks[i].roleRank != tracks[j].roleRank {
+			return tracks[i].roleRank < tracks[j].roleRank
+		}
+		if tracks[i].partIdx != tracks[j].partIdx {
+			return tracks[i].partIdx < tracks[j].partIdx
+		}
+		return tracks[i].staff < tracks[j].staff
+	})
+	return tracks
+}
+
+func extractStaffLeadSpans(partID string, shift int, st score.Staff, barStarts []measure.Fraction) []voiceLeadSpan {
+	var spans []voiceLeadSpan
+	for mIdx, m := range st.Measures {
+		if mIdx >= len(barStarts) || len(m.Voices) == 0 {
+			continue
+		}
+		pos := barStarts[mIdx]
+		for _, ev := range m.Voices[0].Events {
+			if ev.IsPitched() && !ev.IsGrace() {
+				top, _ := ev.TopPitch()
+				bot, _ := ev.BottomPitch()
+				evEnd, _ := pos.Add(ev.Duration)
+				spans = append(spans, voiceLeadSpan{partID, ev.EventID, string(m.MeasureID), mIdx, top.MIDI() + shift, bot.MIDI() + shift, pos, evEnd})
+			}
+			pos, _ = pos.Add(ev.Duration)
+		}
+	}
+	return spans
+}
+
+func checkVoiceCrossings(tracks []voiceLeadTrack, grid []measure.Fraction, packID string) []Diagnostic {
+	var diags []Diagnostic
+	seen := make(map[[2]string]bool)
+	for k := 0; k < len(tracks)-1; k++ {
+		upper, lower := tracks[k], tracks[k+1]
+		for i := 0; i < len(grid)-1; i++ {
+			u, okU := leadSpanAt(upper.spans, grid[i])
+			l, okL := leadSpanAt(lower.spans, grid[i])
+			key := [2]string{u.headEventID, l.headEventID}
+			if !okU || !okL || u.bottomMIDI >= l.topMIDI || seen[key] {
+				continue
+			}
+			seen[key] = true
+			msg := fmt.Sprintf("voice crossing between %s (%d) and %s (%d)", upper.role, u.bottomMIDI, lower.role, l.topMIDI)
+			diags = append(diags, makeDiag(diagSpec{code: string(CodeVoiceCrossing), sev: SeverityWarning, msg: msg, eventIDs: []string{u.headEventID, l.headEventID}, partIDs: []string{u.partID, l.partID}, measureID: u.measureID, packID: packID, mIdx: u.measureIdx, beat: grid[i]}))
+		}
+	}
+	return diags
+}
+
+func checkTrackPairParallels(upper, lower voiceLeadTrack, pctx *parallelCtx) []Diagnostic {
+	var diags []Diagnostic
+	for i := 0; i < len(pctx.grid)-2; i++ {
+		t0, t1 := pctx.grid[i], pctx.grid[i+1]
+		u1, okU1 := leadSpanAt(upper.spans, t0)
+		l1, okL1 := leadSpanAt(lower.spans, t0)
+		u2, okU2 := leadSpanAt(upper.spans, t1)
+		l2, okL2 := leadSpanAt(lower.spans, t1)
+		if !okU1 || !okL1 || !okU2 || !okL2 {
+			continue
+		}
+		code, ok := classifyParallelMotion(u1.topMIDI, l1.bottomMIDI, u2.topMIDI, l2.bottomMIDI, pctx.cfg)
+		dedup := fmt.Sprintf("%s|%s|%s|%s|%s", code, u1.headEventID, l1.headEventID, u2.headEventID, l2.headEventID)
+		if !ok || pctx.seen[dedup] {
+			continue
+		}
+		pctx.seen[dedup] = true
+		msg := fmt.Sprintf("%s between %s and %s", code, upper.role, lower.role)
+		diags = append(diags, makeDiag(diagSpec{code: string(code), sev: SeverityWarning, msg: msg, eventIDs: []string{u1.headEventID, l1.headEventID, u2.headEventID, l2.headEventID}, partIDs: []string{u1.partID, l1.partID}, measureID: u2.measureID, packID: pctx.packID, mIdx: u2.measureIdx, beat: t1}))
+	}
+	return diags
+}
+
+func classifyParallelMotion(u1, l1, u2, l2 int, cfg VoiceLeadingConfig) (LintCode, bool) {
+	du, dl := u2-u1, l2-l1
+	if !((du > 0 && dl > 0) || (du < 0 && dl < 0)) {
+		return "", false
+	}
+	d1, d2 := absInt(u1-l1), absInt(u2-l2)
+	if cfg.ParallelFifths && d1 > 0 && d2 > 0 && d1%12 == 7 && d2%12 == 7 {
+		return CodeParallelFifth, true
+	}
+	if cfg.ParallelOctaves && d1%12 == 0 && d2%12 == 0 {
+		return CodeParallelOctave, true
+	}
+	return "", false
+}
+
+func collectRationalGrid(tracks []voiceLeadTrack) []measure.Fraction {
 	seen := make(map[string]measure.Fraction)
-	for _, list := range spansByRole {
-		for _, sp := range list {
+	for _, tr := range tracks {
+		for _, sp := range tr.spans {
 			seen[sp.startBeat.String()] = sp.startBeat
 			seen[sp.endBeat.String()] = sp.endBeat
 		}
@@ -358,10 +446,7 @@ func collectRationalGrid(spansByRole map[score.PartRole][]voiceLeadSpan) []measu
 }
 
 func leadSpanAt(list []voiceLeadSpan, beat measure.Fraction) (voiceLeadSpan, bool) {
-	// Spans are sorted by startBeat.
-	idx := sort.Search(len(list), func(i int) bool {
-		return list[i].startBeat.Cmp(beat) > 0
-	}) - 1
+	idx := sort.Search(len(list), func(i int) bool { return list[i].startBeat.Cmp(beat) > 0 }) - 1
 	if idx < 0 {
 		return voiceLeadSpan{}, false
 	}
@@ -372,23 +457,32 @@ func leadSpanAt(list []voiceLeadSpan, beat measure.Fraction) (voiceLeadSpan, boo
 	return voiceLeadSpan{}, false
 }
 
-func makeDiag(code LintCode, sev LintSeverity, msg string, eventIDs, partIDs []string, measureID string, mIdx int, beat measure.Fraction) Diagnostic {
+func sortDiagnostics(diags []Diagnostic) {
+	sort.Slice(diags, func(i, j int) bool {
+		if diags[i].mIdx != diags[j].mIdx {
+			return diags[i].mIdx < diags[j].mIdx
+		}
+		if cmp := diags[i].startBeat.Cmp(diags[j].startBeat); cmp != 0 {
+			return cmp < 0
+		}
+		if diags[i].Code != diags[j].Code {
+			return diags[i].Code < diags[j].Code
+		}
+		return diags[i].ID < diags[j].ID
+	})
+}
+
+func makeDiag(sp diagSpec) Diagnostic {
 	h := fnv.New64a()
-	_, _ = h.Write([]byte(code))
-	for _, id := range eventIDs {
+	_, _ = h.Write([]byte(sp.code))
+	for _, id := range sp.eventIDs {
 		_, _ = h.Write([]byte("|"))
 		_, _ = h.Write([]byte(id))
 	}
 	return Diagnostic{
-		ID:        fmt.Sprintf("lint_%016x", h.Sum64()),
-		Code:      code,
-		Severity:  sev,
-		Message:   msg,
-		EventIDs:  eventIDs,
-		PartIDs:   partIDs,
-		MeasureID: measureID,
-		mIdx:      mIdx,
-		startBeat: beat,
+		ID: fmt.Sprintf("lint_%016x", h.Sum64()), Code: LintCode(sp.code), Severity: sp.sev, Message: sp.msg,
+		EventIDs: sp.eventIDs, PartIDs: sp.partIDs, MeasureID: sp.measureID, RulePackID: sp.packID,
+		mIdx: sp.mIdx, startBeat: sp.beat,
 	}
 }
 
