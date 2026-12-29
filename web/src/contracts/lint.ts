@@ -1,3 +1,5 @@
+import type { DomainError } from "./errors";
+
 export type LintCode =
   | "TESSITURA_HIGH"
   | "TESSITURA_LOW"
@@ -16,4 +18,29 @@ export interface LintDiagnostic {
   readonly eventIds: readonly string[];
   readonly partIds: readonly string[];
   readonly measureId: string;
+  readonly rulePackId?: string;
 }
+
+export interface RulePackSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly builtIn: boolean;
+}
+
+export type SetRulePackRequest =
+  | { readonly packId: string }
+  | { readonly customJson: string };
+
+export type SetRulePackResult =
+  | {
+      readonly ok: true;
+      readonly activePack: RulePackSummary;
+      readonly diagnostics: readonly LintDiagnostic[];
+    }
+  | {
+      readonly ok: false;
+      readonly activePack: RulePackSummary;
+      readonly diagnostics: readonly LintDiagnostic[];
+      readonly error: DomainError;
+    };

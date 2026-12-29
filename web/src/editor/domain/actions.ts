@@ -22,6 +22,7 @@ import type {
   PitchStep,
   PlayheadFrame,
   RehearsalLinkParams,
+  RulePackSummary,
   ScoreDTO,
   StagePosition,
   TimbrePresetID,
@@ -80,6 +81,11 @@ export interface EditorSnapshot {
   readonly timbreTargetPartId: string | null;
   readonly storedCustomTimbres: readonly CustomTimbrePreset[];
   readonly hydratedCustomTimbreIds: readonly string[];
+  readonly availableRulePacks: readonly RulePackSummary[];
+  readonly activeRulePack: RulePackSummary;
+  readonly rulePackCustomOpen: boolean;
+  readonly rulePackCustomDraft: string;
+  readonly rulePackError: string | null;
 }
 
 export type EditorAction =
@@ -215,6 +221,24 @@ export type EditorAction =
   | { readonly type: "ResetPartTimbre"; readonly partId?: string }
   | { readonly type: "SaveCustomTimbre"; readonly partId?: string; readonly name: string }
   | { readonly type: "DeleteCustomTimbre"; readonly id: string }
+  | { readonly type: "HydrateRulePacks"; readonly packs: readonly RulePackSummary[] }
+  | { readonly type: "SelectRulePack"; readonly packId: string }
+  | { readonly type: "OpenCustomRulePackDrawer" }
+  | { readonly type: "UpdateCustomRulePackDraft"; readonly draft: string }
+  | { readonly type: "ApplyCustomRulePackJson"; readonly draft?: string }
+  | { readonly type: "CancelCustomRulePack" }
+  | {
+      readonly type: "RulePackApplied";
+      readonly activePack: RulePackSummary;
+      readonly diagnostics: readonly LintDiagnostic[];
+    }
+  | {
+      readonly type: "RulePackFailed";
+      readonly error: DomainError;
+      readonly activePack?: RulePackSummary;
+      readonly diagnostics?: readonly LintDiagnostic[];
+    }
+  | { readonly type: "JumpToDiagnostic"; readonly eventId: string }
   | { readonly type: "DispatchCommandDirect"; readonly command: Command }
   | {
       readonly type: "DispatchSucceeded";

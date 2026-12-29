@@ -21,8 +21,11 @@ import type {
   RehearsalLinkEncodeResult,
   RehearsalLinkParams,
   RenderedScore,
+  RulePackSummary,
   ScoreCorePort,
   ScoreDTO,
+  SetRulePackRequest,
+  SetRulePackResult,
   StagePosition,
   StemExportPort,
   StemExportRequest,
@@ -63,6 +66,17 @@ export class FakeScoreCore implements ScoreCorePort {
   public compileCount = 0;
   public lastImportInput: string | Uint8Array | null = null;
   public importWarnings: readonly MusicXMLWarning[] = [];
+  public rulePacks: RulePackSummary[] = [
+    { id: "choral", name: "Choral (SATB)", builtIn: true },
+    { id: "strings", name: "Strings", builtIn: true },
+    { id: "keyboard", name: "Keyboard", builtIn: true },
+    { id: "none", name: "None (Off)", builtIn: true },
+  ];
+  public activeRulePack: RulePackSummary = { id: "choral", name: "Choral (SATB)", builtIn: true };
+  public setRulePackCalls: SetRulePackRequest[] = [];
+  public diagnosticsByPack: Partial<Record<string, LintDiagnostic[]>> = {};
+  public nextRulePackError: { code: "ErrInvalidScore" | "ErrOutOfRange" | "ErrInvalidTarget"; message: string } | null = null;
+  public listRulePacksCallCount = 0;
 
   public async init(): Promise<void> {}
   public newPreset(_preset: EnsemblePreset): DispatchResult {
@@ -82,6 +96,58 @@ export class FakeScoreCore implements ScoreCorePort {
   public undo(): DispatchResult { return { ok: true, history: this.history, affectedMeasureIds: ["m1"], fullScore: this.score, diagnostics: this.diagnostics }; }
   public redo(): DispatchResult { return { ok: true, history: this.history, affectedMeasureIds: ["m1"], fullScore: this.score, diagnostics: this.diagnostics }; }
   public lint(): readonly LintDiagnostic[] { return this.diagnostics; }
+  public listRulePacks(): readonly RulePackSummary[] {
+    this.listRulePacksCallCount += 1;
+    return this.rulePacks;
+  }
+  public setRulePack(req: SetRulePackRequest): SetRulePackResult {
+    this.setRulePackCalls.push(req);
+    if (this.nextRulePackError) {
+      const err = this.nextRulePackError;
+      this.nextRulePackError = null;
+      return {
+        ok: false,
+        activePack: this.activeRulePack,
+        diagnostics: this.diagnostics,
+        error: err,
+      };
+    }
+    if ("packId" in req) {
+      const found = this.rulePacks.find((p) => p.id === req.packId);
+      if (!found) {
+        return {
+          ok: false,
+          activePack: this.activeRulePack,
+          diagnostics: this.diagnostics,
+          error: { code: "ErrInvalidTarget", message: `unknown rule pack: ${req.packId}` },
+        };
+      }
+      this.activeRulePack = found;
+      this.diagnostics = this.diagnosticsByPack[found.id] ?? (found.id === "none" ? [] : this.diagnostics);
+      return { ok: true, activePack: this.activeRulePack, diagnostics: this.diagnostics };
+    }
+    try {
+      const parsed = JSON.parse(req.customJson) as { id?: string; name?: string };
+      if (!parsed.id) {
+        return {
+          ok: false,
+          activePack: this.activeRulePack,
+          diagnostics: this.diagnostics,
+          error: { code: "ErrInvalidTarget", message: "rule pack id length 0 must be in [1..64]" },
+        };
+      }
+      this.activeRulePack = { id: parsed.id, name: parsed.name || parsed.id, builtIn: false };
+      this.diagnostics = this.diagnosticsByPack[parsed.id] ?? this.diagnostics;
+      return { ok: true, activePack: this.activeRulePack, diagnostics: this.diagnostics };
+    } catch (e) {
+      return {
+        ok: false,
+        activePack: this.activeRulePack,
+        diagnostics: this.diagnostics,
+        error: { code: "ErrInvalidScore", message: `invalid rule pack JSON: ${String(e)}` },
+      };
+    }
+  }
   public compilePlayback(): PlaybackPlan {
     this.compileCount += 1;
     return {

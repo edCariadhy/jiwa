@@ -8,7 +8,12 @@ import type {
   RehearsalLinkEncodeResult,
   RehearsalLinkParams,
 } from "./interop";
-import type { LintDiagnostic } from "./lint";
+import type {
+  LintDiagnostic,
+  RulePackSummary,
+  SetRulePackRequest,
+  SetRulePackResult,
+} from "./lint";
 import type { PlaybackPlan } from "./playback";
 import type { EnsemblePreset, MeasureDTO, MeasureMetaDTO, ScoreDTO, SpanDTO } from "./score";
 
@@ -69,6 +74,8 @@ export interface ScoreCorePort {
   undo(): DispatchResult;
   redo(): DispatchResult;
   lint(): readonly LintDiagnostic[];
+  listRulePacks(): readonly RulePackSummary[];
+  setRulePack(req: SetRulePackRequest): SetRulePackResult;
   compilePlayback(options?: { readonly humanize?: boolean }): PlaybackPlan;
   exportJson(): string;
   loadJson(rawJson: string): DispatchResult;

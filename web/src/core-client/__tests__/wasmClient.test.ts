@@ -162,6 +162,40 @@ function createMockLoader() {
         }
         case "lint":
           return JSON.stringify([]);
+        case "listRulePacks":
+          return JSON.stringify([
+            { id: "choral", name: "Choral (SATB)", builtIn: true },
+            { id: "strings", name: "Strings", builtIn: true },
+            { id: "keyboard", name: "Keyboard", builtIn: true },
+            { id: "none", name: "None (Off)", builtIn: true },
+          ]);
+        case "setRulePack": {
+          const req = JSON.parse(typeof arg === "string" ? arg : "{}") as { packId?: string; customJson?: string };
+          if (req.packId === "strings") {
+            return JSON.stringify({
+              ok: true,
+              activePack: { id: "strings", name: "Strings", builtIn: true },
+              diagnostics: [
+                {
+                  id: "d_1",
+                  code: "TESSITURA_HIGH",
+                  severity: "warning",
+                  message: "too high",
+                  eventIds: ["e_11"],
+                  partIds: ["p_1"],
+                  measureId: "m_1",
+                  rulePackId: "strings",
+                },
+              ],
+            });
+          }
+          return JSON.stringify({
+            ok: false,
+            activePack: { id: "choral", name: "Choral (SATB)", builtIn: true },
+            diagnostics: [],
+            error: { code: "ErrInvalidScore", message: "invalid rule pack JSON" },
+          });
+        }
         case "markClean": {
           const meta: HistoryMeta = { revision: 1, cleanRevision: 1, isDirty: false, canUndo: true, canRedo: false };
           return JSON.stringify(meta);
@@ -381,5 +415,47 @@ describe("WasmScoreCoreClient", () => {
     clearGoRuntimeTimeouts({});
     await new Promise<void>((r) => setTimeout(r, 30));
     expect(fired).toBe(false);
+  });
+
+  it("supports listRulePacks and setRulePack (success and fail-closed error) without mutating score or history", async () => {
+    const { loader, calls } = createMockLoader();
+    const client = new WasmScoreCoreClient(loader);
+    await client.init();
+
+    const edited = client.dispatch({
+      type: "PutEvent",
+      measureId: "m_1",
+      voiceId: "v_7",
+      offset: { num: 0, den: 1 },
+      kind: "note",
+      duration: { num: 1, den: 4 },
+      pitchInput: { step: "C" },
+    });
+    expect(edited.ok).toBe(true);
+    const scoreBefore = client.getScore();
+    const historyBefore = client.getHistoryMeta();
+
+    const packs = client.listRulePacks();
+    expect(packs.map((p) => p.id)).toEqual(["choral", "strings", "keyboard", "none"]);
+    expect(packs.every((p) => p.builtIn === true)).toBe(true);
+
+    const switched = client.setRulePack({ packId: "strings" });
+    expect(switched.ok).toBe(true);
+    expect(switched.activePack.id).toBe("strings");
+    expect(switched.diagnostics).toHaveLength(1);
+    expect(switched.diagnostics[0]?.rulePackId).toBe("strings");
+    expect(client.getScore()).toEqual(scoreBefore);
+    expect(client.getHistoryMeta()).toEqual(historyBefore);
+
+    const failed = client.setRulePack({ customJson: '{"id":"","ranges":{}}' });
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.code).toBe("ErrInvalidScore");
+      expect(failed.activePack.id).toBe("choral");
+    }
+    expect(client.getScore()).toEqual(scoreBefore);
+    expect(client.getHistoryMeta()).toEqual(historyBefore);
+    expect(calls.some((c) => c.method === "listRulePacks")).toBe(true);
+    expect(calls.some((c) => c.method === "setRulePack")).toBe(true);
   });
 });

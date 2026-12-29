@@ -8,6 +8,8 @@ export type WasmMethod =
   | "undo"
   | "redo"
   | "lint"
+  | "listRulePacks"
+  | "setRulePack"
   | "compilePlayback"
   | "exportJson"
   | "loadJson"
