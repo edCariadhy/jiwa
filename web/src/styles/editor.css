@@ -51,6 +51,11 @@ html, body {
   cursor: pointer;
 }
 .jiwa-btn:hover { border-color: var(--accent-primary); }
+.jiwa-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+}
 .jiwa-btn[aria-pressed="true"], .jiwa-btn.is-active {
   background: var(--accent-primary);
   color: #FFFFFF;
@@ -875,6 +880,8 @@ html, body {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* Tablet & Mobile 390x844 Rehearsal Dock */

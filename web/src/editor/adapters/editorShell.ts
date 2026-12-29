@@ -5,6 +5,7 @@ import type {
   RenderedScore,
   ScoreCorePort,
   ScoreDTO,
+  StemExportPort,
 } from "../../contracts";
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { EditorSession, EditorSessionFactory } from "../domain/editorSession";
@@ -40,7 +41,11 @@ import { ImportErrorBannerView } from "./importErrorBannerView";
 import { ImportWarningBannerView } from "./importWarningBannerView";
 import { MiniDslStripView } from "./miniDslStripView";
 import { RehearseDockView } from "./rehearseDockView";
-import { ShareSheetView } from "./shareSheetView";
+import {
+  ShareSheetView,
+  StemExportTarget,
+  type ShareSheetStemExportSlot,
+} from "./shareSheetView";
 import { SheetViewport } from "./sheetViewport";
 import { ShortcutModalView } from "./shortcutModalView";
 import { StudioMoodAdapter, type StudioMoodController } from "./studioMoodAdapter";
@@ -80,6 +85,7 @@ export interface EditorShellDeps {
   readonly pbObs: PlaybackObserverPort;
   readonly pbDispose?: { dispose(): void };
   readonly files: BrowserFilePort;
+  readonly stemExporter?: StemExportPort;
   readonly timbreStorage?: TimbreStoragePort;
   readonly studioMood?: StudioMoodController;
   readonly ui?: UiInteractionPort;
@@ -125,6 +131,9 @@ export class EditorShell {
 
   private rendered: RenderedScore | null = null;
   private cachedPlan: PlaybackPlan | null = null;
+  private planLoadedInPlayback = false;
+  private stemBusyTarget: string | null = null;
+  private stemStatusText = "";
   private renderRafId: number | null = null;
   private pendingRenderLayout: EngraverLayoutMode | null = null;
   private overflowTimer: ReturnType<typeof setTimeout> | null = null;
@@ -175,7 +184,10 @@ export class EditorShell {
       onUnlockAudio: () => this.deps.pbCtrl.unlock(),
     });
     this.timbrePanel = new TimbrePanelView({ dispatch });
-    this.shareSheet = new ShareSheetView({ dispatch });
+    this.shareSheet = new ShareSheetView({
+      dispatch,
+      getStemExportSlot: () => this.resolveStemExportSlot(),
+    });
     this.palette = new CommandPaletteView(dispatch);
     this.shortcutModal = new ShortcutModalView(dispatch);
 
@@ -407,6 +419,7 @@ export class EditorShell {
           this.recordCoreCall();
           const res = this.deps.coreInterop.decodeRehearsalLink(eff.hash);
           if (res.ok) {
+            this.resetCachedPlanAndStemStatus();
             this.dispatch({
               type: "BootSucceeded",
               score: res.score,
@@ -512,6 +525,7 @@ export class EditorShell {
           if (typeof performance !== "undefined") this.metrics.lastHotEditCompileMs = performance.now() - t0;
           this.cachedPlan = nextPlan;
           this.deps.pbPlan.hotSwapPlan(nextPlan);
+          this.planLoadedInPlayback = true;
           break;
         }
         case "CoalescedRenderScore":
@@ -543,14 +557,15 @@ export class EditorShell {
         case "SyncUnlockAudio":
           this.deps.pbCtrl.unlock();
           break;
-        case "StartPlayback":
-          if (!this.cachedPlan) {
-            this.recordCoreCall();
-            this.cachedPlan = this.deps.coreQuery.compilePlayback();
-            this.deps.pbPlan.loadPlan(this.cachedPlan);
+        case "StartPlayback": {
+          const plan = this.ensureCachedPlan();
+          if (!this.planLoadedInPlayback) {
+            this.deps.pbPlan.loadPlan(plan);
+            this.planLoadedInPlayback = true;
           }
           void this.deps.pbCtrl.play(eff.fromSec);
           break;
+        }
         case "PausePlayback":
           this.deps.pbCtrl.pause();
           break;
@@ -640,6 +655,61 @@ export class EditorShell {
     });
   }
 
+  private resetCachedPlanAndStemStatus(): void {
+    this.cachedPlan = null;
+    this.planLoadedInPlayback = false;
+    this.stemStatusText = "";
+  }
+
+  private ensureCachedPlan(): PlaybackPlan {
+    if (this.cachedPlan === null) {
+      this.recordCoreCall();
+      this.cachedPlan = this.deps.coreQuery.compilePlayback();
+      this.planLoadedInPlayback = false;
+    }
+    return this.cachedPlan;
+  }
+
+  private resolveStemExportSlot(): ShareSheetStemExportSlot | null {
+    if (!this.deps.stemExporter) return null;
+    return {
+      enabled: true,
+      busyTarget: this.stemBusyTarget,
+      statusText: this.stemStatusText,
+      onExportFull: () => this.handleStemExport(null, null),
+      onExportPart: (partId, slug) => this.handleStemExport(partId, slug),
+    };
+  }
+
+  private handleStemExport(partId: string | null, slug: string | null): void {
+    if (this.disposed || !this.deps.stemExporter || this.stemBusyTarget !== null) return;
+    const snap = this.session.snapshot();
+    if (!snap.score) return;
+
+    const target = partId === null
+      ? StemExportTarget.full(snap.score.metadata.title)
+      : StemExportTarget.part(snap.score.metadata.title, partId, slug ?? partId);
+
+    this.stemBusyTarget = target.busyKey();
+    this.stemStatusText = `Rendering ${target.filename()}...`;
+    this.shareSheet.render(snap);
+
+    try {
+      const plan = this.ensureCachedPlan();
+      const req = target.toExportRequest(plan, snap.rehearsal);
+      const res = this.deps.stemExporter.renderStem(req);
+      this.deps.files.downloadTextFile(target.filename(), res.wavBytes, "audio/wav");
+      this.stemStatusText = target.downloadedStatus();
+    } catch (err: unknown) {
+      this.stemStatusText = err instanceof Error && err.message
+        ? `Export failed: ${err.message}`
+        : "Export failed.";
+    } finally {
+      this.stemBusyTarget = null;
+      this.shareSheet.render(this.session.snapshot());
+    }
+  }
+
   private handleCoreResult(
     origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet" | "timbre",
     res: ReturnType<ScoreCorePort["dispatch"]>,
@@ -647,7 +717,7 @@ export class EditorShell {
     advanceBar?: boolean,
   ): void {
     if (res.ok) {
-      this.cachedPlan = null;
+      this.resetCachedPlanAndStemStatus();
       const score: ScoreDTO = res.fullScore ?? this.deps.coreQuery.getScore();
       this.dispatch({
         type: "DispatchSucceeded",
