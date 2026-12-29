@@ -2,14 +2,21 @@
 import { describe, expect, it, vi } from "vitest";
 import { EditorShell } from "../adapters/editorShell";
 import { ImportFileRejectedError, MUSICXML_FILE_ACCEPT } from "../domain/importFilePolicy";
-import { FakeEngraver, FakeFiles, FakePlayback, FakeScoreCore, FakeUi } from "./fakes";
+import { FakeEngraver, FakeFiles, FakePlayback, FakeScoreCore, FakeStemExporter, FakeUi } from "./fakes";
 
-function createShell(opts: { initialHash?: string; initialPreset?: "satb-choir" } = {}) {
+function createShell(
+  opts: {
+    initialHash?: string;
+    initialPreset?: "satb-choir";
+    withStemExporter?: boolean;
+  } = {},
+) {
   const core = new FakeScoreCore();
   const engraver = new FakeEngraver();
   const playback = new FakePlayback();
   const files = new FakeFiles();
   const ui = new FakeUi();
+  const stemExporter = opts.withStemExporter === false ? undefined : new FakeStemExporter();
   const shell = new EditorShell({
     coreLife: core,
     coreCmd: core,
@@ -24,9 +31,10 @@ function createShell(opts: { initialHash?: string; initialPreset?: "satb-choir" 
     pbObs: playback,
     files,
     ui,
+    stemExporter,
     config: { initialHash: opts.initialHash, initialPreset: opts.initialPreset },
   });
-  return { shell, core, engraver, playback, files, ui };
+  return { shell, core, engraver, playback, files, ui, stemExporter };
 }
 
 describe("EditorShell Integration (EUI-8)", () => {
@@ -264,10 +272,14 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(sheet.parentElement?.className).toBe("jiwa-app");
     expect(root.querySelector('.jiwa-header [data-testid="share-sheet"]')).toBeNull();
 
-    // Open Share Sheet via header trigger
+    // Open Share Sheet via header trigger — active audio slot visible when stemExporter is injected
     (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
     expect(sheet.hidden).toBe(false);
-    expect((sheet.querySelector('[data-testid="share-audio-slot"]') as HTMLElement).hidden).toBe(true);
+    const audioSlot = sheet.querySelector('[data-testid="share-audio-slot"]') as HTMLElement;
+    expect(audioSlot.hidden).toBe(false);
+    expect(audioSlot.querySelector('[data-testid="export-stem-full"]')).not.toBeNull();
+    expect(audioSlot.querySelector('[data-testid="export-stem-part-soprano"]')).not.toBeNull();
+    expect(audioSlot.querySelector('[data-testid="export-stem-part-alto"]')).not.toBeNull();
 
     // Force clipboard rejection and verify synchronous readout with ?theme=indigo#s=
     vi.spyOn(files, "copyToClipboard").mockRejectedValueOnce(new Error("Clipboard denied"));
@@ -303,5 +315,134 @@ describe("EditorShell Integration (EUI-8)", () => {
     }
 
     shell.dispose();
+  });
+
+  it("Wave 2 (SE3/FX-05a–c): lazily compiles on stem export without loadPlan, then loads once on Play, and invalidates on edits/load/timbre/hash", async () => {
+    const root = document.createElement("div");
+    const { shell, core, playback, files, stemExporter } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    expect(core.compileCount).toBe(0);
+    expect(playback.loadPlanCount).toBe(0);
+
+    (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    (root.querySelector('[data-testid="export-stem-full"]') as HTMLButtonElement).click();
+
+    // Lazy compile ran once without triggering loadPlan/sample prefetch (FX-05a, M5.1)
+    expect(core.compileCount).toBe(1);
+    expect(playback.loadPlanCount).toBe(0);
+    expect(stemExporter!.requests).toHaveLength(1);
+    expect(files.downloaded[0]).toMatchObject({
+      name: "abide-with-me-full.wav",
+      mimeType: "audio/wav",
+    });
+    expect(files.downloaded[0]?.content).toBeInstanceOf(Uint8Array);
+    expect((root.querySelector('[data-testid="stem-export-status"]') as HTMLElement).textContent).toBe(
+      "Downloaded abide-with-me-full.wav",
+    );
+
+    // Pressing Play after export loads cached plan once without recompiling (FX-05b, M5.2)
+    shell.dispatch({ type: "PlayToggle" });
+    expect(core.compileCount).toBe(1);
+    expect(playback.loadPlanCount).toBe(1);
+    shell.dispatch({ type: "PlayToggle" });
+
+    // Edit invalidates cachedPlan, planLoadedInPlayback, and stemStatusText (FX-05c, M5.3)
+    shell.dispatch({ type: "EnterPitch", step: "C" });
+    expect((root.querySelector('[data-testid="stem-export-status"]') as HTMLElement).textContent).toBe("");
+    (root.querySelector('[data-testid="export-stem-full"]') as HTMLButtonElement).click();
+    expect(core.compileCount).toBe(2);
+    expect(playback.loadPlanCount).toBe(1);
+    shell.dispatch({ type: "PlayToggle" });
+    expect(playback.loadPlanCount).toBe(2);
+
+    // Preset / LoadDemo / HydrateRehearsalLink reset cached plan & status
+    shell.dispatch({ type: "LoadDemoRequested" });
+    if ((root.querySelector('[data-testid="share-sheet"]') as HTMLElement).hidden) {
+      (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    }
+    expect((root.querySelector('[data-testid="stem-export-status"]') as HTMLElement).textContent).toBe("");
+    (root.querySelector('[data-testid="export-stem-full"]') as HTMLButtonElement).click();
+    expect(core.compileCount).toBe(3);
+
+    shell.dispatch({ type: "BootWithHash", hash: "#s=1.abc&mode=rehearse&focus=a" });
+    (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    expect((root.querySelector('[data-testid="stem-export-status"]') as HTMLElement).textContent).toBe("");
+    (root.querySelector('[data-testid="export-stem-full"]') as HTMLButtonElement).click();
+    expect(core.compileCount).toBe(4);
+
+    shell.dispose();
+  });
+
+  it("Wave 2 (SE3/FX-06b–f): enforces empty mutes for Full/Solo, blocks concurrent renders, recovers in finally with zero console.error, and hides slot when omitted", async () => {
+    const root = document.createElement("div");
+    const { shell, files, stemExporter } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    // Mute Alto in Arrange before exporting Full Mix (M6.1)
+    shell.dispatch({ type: "ToggleArrangeStaffMute", partId: "p_a" });
+    expect(shell.snapshot().rehearsal.mixState.mutedPartIds).toContain("p_a");
+
+    (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    const sheet = root.querySelector('[data-testid="share-sheet"]') as HTMLElement;
+    const audioSlot = sheet.querySelector('[data-testid="share-audio-slot"]') as HTMLElement;
+    const fullBtn = sheet.querySelector('[data-testid="export-stem-full"]') as HTMLButtonElement;
+    const sopBtn = sheet.querySelector('[data-testid="export-stem-part-soprano"]') as HTMLButtonElement;
+
+    // Trigger re-entrant click while rendering to verify single-flight guard & aria-busy="true" (M6.3)
+    let sawAriaBusyDuringRender = "";
+    stemExporter!.onRender = () => {
+      sawAriaBusyDuringRender = audioSlot.getAttribute("aria-busy") ?? "";
+      fullBtn.click(); // ignored while stemBusyTarget !== null
+    };
+    fullBtn.click();
+    stemExporter!.onRender = null;
+
+    expect(sawAriaBusyDuringRender).toBe("true");
+    expect(audioSlot.getAttribute("aria-busy")).toBe("false");
+    expect(fullBtn.disabled).toBe(false);
+    expect(sheet.hidden).toBe(false);
+    expect(stemExporter!.requests).toHaveLength(1);
+    expect(stemExporter!.requests[0]?.mix).toEqual({
+      mode: "full",
+      focusedPartId: null,
+      mutedPartIds: [],
+    });
+
+    // Per-part export uses hard-solo with empty mutes & keeps sheet open (FX-06c)
+    sopBtn.click();
+    expect(sheet.hidden).toBe(false);
+    expect(stemExporter!.requests).toHaveLength(2);
+    expect(stemExporter!.requests[1]?.mix).toEqual({
+      mode: "hard-solo",
+      focusedPartId: "p_s",
+      mutedPartIds: [],
+    });
+    expect(files.downloaded[1]?.name).toBe("abide-with-me-soprano.wav");
+
+    // Exporter throw surfaces error in stem-export-status, clears busy in finally, emits 0 console.error (FX-06f, M6.4)
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    stemExporter!.throwError = new Error("Synth boom");
+    fullBtn.click();
+    expect(errSpy).not.toHaveBeenCalled();
+    expect(audioSlot.getAttribute("aria-busy")).toBe("false");
+    expect(fullBtn.disabled).toBe(false);
+    expect((sheet.querySelector('[data-testid="stem-export-status"]') as HTMLElement).textContent).toContain(
+      "Synth boom",
+    );
+    errSpy.mockRestore();
+    shell.dispose();
+
+    // Omitting stemExporter hides share-audio-slot with 0 buttons (FX-06a)
+    const bareRoot = document.createElement("div");
+    const bare = createShell({ initialPreset: "satb-choir", withStemExporter: false });
+    await bare.shell.mount(bareRoot);
+    (bareRoot.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    const hiddenSlot = bareRoot.querySelector('[data-testid="share-audio-slot"]') as HTMLElement;
+    expect(hiddenSlot.hidden).toBe(true);
+    expect(hiddenSlot.querySelectorAll("button")).toHaveLength(0);
+    bare.shell.dispose();
   });
 });

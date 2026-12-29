@@ -156,10 +156,15 @@ test.describe("AC-29: Chromatic Rehearsal Dock, Loop Stepper, Mobile 390x844 Sta
     const parentClass = await sheet.evaluate((el) => el.parentElement?.className ?? "");
     expect(parentClass).toBe("jiwa-app");
 
-    // Epic 4 audio slot hidden with 0 buttons (M8.4)
+    // Epic 4 Practice Audio stem export slot active with Full Mix + per-part buttons
     const audioSlot = page.getByTestId("share-audio-slot");
-    await expect(audioSlot).toBeHidden();
-    expect(await audioSlot.locator("button").count()).toBe(0);
+    await expect(audioSlot).toBeVisible();
+    await expect(audioSlot).toHaveAttribute("aria-busy", "false");
+    await expect(audioSlot.getByTestId("export-stem-full")).toBeVisible();
+    await expect(audioSlot.getByTestId("export-stem-part-soprano")).toBeVisible();
+    await expect(audioSlot.getByTestId("export-stem-part-alto")).toBeVisible();
+    await expect(audioSlot.getByTestId("export-stem-part-tenor")).toBeVisible();
+    await expect(audioSlot.getByTestId("export-stem-part-bass")).toBeVisible();
 
     // SATB Alto round-trip
     await page.getByTestId("share-copy-part-alto").click();

@@ -24,6 +24,9 @@ import type {
   ScoreCorePort,
   ScoreDTO,
   StagePosition,
+  StemExportPort,
+  StemExportRequest,
+  StemExportResult,
   TempoTrainerConfig,
   TransportState,
 } from "../../contracts";
@@ -57,6 +60,7 @@ export class FakeScoreCore implements ScoreCorePort {
   public diagnostics: LintDiagnostic[] = [];
   public dispatched: Command[] = [];
   public encodeTooLarge = false;
+  public compileCount = 0;
   public lastImportInput: string | Uint8Array | null = null;
   public importWarnings: readonly MusicXMLWarning[] = [];
 
@@ -79,6 +83,7 @@ export class FakeScoreCore implements ScoreCorePort {
   public redo(): DispatchResult { return { ok: true, history: this.history, affectedMeasureIds: ["m1"], fullScore: this.score, diagnostics: this.diagnostics }; }
   public lint(): readonly LintDiagnostic[] { return this.diagnostics; }
   public compilePlayback(): PlaybackPlan {
+    this.compileCount += 1;
     return {
       scoreRevision: this.history.revision,
       tempoBpm: 100,
@@ -162,6 +167,7 @@ export class FakeEngraver implements EngraverPort {
 export class FakePlayback implements PlaybackPort {
   public unlocked = false;
   public hotSwapCount = 0;
+  public loadPlanCount = 0;
   public stopCount = 0;
   public state: TransportState = "stopped";
   public mix: MixState | null = null;
@@ -169,7 +175,7 @@ export class FakePlayback implements PlaybackPort {
   private playheadCbs = new Set<(f: PlayheadFrame) => void>();
 
   public unlock(): void { this.unlocked = true; }
-  public loadPlan(_plan: PlaybackPlan): void {}
+  public loadPlan(_plan: PlaybackPlan): void { this.loadPlanCount += 1; }
   public hotSwapPlan(_plan: PlaybackPlan): void { this.hotSwapCount += 1; }
   public async play(): Promise<void> { this.state = "playing"; }
   public pause(): number { this.state = "paused"; return 0; }
@@ -192,13 +198,15 @@ export class FakePlayback implements PlaybackPort {
 }
 
 export class FakeFiles implements BrowserFilePort {
-  public downloaded: { name: string; content: string }[] = [];
+  public downloaded: { name: string; content: string | Uint8Array; mimeType?: string }[] = [];
   public copied: string[] = [];
   public dirty = false;
   public lastPickAccept: string | null = null;
   public nextPick: PickedBinaryFile | null = null;
   public nextPickError: unknown = null;
-  public downloadTextFile(name: string, content: string): void { this.downloaded.push({ name, content }); }
+  public downloadTextFile(name: string, content: string | Uint8Array, mimeType?: string): void {
+    this.downloaded.push({ name, content, mimeType });
+  }
   public async pickBinaryFile(accept: string): Promise<PickedBinaryFile | null> {
     this.lastPickAccept = accept;
     if (this.nextPickError !== null) {
@@ -237,5 +245,31 @@ export class FakeTimbreStorage implements TimbreStoragePort {
   public saveCustomTimbres(presets: readonly CustomTimbrePreset[]): void {
     this.presets = [...presets];
     this.saveCount += 1;
+  }
+}
+
+export class FakeStemExporter implements StemExportPort {
+  public requests: StemExportRequest[] = [];
+  public wavBytes: Uint8Array = new Uint8Array([
+    0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00,
+    0x57, 0x41, 0x56, 0x45,
+  ]);
+  public throwError: Error | null = null;
+  public onRender: ((request: StemExportRequest) => void) | null = null;
+
+  public renderStem(request: StemExportRequest): StemExportResult {
+    this.requests.push(request);
+    this.onRender?.(request);
+    if (this.throwError) {
+      throw this.throwError;
+    }
+    return {
+      wavBytes: this.wavBytes,
+      sampleRate: request.sampleRate ?? 22050,
+      channels: 2,
+      frameCount: 64,
+      durationSec: 2.4,
+      peakLinear: 0.5,
+    };
   }
 }

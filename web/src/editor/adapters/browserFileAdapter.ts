@@ -15,8 +15,9 @@ export class BrowserFileAdapter implements BrowserFilePort {
     }
   }
 
-  public downloadTextFile(filename: string, content: string, mimeType: string): void {
-    const blob = new Blob([content], { type: mimeType });
+  public downloadTextFile(filename: string, content: string | Uint8Array, mimeType: string): void {
+    const payload: BlobPart = content instanceof Uint8Array ? new Uint8Array(content) : content;
+    const blob = new Blob([payload], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -24,7 +25,11 @@ export class BrowserFileAdapter implements BrowserFilePort {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    URL.revokeObjectURL(url);
+    if (typeof setTimeout === "function") {
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } else {
+      URL.revokeObjectURL(url);
+    }
   }
 
   public pickBinaryFile(accept: string): Promise<PickedBinaryFile | null> {

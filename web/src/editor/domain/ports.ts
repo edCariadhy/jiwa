@@ -141,7 +141,7 @@ export interface ViewportScrollPort {
 
 /** 14. Local file I/O, clipboard & dirty unload guard contract (4 methods) */
 export interface BrowserFilePort {
-  downloadTextFile(filename: string, content: string, mimeType: string): void;
+  downloadTextFile(filename: string, content: string | Uint8Array, mimeType: string): void;
   pickBinaryFile(accept: string): Promise<PickedBinaryFile | null>;
   copyToClipboard(text: string): Promise<boolean>;
   setDirtyUnloadGuard(isDirty: boolean): void;

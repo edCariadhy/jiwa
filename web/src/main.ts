@@ -6,7 +6,7 @@ import { EditorShell, type EditorConfig } from "./editor/adapters/editorShell";
 import { StudioMoodAdapter } from "./editor/adapters/studioMoodAdapter";
 import { TimbreStorageAdapter } from "./editor/adapters/timbreStorageAdapter";
 import { createVerovioEngraver } from "./engraver";
-import { createWebAudioPlayer } from "./playback";
+import { createPureStemExporter, createWebAudioPlayer } from "./playback";
 
 interface AppBootstrapConfig extends EditorConfig {
   readonly forceSynth: boolean;
@@ -47,6 +47,7 @@ async function bootstrap(): Promise<void> {
   const core = new WasmScoreCoreClient();
   const engraver = createVerovioEngraver();
   const playback = createWebAudioPlayer({ forceSynth: config.forceSynth });
+  const stemExporter = createPureStemExporter();
 
   const shell = new EditorShell({
     coreLife: core,
@@ -62,6 +63,7 @@ async function bootstrap(): Promise<void> {
     pbObs: playback,
     pbDispose: playback,
     files: new BrowserFileAdapter(),
+    stemExporter,
     timbreStorage: new TimbreStorageAdapter(),
     studioMood,
     config,

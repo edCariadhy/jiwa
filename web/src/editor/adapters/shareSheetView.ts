@@ -1,5 +1,89 @@
+import type { MixState, PlaybackPlan, StemExportRequest } from "../../contracts";
 import type { EditorAction, EditorSnapshot, RecordedShareLink } from "../domain/actions";
-import { type PartShareSlugEntry, resolvePartShareSlugs } from "../domain/rehearsalState";
+import {
+  type PartShareSlugEntry,
+  type RehearsalState,
+  resolvePartShareSlugs,
+} from "../domain/rehearsalState";
+
+function sanitizeStemSlug(raw: string, fallback: string): string {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+/**
+ * Immutable zero-DOM Value Object encapsulating deterministic WAV stem export metadata,
+ * explicit mix-mode overrides (full vs hard-solo with empty mutes), and stage projection.
+ */
+export class StemExportTarget {
+  public readonly kind: "full" | "part";
+  public readonly partId: string | null;
+  public readonly scoreSlug: string;
+  public readonly partSlug: string;
+
+  private constructor(params: {
+    readonly kind: "full" | "part";
+    readonly partId: string | null;
+    readonly scoreSlug: string;
+    readonly partSlug: string;
+  }) {
+    this.kind = params.kind;
+    this.partId = params.partId;
+    this.scoreSlug = params.scoreSlug;
+    this.partSlug = params.partSlug;
+  }
+
+  public static full(scoreTitle: string): StemExportTarget {
+    return new StemExportTarget({
+      kind: "full",
+      partId: null,
+      scoreSlug: sanitizeStemSlug(scoreTitle, "score"),
+      partSlug: "full",
+    });
+  }
+
+  public static part(scoreTitle: string, partId: string, partSlug: string): StemExportTarget {
+    return new StemExportTarget({
+      kind: "part",
+      partId,
+      scoreSlug: sanitizeStemSlug(scoreTitle, "score"),
+      partSlug: sanitizeStemSlug(partSlug, "part"),
+    });
+  }
+
+  public busyKey(): string {
+    return this.kind === "full" ? "full" : `part:${this.partId}`;
+  }
+
+  public filename(): string {
+    return `${this.scoreSlug}-${this.partSlug}.wav`;
+  }
+
+  public mixState(): MixState {
+    if (this.kind === "full") {
+      return { mode: "full", focusedPartId: null, mutedPartIds: [] };
+    }
+    return { mode: "hard-solo", focusedPartId: this.partId, mutedPartIds: [] };
+  }
+
+  public toExportRequest(plan: PlaybackPlan, rehearsal: RehearsalState): StemExportRequest {
+    return {
+      plan,
+      mix: this.mixState(),
+      loopBracket: rehearsal.loopBracket,
+      tempo: rehearsal.tempoTrainer,
+      stagePositions: Object.fromEntries(rehearsal.stagePositions.entries()),
+    };
+  }
+
+  public downloadedStatus(): string {
+    return `Downloaded ${this.filename()}`;
+  }
+}
 
 export interface ShareSheetStemExportSlot {
   readonly enabled: boolean;
@@ -12,6 +96,7 @@ export interface ShareSheetStemExportSlot {
 export interface ShareSheetCallbacks {
   readonly dispatch: (action: EditorAction) => void;
   readonly stemExportSlot?: ShareSheetStemExportSlot | null;
+  readonly getStemExportSlot?: () => ShareSheetStemExportSlot | null;
 }
 
 /**
@@ -60,6 +145,10 @@ export class ShareSheetViewModel {
   public isAudioBusy(): boolean {
     return this.audioSlot !== null && this.audioSlot.busyTarget !== null;
   }
+
+  public ariaBusyValue(): "true" | "false" {
+    return this.isAudioBusy() ? "true" : "false";
+  }
 }
 
 /**
@@ -76,6 +165,7 @@ export class ShareSheetView {
   private audioFullBtn: HTMLButtonElement | null = null;
   private audioPartButtons = new Map<string, HTMLButtonElement>();
   private audioStatusEl: HTMLParagraphElement | null = null;
+  private activeAudioSlot: ShareSheetStemExportSlot | null = null;
   private lastPartSig = "";
   private lastAudioPartSig = "";
   private lastAudioVisible = false;
@@ -143,7 +233,10 @@ export class ShareSheetView {
   }
 
   public render(snap: EditorSnapshot): void {
-    const vm = ShareSheetViewModel.fromSnapshot(snap, this.cb.stemExportSlot ?? null);
+    this.activeAudioSlot = this.cb.getStemExportSlot
+      ? this.cb.getStemExportSlot()
+      : (this.cb.stemExportSlot ?? null);
+    const vm = ShareSheetViewModel.fromSnapshot(snap, this.activeAudioSlot);
     this.root.hidden = !vm.visible;
     if (!vm.visible) return;
 
@@ -195,6 +288,7 @@ export class ShareSheetView {
     const visible = vm.isAudioSlotVisible();
     this.audioSlotEl.hidden = !visible;
     if (!visible || !vm.audioSlot) {
+      this.audioSlotEl.removeAttribute("aria-busy");
       if (this.lastAudioVisible || this.audioSlotEl.childNodes.length > 0) {
         this.audioSlotEl.replaceChildren();
         this.audioFullBtn = null;
@@ -213,6 +307,7 @@ export class ShareSheetView {
     }
 
     const busy = vm.isAudioBusy();
+    this.audioSlotEl.setAttribute("aria-busy", vm.ariaBusyValue());
     if (this.audioFullBtn) this.audioFullBtn.disabled = busy;
     for (const btn of this.audioPartButtons.values()) {
       btn.disabled = busy;
@@ -234,7 +329,7 @@ export class ShareSheetView {
     fullBtn.dataset.testid = "export-stem-full";
     fullBtn.textContent = "Download Full Mix (.wav)";
     fullBtn.addEventListener("click", () => {
-      this.cb.stemExportSlot?.onExportFull();
+      this.activeAudioSlot?.onExportFull();
     });
     this.audioFullBtn = fullBtn;
 
@@ -249,7 +344,7 @@ export class ShareSheetView {
       btn.dataset.partId = entry.partId;
       btn.textContent = entry.label;
       btn.addEventListener("click", () => {
-        this.cb.stemExportSlot?.onExportPart(entry.partId, entry.slug);
+        this.activeAudioSlot?.onExportPart(entry.partId, entry.slug);
       });
       this.audioPartButtons.set(entry.partId, btn);
       grid.appendChild(btn);

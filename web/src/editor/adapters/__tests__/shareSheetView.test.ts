@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import type { HistoryMeta, ScoreDTO } from "../../../contracts";
+import type { HistoryMeta, PlaybackPlan, ScoreDTO } from "../../../contracts";
 import { EditorSessionFactory } from "../../domain/editorSession";
-import { ShareSheetView, ShareSheetViewModel, type ShareSheetStemExportSlot } from "../shareSheetView";
+import { RehearsalState } from "../../domain/rehearsalState";
+import {
+  ShareSheetView,
+  ShareSheetViewModel,
+  StemExportTarget,
+  type ShareSheetStemExportSlot,
+} from "../shareSheetView";
 
 const HIST: HistoryMeta = { revision: 1, cleanRevision: 1, isDirty: false, canUndo: false, canRedo: false };
 
@@ -159,5 +165,102 @@ describe("ShareSheetView & ShareSheetViewModel (RD2 / AC-8)", () => {
     view.root.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(dispatch).toHaveBeenCalledWith({ type: "CloseActivePopover" });
     expect(parentSpy).not.toHaveBeenCalled();
+  });
+
+  it("builds deterministic StemExportTarget payloads with empty mutes, slug fallbacks, and Record stagePositions (FX-06b–FX-06d)", () => {
+    const score = makeSatbScore();
+    const rehearsal = RehearsalState.createDefault(score)
+      .withToggleArrangeMute("p_2")
+      .withLoopBracket({ startMeasureIndex: 0, endMeasureIndex: 1 })
+      .withTempoRate(7500)
+      .withStagePosition("p_1", { x: 0.12, y: 0.34 });
+
+    const plan: PlaybackPlan = {
+      scoreRevision: 1,
+      tempoBpm: 96,
+      totalDurationBeat: { num: 2, den: 1 },
+      totalDurationSec: 5,
+      events: [],
+      playheadSpans: [],
+      measureSpans: [],
+    };
+
+    const fullTarget = StemExportTarget.full("Abide With Me!");
+    expect(fullTarget.busyKey()).toBe("full");
+    expect(fullTarget.filename()).toBe("abide-with-me-full.wav");
+    expect(fullTarget.downloadedStatus()).toBe("Downloaded abide-with-me-full.wav");
+    expect(fullTarget.mixState()).toEqual({ mode: "full", focusedPartId: null, mutedPartIds: [] });
+
+    const fullReq = fullTarget.toExportRequest(plan, rehearsal);
+    expect(fullReq.mix).toEqual({ mode: "full", focusedPartId: null, mutedPartIds: [] });
+    expect(fullReq.loopBracket).toEqual({ startMeasureIndex: 0, endMeasureIndex: 1 });
+    expect(fullReq.tempo).toEqual({ rateBps: 7500, rampStepBps: 0 });
+    expect(fullReq.stagePositions?.p_1).toEqual({ x: 0.12, y: 0.34 });
+
+    const blankTitleTarget = StemExportTarget.full("!!!");
+    expect(blankTitleTarget.filename()).toBe("score-full.wav");
+
+    const partTarget = StemExportTarget.part("Abide With Me", "p_1", "Soprano");
+    expect(partTarget.busyKey()).toBe("part:p_1");
+    expect(partTarget.filename()).toBe("abide-with-me-soprano.wav");
+    expect(partTarget.mixState()).toEqual({ mode: "hard-solo", focusedPartId: "p_1", mutedPartIds: [] });
+
+    const fallbackPartTarget = StemExportTarget.part("   ", "p_4", "!!!");
+    expect(fallbackPartTarget.filename()).toBe("score-part.wav");
+  });
+
+  it("resolves getStemExportSlot dynamically without stale closures and syncs aria-busy (M6.2, FX-06e)", () => {
+    const dispatch = vi.fn();
+    const firstFull = vi.fn();
+    const secondFull = vi.fn();
+    const secondPart = vi.fn();
+
+    let currentSlot: ShareSheetStemExportSlot = {
+      enabled: true,
+      busyTarget: null,
+      statusText: "",
+      onExportFull: firstFull,
+      onExportPart: vi.fn(),
+    };
+
+    const view = new ShareSheetView({
+      dispatch,
+      getStemExportSlot: () => currentSlot,
+    });
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: makeSatbScore(), history: HIST, diagnostics: [] });
+    session.applyAction({ type: "ToggleActivePopover", popover: "share-sheet" });
+    view.render(session.snapshot());
+
+    const slotEl = view.root.querySelector('[data-testid="share-audio-slot"]') as HTMLElement;
+    expect(slotEl.getAttribute("aria-busy")).toBe("false");
+    const fullBtn = slotEl.querySelector('[data-testid="export-stem-full"]') as HTMLButtonElement;
+    fullBtn.click();
+    expect(firstFull).toHaveBeenCalledTimes(1);
+
+    // Swap slot callbacks & busy state dynamically; DOM button is reused without stale closure
+    currentSlot = {
+      enabled: true,
+      busyTarget: "full",
+      statusText: "Rendering abide-full.wav...",
+      onExportFull: secondFull,
+      onExportPart: secondPart,
+    };
+    const busyVm = ShareSheetViewModel.fromSnapshot(session.snapshot(), currentSlot);
+    expect(busyVm.ariaBusyValue()).toBe("true");
+    view.render(session.snapshot());
+    expect(slotEl.getAttribute("aria-busy")).toBe("true");
+    expect(fullBtn.disabled).toBe(true);
+
+    // Back to idle with updated callbacks
+    currentSlot = { ...currentSlot, busyTarget: null, statusText: "Downloaded abide-full.wav" };
+    view.render(session.snapshot());
+    expect(slotEl.getAttribute("aria-busy")).toBe("false");
+    expect(fullBtn.disabled).toBe(false);
+    fullBtn.click();
+    expect(firstFull).toHaveBeenCalledTimes(1);
+    expect(secondFull).toHaveBeenCalledTimes(1);
+    (slotEl.querySelector('[data-testid="export-stem-part-alto"]') as HTMLButtonElement).click();
+    expect(secondPart).toHaveBeenCalledWith("p_2", "alto");
   });
 });
