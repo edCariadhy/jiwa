@@ -41,6 +41,22 @@ func extractImportBytes(arg, uint8ArrayCtor, objectCtor js.Value, policy ImportP
 	return nil, score.NewDomainError(score.ErrUnsupportedMusicXML, "importMusicXml expects string or Uint8Array")
 }
 
+func extractBoundedString(arg, objectCtor js.Value, policy RulePackPayloadPolicy) (string, error) {
+	if arg.Type() != js.TypeString {
+		return "", score.NewDomainError(score.ErrInvalidScore, "expected string argument")
+	}
+	// Box string via Object(arg) because syscall/js panics on Value.Length/Value.Get for primitive strings.
+	strLen := objectCtor.Invoke(arg).Get("length").Int()
+	if err := policy.ValidateLength(strLen); err != nil {
+		return "", err
+	}
+	raw := arg.String()
+	if err := policy.ValidateLength(len(raw)); err != nil {
+		return "", err
+	}
+	return raw, nil
+}
+
 func main() {
 	handler := NewBridgeHandler()
 	uint8ArrayCtor := js.Global().Get("Uint8Array")
@@ -94,11 +110,37 @@ func main() {
 		}
 		return handler.Redo()
 	})
-	register(bridge, "lint", func(_ js.Value, _ []js.Value) any {
+	register(bridge, "listRulePacks", func(_ js.Value, _ []js.Value) any {
 		if handler == nil {
 			return "[]"
 		}
-		return handler.Lint()
+		return handler.ListRulePacks()
+	})
+	register(bridge, "setRulePack", func(_ js.Value, args []js.Value) any {
+		if handler == nil {
+			return disposedErr
+		}
+		if len(args) < 1 || args[0].Type() == js.TypeUndefined || args[0].Type() == js.TypeNull {
+			return handler.RejectRulePack(score.NewDomainError(score.ErrInvalidScore, "missing rule pack request"))
+		}
+		reqJSON, err := extractBoundedString(args[0], objectCtor, handler.rulePackPolicy)
+		if err != nil {
+			return handler.RejectRulePack(err)
+		}
+		return handler.SetRulePack(reqJSON)
+	})
+	register(bridge, "lint", func(_ js.Value, args []js.Value) any {
+		if handler == nil {
+			return "[]"
+		}
+		if len(args) < 1 || args[0].Type() == js.TypeUndefined || args[0].Type() == js.TypeNull {
+			return handler.Lint()
+		}
+		optPack, err := extractBoundedString(args[0], objectCtor, handler.rulePackPolicy)
+		if err != nil {
+			return handler.errorResponse(err)
+		}
+		return handler.Lint(optPack)
 	})
 	register(bridge, "compilePlayback", func(_ js.Value, args []js.Value) any {
 		if handler == nil {
