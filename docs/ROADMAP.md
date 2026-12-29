@@ -24,7 +24,7 @@ Browser-based music editors often feel sluggish, hide behind heavy servers, or l
 
 ## Shipped Foundations
 
-All core symbolic, engraving, and client-side audio milestones below are merged on `main`:
+All core symbolic, engraving, client-side audio, and rehearsal-sharing milestones below are merged on `main`:
 
 | Milestone | Key Capabilities |
 |---|---|
@@ -33,14 +33,16 @@ All core symbolic, engraving, and client-side audio milestones below are merged 
 | Expressive notation | Polyphonic chords, 4 voices per staff, articulations, fermatas, grace notes, tuplets, repeats |
 | Ensemble & transposition | Generic instrument catalog, written vs. sounding transposition, `.mxl` browser import |
 | Customizable timbre DSP | Core timbre schema, MusicXML persistence, Web Audio vocal/instrument formant shaping |
+| 8-voice divisi (`SSAATTBB`) | First-class `ssaattbb-choir` preset (`S1..B2`), collision-free divisi link focus, 12-staff spotlight, `1–9` shortcuts |
+| Studio onboarding & moods | Asymmetric first-run audition hero, offline-first Indigo 2026 default theme with Lilac/Pop moods, beat-clicking playhead |
+| Mobile rehearsal & stem export | Touch-first rehearsal dock (`390×844`), 2D choir stage popover, loop range stepper & rep counter, Share Sheet, offline PCM16 `.wav` stem export (`Full Mix`, `Spotlight`, `Isolated Solo`) |
 
 ## Upcoming Open-Source Milestones
 
-### 1. Studio Onboarding & Rehearsal Sharing
+### 1. Pluggable Ensemble Rule Packs
 
-- **Zero-friction onboarding:** Fast first-run experience with playable ensemble templates, instant audible feedback, and unobtrusive keyboard discovery.
-- **Client-side stem & link sharing:** One-click rehearsal links with part-boost presets, bar-loop ranges, and offline-ready isolated voice-part audio export.
-- **Pluggable ensemble rule packs:** Generalize choral voice-leading checks into selectable rule packs (choral, string, keyboard, custom) while keeping the AST ensemble-agnostic.
+- **Selectable rule packs:** Generalize choral voice-leading checks into pluggable rule packs (choral, string, keyboard, custom) while keeping the AST strictly ensemble-agnostic.
+- **Deterministic diagnostics:** Surface clear, non-destructive rule feedback anchored to stable AST node IDs without blocking creative edits.
 
 ### 2. Optional Notation Lenses (`notasi-angka`)
 
