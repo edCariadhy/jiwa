@@ -29,6 +29,15 @@ Wired Wave 1's pure `StemExportPort` into the editor without breaking the frozen
 - **TypeScript Typecheck:** `npm --prefix web run typecheck` -> **PASS** (`0` errors).
 - **Web Unit Suite (2 consecutive runs):** `npm --prefix web run test` -> **PASS** (`44 passed (44)` test files, `347 passed (347)` tests both runs).
 - **Production Build:** `npm --prefix web run build` -> **PASS** (`482ms`).
-- **Playwright Offline E2E (`ac29` + `ac30`):** `npm --prefix web run test:e2e -- ac29-rehearsal-dock-mobile-stage-share.spec.ts ac30-offline-wav-stem-export.spec.ts` -> **PASS** (`6 passed (10.8s)`).
+- **Playwright Offline E2E (`ac29` + `ac30`):** `npm --prefix web run build && npm --prefix web run test:e2e -- ac29-rehearsal-dock-mobile-stage-share.spec.ts ac30-offline-wav-stem-export.spec.ts` -> **PASS** (`6 passed (10.2s)`).
 - **Rehearsal UX Goal Oracle:** `./scripts/goal-rehearsal-ux-oracle.sh` -> **`BIZWF_ORACLE_METRIC=100.0`**, **`CHORAL_WEDGE_SUMMARY: checks=11/11 threshold_ok=True`**.
 - **Protected & Wave-1 Path Audit:** `git diff --name-only main -- web/src/contracts web/src/playback web/src/editor/domain/{actions,effects,editorSession,rehearsalPolicy,rehearsalState}.ts pkg/core cmd web/index.html scripts/goal-rehearsal-ux-oracle.sh scripts/goal-verify.sh testdata/corpus docs/ontology.cue .bizwf/goals .github/workflows Makefile go.mod go.sum` -> **PASS** (empty output).
+
+## Revision Response (`share-audio-slot` hidden in Playwright)
+
+- **Root Cause (no source code defect):** The Playwright run executed `vite preview` against a stale `web/dist/` bundle built at `08:40:23` (`index-DWaV6qsD.js`, missing `stemExporter` and `getStemExportSlot`), prior to the `08:43:23` PR #81 checkout (`2fab259`). Source files on `main` (`web/src/main.ts`, `web/src/editor/adapters/editorShell.ts`, `web/src/editor/adapters/shareSheetView.ts`) already contained the complete wiring.
+- **Repro & Verification:**
+  1. Confirmed `index-DWaV6qsD.js` lacked `stemExporter` / `getStemExportSlot` and reproduced the exact `4/6` `share-audio-slot` hidden failure before rebuilding.
+  2. Rebuilt `web/dist/` (`npm --prefix web run build`, emitting `dist/assets/index-DVwMtIfS.js` in `623ms`).
+  3. Re-ran `npm --prefix web run test:e2e -- ac29-rehearsal-dock-mobile-stage-share.spec.ts ac30-offline-wav-stem-export.spec.ts` -> **`6 passed (10.2s)`** (including `ac29` test 3 and `ac30` `E2E-1`–`E2E-4`).
+- **Scope Note:** `web/playwright.config.ts` and `web/package.json` are outside `05b-tasks.md` write scope, so no build-script changes were made here; running `npm --prefix web run build` before `npm --prefix web run test:e2e` is required whenever switching branches or checking out updated source.
