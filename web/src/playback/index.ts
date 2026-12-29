@@ -45,6 +45,14 @@ export {
   type WarmthDetuneParams,
 } from "./core/timbrePresets";
 export { ValidatedPlaybackPlan } from "./core/validatedPlan";
+export {
+  createPureStemExporter,
+  encodeWav16,
+  renderStemWav,
+  type StemExportPort,
+  type StemExportRequest,
+  type StemExportResult,
+} from "./core/stemExporter";
 export { WebAudioPlayer, type WebAudioPlayerDeps } from "./webAudioPlayer";
 
 /**

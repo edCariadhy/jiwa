@@ -6,7 +6,8 @@ export type PlaybackErrorCode =
   | "ErrInvalidLoopBracket"
   | "ErrInvalidTempoTrainer"
   | "ErrInvalidStagePosition"
-  | "ErrInvalidAuditionPitch";
+  | "ErrInvalidAuditionPitch"
+  | "ErrInvalidStemExport";
 
 export class PlaybackDomainError extends Error {
   readonly code: PlaybackErrorCode;

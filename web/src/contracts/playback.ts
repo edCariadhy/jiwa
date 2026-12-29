@@ -130,3 +130,25 @@ export interface PlaybackPort {
   onBackendChange(cb: (mode: AudioBackendMode) => void): () => void;
   dispose(): void;
 }
+
+export interface StemExportRequest {
+  readonly plan: PlaybackPlan;
+  readonly mix: MixState;
+  readonly loopBracket?: LoopBracket | null;
+  readonly tempo?: TempoTrainerConfig;
+  readonly stagePositions?: Readonly<Record<string, StagePosition>>;
+  readonly sampleRate?: number; // integer in [8000..96000], default 22050
+}
+
+export interface StemExportResult {
+  readonly wavBytes: Uint8Array;
+  readonly sampleRate: number;
+  readonly channels: 2;
+  readonly frameCount: number;
+  readonly durationSec: number;
+  readonly peakLinear: number;
+}
+
+export interface StemExportPort {
+  renderStem(request: StemExportRequest): StemExportResult;
+}
