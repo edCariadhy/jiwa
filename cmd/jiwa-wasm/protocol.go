@@ -85,26 +85,30 @@ func (p ImportPayloadPolicy) ValidateBytes(raw []byte) error {
 
 // BridgeHandler encapsulates a single-threaded *session.Session with pure JSON envelope routing.
 type BridgeHandler struct {
-	session      *session.Session
-	compiler     playback.DefaultPlaybackCompiler
-	linter       lint.ChoralLinter
-	dsl          dsl.DslParser
-	xml          musicxml.MusicXMLCodec
-	links        score.RehearsalLinkCodec
-	importPolicy ImportPayloadPolicy
+	session        *session.Session
+	compiler       playback.DefaultPlaybackCompiler
+	rulePacks      *RulePackSessionState
+	rulePackPolicy RulePackPayloadPolicy
+	dsl            dsl.DslParser
+	xml            musicxml.MusicXMLCodec
+	links          score.RehearsalLinkCodec
+	importPolicy   ImportPayloadPolicy
 }
 
 // NewBridgeHandler creates a BridgeHandler initialized with the default 4-bar 4/4 score.
 func NewBridgeHandler() *BridgeHandler {
 	return &BridgeHandler{
-		session:      session.New(),
-		importPolicy: DefaultImportPayloadPolicy(),
+		session:        session.New(),
+		rulePacks:      NewRulePackSessionState(lint.DefaultRulePackRegistry()),
+		rulePackPolicy: DefaultRulePackPayloadPolicy(),
+		importPolicy:   DefaultImportPayloadPolicy(),
 	}
 }
 
-// NewSession resets the active session and returns the initial Score + HistoryMeta JSON.
+// NewSession resets the active session and active rule pack, returning Score + HistoryMeta JSON.
 func (h *BridgeHandler) NewSession() string {
 	h.session = session.New()
+	h.rulePacks.Reset()
 	return marshalCompact(SessionInitResponse{
 		Ok:      true,
 		Score:   h.session.Snapshot(),
@@ -191,9 +195,52 @@ func (h *BridgeHandler) Redo() string {
 	return h.outcomeResponse(outcome)
 }
 
-// Lint runs the pure-Go choral linter on the active score snapshot.
-func (h *BridgeHandler) Lint() string {
-	return marshalCompact(h.nonNilDiagnostics())
+// ListRulePacks returns built-in rule pack summaries in canonical order.
+func (h *BridgeHandler) ListRulePacks() string {
+	return marshalCompact(h.rulePacks.List())
+}
+
+// SetRulePack validates reqJSON and atomically updates the active rule pack on success.
+func (h *BridgeHandler) SetRulePack(reqJSON string) string {
+	pack, err := h.rulePacks.Apply(reqJSON)
+	if err != nil {
+		return h.RejectRulePack(err)
+	}
+	return marshalCompact(SetRulePackResponse{
+		Ok:          true,
+		ActivePack:  pack.Summary(),
+		Diagnostics: h.nonNilDiagnostics(),
+	})
+}
+
+// RejectRulePack returns a fail-closed SetRulePackResponse carrying live activePack and diagnostics.
+func (h *BridgeHandler) RejectRulePack(err error) string {
+	return marshalCompact(SetRulePackResponse{
+		Ok:          false,
+		ActivePack:  h.rulePacks.Active().Summary(),
+		Diagnostics: h.nonNilDiagnostics(),
+		Error:       score.ToDomainError(err),
+	})
+}
+
+// Lint runs the active rule pack, or a stateless one-off override if optPackArg is supplied.
+func (h *BridgeHandler) Lint(optPackArg ...string) string {
+	if len(optPackArg) == 0 {
+		return marshalCompact(h.nonNilDiagnostics())
+	}
+	trimmed := strings.TrimSpace(optPackArg[0])
+	if trimmed == "" || trimmed == "undefined" || trimmed == "null" {
+		return marshalCompact(h.nonNilDiagnostics())
+	}
+	pack, err := h.rulePacks.ResolveOverride(optPackArg[0])
+	if err != nil {
+		return h.errorResponse(err)
+	}
+	diags := lint.AnalyzeWithPack(h.session.Snapshot(), pack)
+	if diags == nil {
+		diags = []lint.Diagnostic{}
+	}
+	return marshalCompact(diags)
 }
 
 // CompilePlayback compiles the current Score into a gapless playback.Plan JSON.
@@ -370,7 +417,7 @@ func (h *BridgeHandler) errorResponse(err error) string {
 }
 
 func (h *BridgeHandler) nonNilDiagnostics() []lint.Diagnostic {
-	diags := h.linter.Analyze(h.session.Snapshot())
+	diags := lint.AnalyzeWithPack(h.session.Snapshot(), h.rulePacks.Active())
 	if diags == nil {
 		return []lint.Diagnostic{}
 	}

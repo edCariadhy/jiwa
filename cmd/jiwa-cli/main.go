@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,54 @@ import (
 	"github.com/jiwa/jiwa/pkg/core/score"
 	"github.com/jiwa/jiwa/pkg/core/session"
 )
+
+// RulePackCatalog is the 1-method consumer-owned port for resolving built-in rule packs.
+type RulePackCatalog interface {
+	Get(id string) (lint.RulePack, bool)
+}
+
+// LintCLIOptions captures parsed, validated flags for `jiwa-cli lint`.
+type LintCLIOptions struct {
+	PackID      string
+	RulesPath   string
+	ScoreTarget string
+	hasPack     bool
+	hasRules    bool
+}
+
+// Validate enforces mutual exclusion, required positional target, and double-stdin guards.
+func (o LintCLIOptions) Validate() error {
+	if o.hasPack && o.hasRules {
+		return score.NewDomainError(score.ErrInvalidTarget, "--pack and --rules are mutually exclusive")
+	}
+	if o.ScoreTarget == "" {
+		return score.NewDomainError(score.ErrInvalidTarget, "missing score path or -")
+	}
+	if o.hasRules && o.RulesPath == "-" && o.ScoreTarget == "-" {
+		return score.NewDomainError(score.ErrInvalidTarget, "cannot read both --rules and score from stdin (-)")
+	}
+	return nil
+}
+
+// ResolvePack resolves the effective rule pack from --pack, --rules, or the default choral pack.
+func (o LintCLIOptions) ResolvePack(catalog RulePackCatalog, readRules func(string) ([]byte, error)) (lint.RulePack, error) {
+	if o.hasRules {
+		raw, err := readRules(o.RulesPath)
+		if err != nil {
+			return lint.RulePack{}, score.NewDomainError(score.ErrInvalidScore, err.Error())
+		}
+		return lint.ParseRulePackJSON(raw)
+	}
+	id := lint.PackIDChoral
+	if o.hasPack {
+		id = o.PackID
+	}
+	pack, ok := catalog.Get(id)
+	if !ok {
+		return lint.RulePack{}, score.NewDomainError(score.ErrInvalidTarget, fmt.Sprintf("unknown rule pack %q", id))
+	}
+	return pack, nil
+}
 
 type replayScript struct {
 	InitialScore json.RawMessage      `json:"initialScore"`
@@ -106,20 +155,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 
 	case "lint":
-		raw, err := readInput(args[1], stdin)
-		if err != nil {
-			writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
-			return 1
-		}
-		s, err := score.DecodeJSON(raw)
-		if err != nil {
-			writeErr(stderr, err)
-			return 1
-		}
-		diags := (lint.ChoralLinter{}).Analyze(s)
-		b, _ := json.Marshal(diags)
-		_, _ = fmt.Fprintln(stdout, string(b))
-		return 0
+		return runLint(args[1:], stdin, stdout, stderr)
 
 	case "import-xml":
 		raw, err := readInput(args[1], stdin)
@@ -300,6 +336,116 @@ func executeReplay(raw []byte) ([]byte, error) {
 	return score.EncodeJSON(sess.Snapshot())
 }
 
+func parseLintArgs(args []string) (LintCLIOptions, error) {
+	var opts LintCLIOptions
+	optsEnded := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !optsEnded {
+			consumed, nextIdx, err := consumeLintFlag(args, i, &opts, &optsEnded)
+			if err != nil {
+				return LintCLIOptions{}, err
+			}
+			if consumed {
+				i = nextIdx
+				continue
+			}
+		}
+		if opts.ScoreTarget != "" {
+			return LintCLIOptions{}, score.NewDomainError(score.ErrInvalidTarget, fmt.Sprintf("unexpected extra argument %q", a))
+		}
+		opts.ScoreTarget = a
+	}
+	if err := opts.Validate(); err != nil {
+		return LintCLIOptions{}, err
+	}
+	return opts, nil
+}
+
+func consumeLintFlag(args []string, i int, opts *LintCLIOptions, optsEnded *bool) (bool, int, error) {
+	a := args[i]
+	if a == "--" {
+		*optsEnded = true
+		return true, i, nil
+	}
+	if a == "--pack" || strings.HasPrefix(a, "--pack=") {
+		val, nextIdx, err := readFlagValue(args, i, "--pack", opts.hasPack)
+		if err != nil {
+			return false, i, err
+		}
+		opts.PackID = val
+		opts.hasPack = true
+		return true, nextIdx, nil
+	}
+	if a == "--rules" || strings.HasPrefix(a, "--rules=") {
+		val, nextIdx, err := readFlagValue(args, i, "--rules", opts.hasRules)
+		if err != nil {
+			return false, i, err
+		}
+		opts.RulesPath = val
+		opts.hasRules = true
+		return true, nextIdx, nil
+	}
+	if a != "-" && strings.HasPrefix(a, "-") {
+		return false, i, score.NewDomainError(score.ErrInvalidTarget, fmt.Sprintf("unknown flag %q", a))
+	}
+	return false, i, nil
+}
+
+func readFlagValue(args []string, i int, name string, alreadySet bool) (string, int, error) {
+	if alreadySet {
+		return "", i, score.NewDomainError(score.ErrInvalidTarget, fmt.Sprintf("duplicate %s flag", name))
+	}
+	a := args[i]
+	prefix := name + "="
+	if strings.HasPrefix(a, prefix) {
+		val := strings.TrimPrefix(a, prefix)
+		if val == "" {
+			return "", i, score.NewDomainError(score.ErrInvalidTarget, fmt.Sprintf("empty value for %s", name))
+		}
+		return val, i, nil
+	}
+	if i+1 >= len(args) || args[i+1] == "" {
+		return "", i, score.NewDomainError(score.ErrInvalidTarget, fmt.Sprintf("missing value for %s", name))
+	}
+	return args[i+1], i + 1, nil
+}
+
+func runLint(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	opts, err := parseLintArgs(args)
+	if err != nil {
+		writeErr(stderr, err)
+		return 1
+	}
+	readRules := func(path string) ([]byte, error) {
+		if path == "-" {
+			return io.ReadAll(io.LimitReader(stdin, lint.MaxRulePackJSONBytes+1))
+		}
+		return os.ReadFile(path)
+	}
+	pack, err := opts.ResolvePack(lint.DefaultRulePackRegistry(), readRules)
+	if err != nil {
+		writeErr(stderr, err)
+		return 1
+	}
+	raw, err := readInput(opts.ScoreTarget, stdin)
+	if err != nil {
+		writeErr(stderr, score.NewDomainError(score.ErrInvalidScore, err.Error()))
+		return 1
+	}
+	s, err := score.DecodeJSON(raw)
+	if err != nil {
+		writeErr(stderr, err)
+		return 1
+	}
+	diags := lint.AnalyzeWithPack(s, pack)
+	if diags == nil {
+		diags = []lint.Diagnostic{}
+	}
+	writeCompactJSON(stdout, diags)
+	return 0
+}
+
 func readInput(target string, stdin io.Reader) ([]byte, error) {
 	if target == "-" {
 		return io.ReadAll(stdin)
@@ -307,8 +453,14 @@ func readInput(target string, stdin io.Reader) ([]byte, error) {
 	return os.ReadFile(target)
 }
 
+func writeCompactJSON(w io.Writer, v any) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	_, _ = w.Write(buf.Bytes())
+}
+
 func writeErr(stderr io.Writer, err error) {
-	domErr := score.ToDomainError(err)
-	b, _ := json.Marshal(domErr)
-	_, _ = fmt.Fprintln(stderr, string(b))
+	writeCompactJSON(stderr, score.ToDomainError(err))
 }

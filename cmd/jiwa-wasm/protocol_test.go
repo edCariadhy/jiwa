@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jiwa/jiwa/pkg/core/lint"
 	"github.com/jiwa/jiwa/pkg/core/playback"
 	"github.com/jiwa/jiwa/pkg/core/score"
 )
@@ -1212,4 +1213,215 @@ func TestWasmProtocolSSAATTBBDivisiAndLinks(t *testing.T) {
 			t.Fatalf("expected ErrInvalidTarget for focus %q, got %s", badFocus, raw)
 		}
 	}
+}
+
+func TestWasmProtocolRulePacks(t *testing.T) {
+	const tightSopranoJSON = `{"id":"custom-tight-soprano","name":"Tight Soprano","ranges":{"soprano":{"minMidi":60,"maxMidi":67}},"voiceLeading":{"parallelFifths":false,"parallelOctaves":false,"voiceCrossing":false}}`
+
+	putSopranoNote := func(t *testing.T, h *BridgeHandler, step string, alter int64, octave int64, durNum, durDen int64) {
+		t.Helper()
+		snap := h.session.Snapshot()
+		mID := string(snap.MeasureMap[0].MeasureID)
+		vID := snap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+		cmd, _ := json.Marshal(map[string]any{
+			"type":      "PutEvent",
+			"measureId": mID,
+			"voiceId":   vID,
+			"offset":    map[string]any{"num": 0, "den": 1},
+			"kind":      "note",
+			"duration":  map[string]any{"num": durNum, "den": durDen},
+			"pitch":     map[string]any{"step": step, "alter": alter, "octave": octave},
+		})
+		raw := h.Dispatch(string(cmd))
+		var resp DispatchResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil || !resp.Ok {
+			t.Fatalf("PutEvent failed: %s (%v)", raw, err)
+		}
+	}
+
+	t.Run("F-AC5-LIST canonical built-in order and camelCase builtIn", func(t *testing.T) {
+		h := NewBridgeHandler()
+		raw := h.ListRulePacks()
+		var list []lint.RulePackSummary
+		if err := json.Unmarshal([]byte(raw), &list); err != nil {
+			t.Fatalf("unmarshal ListRulePacks: %v (%s)", err, raw)
+		}
+		want := []string{"choral", "strings", "keyboard", "none"}
+		if len(list) != len(want) {
+			t.Fatalf("len=%d, want %d (%s)", len(list), len(want), raw)
+		}
+		for i, id := range want {
+			if list[i].ID != id || !list[i].BuiltIn {
+				t.Fatalf("list[%d]=%+v, want id=%q builtIn=true", i, list[i], id)
+			}
+		}
+		if !strings.Contains(raw, `"builtIn":true`) {
+			t.Fatalf("expected camelCase builtIn:true in %s", raw)
+		}
+	})
+
+	t.Run("F-AC5-STATE persistence across mutations, stateless override, and NewSession reset", func(t *testing.T) {
+		h := NewBridgeHandler()
+		var initResp DispatchResponse
+		if err := json.Unmarshal([]byte(h.NewPreset(`"satb-choir"`)), &initResp); err != nil || !initResp.Ok {
+			t.Fatalf("NewPreset failed: %v", err)
+		}
+		putSopranoNote(t, h, "B", -1, 4, 1, 4) // MIDI 70 (Bb4): ok in choral, high in tight soprano
+
+		var setChoral SetRulePackResponse
+		if err := json.Unmarshal([]byte(h.SetRulePack(`{"packId":"choral"}`)), &setChoral); err != nil || !setChoral.Ok {
+			t.Fatalf("SetRulePack(choral) failed: %+v (%v)", setChoral, err)
+		}
+		if got := h.Lint(); got != "[]" {
+			t.Fatalf("expected [] under choral, got %s", got)
+		}
+
+		reqCustom, _ := json.Marshal(SetRulePackRequest{CustomJSON: tightSopranoJSON})
+		var setCustom SetRulePackResponse
+		if err := json.Unmarshal([]byte(h.SetRulePack(string(reqCustom))), &setCustom); err != nil || !setCustom.Ok {
+			t.Fatalf("SetRulePack(custom) failed: %+v (%v)", setCustom, err)
+		}
+		if setCustom.ActivePack.ID != "custom-tight-soprano" || setCustom.ActivePack.BuiltIn {
+			t.Fatalf("unexpected activePack: %+v", setCustom.ActivePack)
+		}
+		if len(setCustom.Diagnostics) == 0 || setCustom.Diagnostics[0].RulePackID != "custom-tight-soprano" {
+			t.Fatalf("expected custom-tight-soprano diagnostics, got %+v", setCustom.Diagnostics)
+		}
+
+		// Persistence across Undo / Redo / LoadJSON / Export->ImportXML / RehearsalLink / NewPreset
+		assertCustomDiag := func(label, raw string) {
+			t.Helper()
+			if !strings.Contains(raw, `"rulePackId":"custom-tight-soprano"`) {
+				t.Fatalf("%s: expected custom-tight-soprano diagnostic in %s", label, raw)
+			}
+		}
+		exportedJSON := h.ExportJSON()
+		exportedXML := h.ExportMusicXML()
+		var encRes score.RehearsalLinkEncodeResult
+		_ = json.Unmarshal([]byte(h.EncodeRehearsalLink(`{"mode":"rehearse","focus":"all"}`)), &encRes)
+
+		assertCustomDiag("LoadJSON", h.LoadJSON(exportedJSON))
+		assertCustomDiag("ImportMusicXML", h.ImportMusicXML(exportedXML))
+		assertCustomDiag("DecodeRehearsalLink", h.DecodeRehearsalLink(encRes.Hash))
+
+		putSopranoNote(t, h, "A", 0, 4, 1, 4) // MIDI 69
+		assertCustomDiag("Undo", h.Undo())
+		assertCustomDiag("Redo", h.Redo())
+
+		// DSL mutation keeps activePack.
+		snap := h.session.Snapshot()
+		dslReq, _ := json.Marshal(map[string]any{
+			"input":     "@mf a4:4",
+			"mode":      "note",
+			"staffId":   string(snap.Parts[0].Staves[0].StaffID),
+			"measureId": string(snap.MeasureMap[0].MeasureID),
+			"voiceId":   snap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID,
+			"offset":    map[string]any{"num": 0, "den": 1},
+		})
+		assertCustomDiag("ParseDslAndApply", h.ParseDslAndApply(string(dslReq)))
+
+		// Stateless override Lint("none") does NOT mutate activePack.
+		if got := h.Lint("none"); got != "[]" {
+			t.Fatalf("expected Lint(\"none\") == [], got %s", got)
+		}
+		assertCustomDiag("Lint after override", h.Lint())
+
+		// NewPreset preserves activePack; NewSession resets activePack back to choral.
+		presetRaw := h.NewPreset(`"satb-choir"`)
+		putSopranoNote(t, h, "B", -1, 4, 1, 4)
+		if !strings.Contains(h.Lint(), `"rulePackId":"custom-tight-soprano"`) {
+			t.Fatalf("expected NewPreset to preserve activePack (presetResp=%s)", presetRaw)
+		}
+		h.NewSession()
+		var sessInit DispatchResponse
+		_ = json.Unmarshal([]byte(h.NewPreset(`"satb-choir"`)), &sessInit)
+		putSopranoNote(t, h, "B", -1, 4, 1, 4)
+		if got := h.Lint(); got != "[]" {
+			t.Fatalf("expected NewSession to reset activePack to choral, got %s", got)
+		}
+	})
+
+	t.Run("F-AC5-UNDEF zero-arg, empty, undefined, and null lint calls use activePack", func(t *testing.T) {
+		h := NewBridgeHandler()
+		_ = h.NewPreset(`"satb-choir"`)
+		putSopranoNote(t, h, "C", 0, 6, 1, 4)
+		want := h.Lint()
+		for _, arg := range []string{"", " ", "undefined", "null"} {
+			if got := h.Lint(arg); got != want {
+				t.Fatalf("Lint(%q)=%s, want %s", arg, got, want)
+			}
+		}
+	})
+
+	t.Run("F-AC5-1MIB rejects oversized rule-pack payloads before mutation", func(t *testing.T) {
+		policy := DefaultRulePackPayloadPolicy()
+		if err := policy.ValidateLength(MaxRulePackBytes + 1); err == nil || score.ToDomainError(err).Code != score.ErrPayloadTooLarge {
+			t.Fatalf("expected ErrPayloadTooLarge, got %v", err)
+		}
+		h := NewBridgeHandler()
+		oversized := strings.Repeat(" ", MaxRulePackBytes+1)
+		raw := h.SetRulePack(oversized)
+		var resp SetRulePackResponse
+		if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if resp.Ok || resp.Error == nil || resp.Error.Code != score.ErrPayloadTooLarge || resp.ActivePack.ID != lint.PackIDChoral {
+			t.Fatalf("unexpected oversized response: %+v", resp)
+		}
+	})
+
+	t.Run("F-AC6-ATOMIC rejects invalid setRulePack payloads without mutating activePack", func(t *testing.T) {
+		h := NewBridgeHandler()
+		_ = h.NewPreset(`"satb-choir"`)
+		putSopranoNote(t, h, "C", 0, 6, 1, 4)
+		wantLint := h.Lint()
+
+		badPayloads := []string{
+			"",
+			"not-json",
+			"{}",
+			`{"packId":"choral","customJson":"{}"}`,
+			`{"packId":"choral","customJson":""}`,
+			`{"packId":"unknown"}`,
+			`{"packId":""}`,
+			`{"packId":"choral","extra":1}`,
+			`{"customJson":"{\"id\":\"\"}"}`,
+		}
+		for _, p := range badPayloads {
+			raw := h.SetRulePack(p)
+			var resp SetRulePackResponse
+			if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+				t.Fatalf("payload %q unmarshal: %v (%s)", p, err, raw)
+			}
+			if resp.Ok || resp.Error == nil || resp.ActivePack.ID != lint.PackIDChoral {
+				t.Fatalf("payload %q should fail atomically, got %s", p, raw)
+			}
+			if got := h.Lint(); got != wantLint {
+				t.Fatalf("payload %q mutated activePack lint: got %s want %s", p, got, wantLint)
+			}
+		}
+	})
+
+	t.Run("F-AC6-PARITY preserves literal >= and matches lint.AnalyzeWithPack", func(t *testing.T) {
+		h := NewBridgeHandler()
+		_ = h.NewPreset(`"satb-choir"`)
+		putSopranoNote(t, h, "G", 0, 5, 1, 1) // MIDI 79 whole note -> TESSITURA_STRAIN
+
+		got := h.Lint()
+		if !strings.Contains(got, string(lint.CodeTessituraStrain)) || !strings.Contains(got, ">=") || strings.Contains(got, `\u003e=`) {
+			t.Fatalf("expected literal >= without HTML escaping in %s", got)
+		}
+
+		reg := lint.DefaultRulePackRegistry()
+		for _, id := range []string{"choral", "strings", "keyboard", "none"} {
+			pack, _ := reg.Get(id)
+			want := marshalCompact(lint.AnalyzeWithPack(h.session.Snapshot(), pack))
+			if want == "null" {
+				want = "[]"
+			}
+			if gotOverride := h.Lint(id); gotOverride != want {
+				t.Fatalf("Lint(%q)=%s, want %s", id, gotOverride, want)
+			}
+		}
+	})
 }
