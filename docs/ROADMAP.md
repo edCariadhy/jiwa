@@ -36,20 +36,17 @@ All core symbolic, engraving, client-side audio, and rehearsal-sharing milestone
 | 8-voice divisi (`SSAATTBB`) | First-class `ssaattbb-choir` preset (`S1..B2`), collision-free divisi link focus, 12-staff spotlight, `1–9` shortcuts |
 | Studio onboarding & moods | Asymmetric first-run audition hero, offline-first Indigo 2026 default theme with Lilac/Pop moods, beat-clicking playhead |
 | Mobile rehearsal & stem export | Touch-first rehearsal dock (`390×844`), 2D choir stage popover, loop range stepper & rep counter, Share Sheet, offline PCM16 `.wav` stem export (`Full Mix`, `Spotlight`, `Isolated Solo`) |
+| Pluggable ensemble rule packs | Selectable `choral` (default), `strings`, `keyboard`, `none`, and validated custom JSON rule packs across `pkg/core/lint`, `jiwa-cli`, `jiwa-wasm`, and the Arrange-only linter rail with click-to-jump diagnostics |
+| Engraved score header & tempo | MuseScore-style sheet header directly above Measure 1 (centered serif title, right-aligned italic composer, engraved SVG quarter-note tempo mark `= BPM`) with inline Arrange editing and read-only Rehearse presentation |
 
 ## Upcoming Open-Source Milestones
 
-### 1. Pluggable Ensemble Rule Packs
-
-- **Selectable rule packs:** Generalize choral voice-leading checks into pluggable rule packs (choral, string, keyboard, custom) while keeping the AST strictly ensemble-agnostic.
-- **Deterministic diagnostics:** Surface clear, non-destructive rule feedback anchored to stable AST node IDs without blocking creative edits.
-
-### 2. Optional Notation Lenses (`notasi-angka`)
+### 1. Optional Notation Lenses (`notasi-angka`)
 
 - **Pluggable numbered-notation renderer:** Deliver Indonesian numbered musical notation (*notasi angka*) as an optional lens over the exact same semantic AST.
 - **Zero core bloat:** Keep alternate notation lenses opt-in with zero default toolbar footprint for Western-staff users.
 
-### 3. Open Extension Ports (Overlays & Audition)
+### 2. Open Extension Ports (Overlays & Audition)
 
 - **Ghost-note diff overlay:** Translucent preview layer on the score canvas with A/B playback audition (Original vs. Proposed) before applying typed Commands.
 - **Bar-level review & rehearsal overlays:** Narrow read-only UI slots for external providers or plugins to attach bar-level review flags, cropped source comparisons, or rehearsal heatmaps without mutating `pkg/core` directly.
