@@ -82,6 +82,7 @@ export class GhostDiffBarViewModel {
 export class GhostDiffBarView {
   public readonly root: HTMLElement;
   private readonly cb: GhostDiffBarCallbacks;
+  private lastRenderSig: string | null = null;
 
   public constructor(cb: GhostDiffBarCallbacks) {
     this.cb = cb;
@@ -96,8 +97,16 @@ export class GhostDiffBarView {
   public render(snap: EditorSnapshot): void {
     const vm = GhostDiffBarViewModel.fromSnapshot(snap);
     if (!vm.isVisible()) {
-      this.root.hidden = true;
-      this.root.replaceChildren();
+      if (this.lastRenderSig !== null || !this.root.hidden || this.root.childNodes.length > 0) {
+        this.root.hidden = true;
+        this.root.replaceChildren();
+        this.lastRenderSig = null;
+      }
+      return;
+    }
+
+    const sig = JSON.stringify([vm.summaryChips(), vm.undoNotice(), vm.auditionButtonLabel(), vm.auditionPressed()]);
+    if (sig === this.lastRenderSig && !this.root.hidden) {
       return;
     }
 
@@ -151,5 +160,6 @@ export class GhostDiffBarView {
     children.push(actions);
 
     this.root.replaceChildren(...children);
+    this.lastRenderSig = sig;
   }
 }

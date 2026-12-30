@@ -238,6 +238,7 @@ export class EditorShell {
 
   private readonly audition = new GhostAuditionCoordinator();
   private byokAbort: AbortController | null = null;
+  private revertingAuditionError = false;
   private rendered: RenderedScore | null = null;
   private cachedPlan: PlaybackPlan | null = null;
   private planLoadedInPlayback = false;
@@ -463,8 +464,7 @@ export class EditorShell {
 
   public dispose(): void {
     this.disposed = true;
-    this.abortByok();
-    this.audition.teardown(this.deps.pbCtrl);
+    this.teardownGhostDiffAudio();
     this.clearHeroAuditionTimers();
     if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(this.renderRafId);
@@ -581,6 +581,7 @@ export class EditorShell {
     for (const eff of effects) {
       switch (eff.type) {
         case "HydrateRehearsalLink": {
+          this.teardownGhostDiffAudio();
           this.recordCoreCall();
           const res = this.deps.coreInterop.decodeRehearsalLink(eff.hash);
           if (res.ok) {
@@ -599,13 +600,14 @@ export class EditorShell {
           break;
         }
         case "CreateEnsemblePreset": {
+          this.teardownGhostDiffAudio();
           this.recordCoreCall();
           const res = this.deps.corePersist.newPreset(eff.preset);
           this.handleCoreResult("preset", res);
           break;
         }
         case "LoadDemo": {
-          this.audition.teardown(this.deps.pbCtrl);
+          this.teardownGhostDiffAudio();
           this.recordCoreCall();
           const res = this.deps.corePersist.loadJson(JSON.stringify(demoAbideWithMe));
           this.handleCoreResult("load", res);
@@ -633,12 +635,12 @@ export class EditorShell {
           break;
         }
         case "UndoCommand":
-          this.audition.teardown(this.deps.pbCtrl);
+          this.teardownGhostDiffAudio();
           this.recordCoreCall();
           this.handleCoreResult("edit", this.deps.coreCmd.undo());
           break;
         case "RedoCommand":
-          this.audition.teardown(this.deps.pbCtrl);
+          this.teardownGhostDiffAudio();
           this.recordCoreCall();
           this.handleCoreResult("edit", this.deps.coreCmd.redo());
           break;
@@ -655,11 +657,13 @@ export class EditorShell {
           break;
         case "PickAndLoadJson":
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
+          this.teardownGhostDiffAudio();
           this.deps.pbCtrl.stop();
           void this.handlePickedJson();
           break;
         case "PickAndImportMusicXml":
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
+          this.teardownGhostDiffAudio();
           this.deps.pbCtrl.stop();
           void this.handlePickedMusicXml();
           break;
@@ -729,11 +733,12 @@ export class EditorShell {
           this.deps.pbCtrl.unlock();
           break;
         case "StartPlayback": {
-          const plan = this.ensureCachedPlan();
+          const originalPlan = this.ensureCachedPlan();
+          const plan = this.audition.resolveActivePlan(snap, originalPlan) ?? originalPlan;
           if (!this.planLoadedInPlayback) {
             this.deps.pbPlan.loadPlan(plan);
             this.planLoadedInPlayback = true;
-            this.audition.markOriginalLoaded();
+            if (plan === originalPlan) this.audition.markOriginalLoaded();
           }
           void this.deps.pbCtrl.play(eff.fromSec);
           break;
@@ -808,6 +813,10 @@ export class EditorShell {
           this.runByokCompose(eff.promptText, eff.config);
           break;
         case "SyncGhostAuditionTrack": {
+          if (this.revertingAuditionError) {
+            this.revertingAuditionError = false;
+            break;
+          }
           const res = this.audition.switchTrack({
             track: eff.track,
             snap,
@@ -819,17 +828,21 @@ export class EditorShell {
           if (!res.ok) {
             this.header.announce(res.message, "assertive");
             if (eff.track === "proposed" && snap.ghostDiff?.auditionTrack === "proposed") {
-              this.dispatch({ type: "ToggleGhostAudition" });
+              this.revertingAuditionError = true;
+              try {
+                this.dispatch({ type: "ToggleGhostAudition" });
+              } finally {
+                this.revertingAuditionError = false;
+              }
             }
           }
           break;
         }
         case "TeardownGhostDiffAudio":
-          this.abortByok();
-          this.audition.teardown(this.deps.pbCtrl);
+          this.teardownGhostDiffAudio();
           break;
         case "CommitGhostCommands": {
-          this.audition.teardown(this.deps.pbCtrl);
+          this.teardownGhostDiffAudio();
           this.recordCoreCall();
           const res = this.deps.coreCmd.dispatch({
             type: "BatchCommand",
@@ -840,7 +853,7 @@ export class EditorShell {
           break;
         }
         case "CommitGhostFullScore": {
-          this.audition.teardown(this.deps.pbCtrl);
+          this.teardownGhostDiffAudio();
           this.recordCoreCall();
           const res = this.deps.corePersist.loadJson(eff.scoreJson);
           this.handleCoreResult("ghost-accept", res);
@@ -910,6 +923,12 @@ export class EditorShell {
       type: "DispatchFailed",
       error: ImportFilePolicy.toDomainError(err, fallbackCode),
     });
+  }
+
+  private teardownGhostDiffAudio(): void {
+    this.abortByok();
+    this.audition.teardown(this.deps.pbCtrl);
+    this.planLoadedInPlayback = false;
   }
 
   private abortByok(): void {

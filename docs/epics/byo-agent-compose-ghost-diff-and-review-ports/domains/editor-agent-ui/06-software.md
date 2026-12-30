@@ -37,3 +37,16 @@ Implemented the Arrange-only BYO-Agent Compose UI, translucent Ghost-Diff SVG ov
 ## Notable Implementation Detail
 
 - `agentBridgeModalView.ts` is `375` LOC (slightly above the `350` LOC advisory target for new modules) to keep the persistent accessible DOM tree, `AgentModalViewModel`, and `ByokKeyVault` readable without splitting into unrequested extra files outside the blast radius.
+
+## PR #98 Review Rework (`CHANGES_REQUESTED` #6567771717)
+
+1. **P0 — Proposed Audio Leak into Rehearse / Post-Teardown Playback (`web/src/editor/adapters/editorShell.ts`):**
+   - Added centralized `teardownGhostDiffAudio()` helper that aborts in-flight BYOK requests, runs `audition.teardown(pbCtrl)`, and resets `planLoadedInPlayback = false`.
+   - Routed `TeardownGhostDiffAudio`, `CommitGhostCommands`, `CommitGhostFullScore`, `LoadDemo`, `UndoCommand`, `RedoCommand`, `CreateEnsemblePreset`, `PickAndLoadJson`, `PickAndImportMusicXml`, `HydrateRehearsalLink`, and `dispose()` through `teardownGhostDiffAudio()`.
+   - Updated `StartPlayback` to resolve the active plan via `audition.resolveActivePlan(snap, originalPlan)` and only mark Original loaded when `plan === originalPlan`.
+2. **P1 — `SyncGhostAuditionTrack` Compile Error Rollback (`web/src/editor/adapters/editorShell.ts`):**
+   - Guarded the rollback `ToggleGhostAudition` dispatch with `revertingAuditionError` so a failed `compileProposedPlayback` resets `auditionTrack` back to `"original"` without invoking `loadPlan` or `pbCtrl.play()`.
+3. **P1 — 60fps DOM Churn on `PlayheadTick` / `PointerHoverEvent` (`ghostDiffBarView.ts`, `barReviewOverlayView.ts`):**
+   - Added lightweight render signatures (`lastRenderSig`, `lastPageSigs`, `lastPopoverSig`) so unchanged frames skip `replaceChildren()` and preserve button/badge/`<img>` DOM node identity and focus while still clearing to `0` nodes on hide or Rehearse switch.
+4. **Regression Tests (`web/src/editor/__tests__/editorShell.test.ts`):**
+   - Verified Original plan reload on Rehearse Play after Proposed audition teardown, stopped state & `"original"` track on `compileProposedPlayback` failure, and DOM node identity preservation across `PlayheadTick` and `PointerHoverEvent` (`38/38` tests green across `agentBridgeUi`, `chromeViews`, and `editorShell`).

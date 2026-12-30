@@ -640,4 +640,95 @@ describe("EditorShell Integration (EUI-8)", () => {
 
     shell.dispose();
   });
+
+  it("PR #98 P0: reloads Original plan when playing in Rehearse after Audition Proposed teardown", async () => {
+    const root = document.createElement("div");
+    const { shell, playback } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    // 1. Play Original in Arrange -> planLoadedInPlayback = true
+    shell.dispatch({ type: "PlayToggle" });
+    expect(playback.loadPlanCount).toBe(1);
+    expect(playback.lastLoadedPlan?.scoreRevision).not.toBe(99);
+
+    // 2. Stop playback
+    shell.dispatch({ type: "StopRequested" });
+    expect(playback.state).toBe("stopped");
+
+    // 3. Submit proposal and audition Proposed (loads rev 99)
+    shell.dispatch({ type: "OpenAgentBridge" });
+    shell.dispatch({ type: "SubmitAgentReply", rawText: '[{"type":"SetTempo","bpm":112}]' });
+    shell.dispatch({ type: "ToggleGhostAudition" });
+    expect(playback.lastLoadedPlan?.scoreRevision).toBe(99);
+
+    // 4. Switch to Rehearse -> teardown must clear planLoadedInPlayback
+    shell.dispatch({ type: "SetPosture", posture: "rehearse" });
+    const loadsBeforeRehearsePlay = playback.loadPlanCount;
+
+    // 5. Press Play in Rehearse -> MUST reload Original plan, NOT leaked Proposed plan
+    shell.dispatch({ type: "PlayToggle" });
+    expect(playback.loadPlanCount).toBe(loadsBeforeRehearsePlay + 1);
+    expect(playback.lastLoadedPlan?.scoreRevision).not.toBe(99);
+
+    shell.dispose();
+  });
+
+  it("PR #98 P1: keeps auditionTrack 'original' and playback stopped when compileProposedPlayback fails", async () => {
+    const root = document.createElement("div");
+    const { shell, playback, agentBridge } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    agentBridge.compilePlaybackResult = {
+      ok: false,
+      error: { stage: "bridge", code: "ErrCompile", message: "Compile failed", copyableText: "[bridge:ErrCompile] Compile failed" },
+    };
+
+    shell.dispatch({ type: "OpenAgentBridge" });
+    shell.dispatch({ type: "SubmitAgentReply", rawText: '[{"type":"SetTempo","bpm":112}]' });
+    expect(playback.state).toBe("stopped");
+
+    shell.dispatch({ type: "ToggleGhostAudition" });
+    expect(shell.snapshot().ghostDiff?.auditionTrack).toBe("original");
+    expect(playback.state).toBe("stopped");
+    expect(playback.loadPlanCount).toBe(0);
+
+    shell.dispose();
+  });
+
+  it("PR #98 P1: preserves ghost-diff-audition-btn and bar-review-badge DOM identity across PlayheadTick and PointerHoverEvent", async () => {
+    const root = document.createElement("div");
+    const { shell, barReview } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    barReview.setReviews([{ measureId: "m1", severity: "warning", message: "Check tenor entry" }]);
+    shell.dispatch({ type: "OpenAgentBridge" });
+    shell.dispatch({ type: "SubmitAgentReply", rawText: '[{"type":"SetTempo","bpm":112}]' });
+
+    const auditionBtnBefore = root.querySelector('[data-testid="ghost-diff-audition-btn"]');
+    const badgeBefore = root.querySelector('[data-testid="bar-review-badge"]');
+    expect(auditionBtnBefore).not.toBeNull();
+    expect(badgeBefore).not.toBeNull();
+
+    shell.dispatch({
+      type: "PlayheadTick",
+      frame: {
+        timeSec: 0.5,
+        effectiveRateBps: 10000,
+        activeMeasureId: "m1",
+        activeEventIdsByStaff: { s_s: "e_s1" },
+        progressInMeasure: 0.2,
+        activeEventId: "e_s1",
+        progressInEvent: 0.2,
+      },
+    });
+    shell.dispatch({ type: "PointerHoverEvent", eventId: "e_s1" });
+
+    expect(root.querySelector('[data-testid="ghost-diff-audition-btn"]')).toBe(auditionBtnBefore);
+    expect(root.querySelector('[data-testid="bar-review-badge"]')).toBe(badgeBefore);
+
+    shell.dispose();
+  });
 });

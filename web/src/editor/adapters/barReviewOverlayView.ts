@@ -86,6 +86,8 @@ export class BarReviewOverlayView {
   public readonly popoverRoot: HTMLElement;
   private readonly cb: BarReviewOverlayCallbacks;
   private readonly pageLayers = new Map<number, HTMLElement>();
+  private readonly lastPageSigs = new Map<number, string>();
+  private lastPopoverSig: string | null = null;
 
   public constructor(cb: BarReviewOverlayCallbacks) {
     this.cb = cb;
@@ -111,6 +113,7 @@ export class BarReviewOverlayView {
       layer.replaceChildren();
     }
     this.pageLayers.clear();
+    this.lastPageSigs.clear();
     this.hidePopover();
   }
 
@@ -118,13 +121,19 @@ export class BarReviewOverlayView {
     const layer = this.pageLayers.get(pageIndex);
     if (!layer) return;
     if (snap.posture !== "arrange" || snap.score === null) {
-      layer.replaceChildren();
+      if (this.lastPageSigs.has(pageIndex) || layer.childNodes.length > 0) {
+        layer.replaceChildren();
+        this.lastPageSigs.delete(pageIndex);
+      }
       return;
     }
 
     const page = rendered.pages[pageIndex];
     if (!page) {
-      layer.replaceChildren();
+      if (this.lastPageSigs.has(pageIndex) || layer.childNodes.length > 0) {
+        layer.replaceChildren();
+        this.lastPageSigs.delete(pageIndex);
+      }
       return;
     }
 
@@ -135,6 +144,10 @@ export class BarReviewOverlayView {
       snap.barReviews,
       snap.activeBarReviewMeasureId,
     );
+    const sig = JSON.stringify(badges);
+    if (this.lastPageSigs.get(pageIndex) === sig) {
+      return;
+    }
 
     layer.replaceChildren();
     for (const badge of badges) {
@@ -156,13 +169,15 @@ export class BarReviewOverlayView {
       });
       layer.appendChild(btn);
     }
+    this.lastPageSigs.set(pageIndex, sig);
   }
 
   public render(snap: EditorSnapshot, rendered: RenderedScore | null): void {
     if (snap.posture !== "arrange" || snap.score === null || !rendered) {
       for (const layer of this.pageLayers.values()) {
-        layer.replaceChildren();
+        if (layer.childNodes.length > 0) layer.replaceChildren();
       }
+      this.lastPageSigs.clear();
       this.hidePopover();
       return;
     }
@@ -182,11 +197,18 @@ export class BarReviewOverlayView {
   }
 
   private hidePopover(): void {
-    this.popoverRoot.hidden = true;
-    this.popoverRoot.replaceChildren();
+    if (this.lastPopoverSig !== null || !this.popoverRoot.hidden || this.popoverRoot.childNodes.length > 0) {
+      this.popoverRoot.hidden = true;
+      this.popoverRoot.replaceChildren();
+      this.lastPopoverSig = null;
+    }
   }
 
   private renderPopover(measureId: string, items: readonly BarReviewItem[], rendered: RenderedScore): void {
+    const sig = JSON.stringify([measureId, items]);
+    if (this.lastPopoverSig === sig && !this.popoverRoot.hidden) {
+      return;
+    }
     const mHit = rendered.measures.get(measureId);
     const barLabel = mHit ? `Bar ${mHit.measureNumber}` : measureId;
 
@@ -242,5 +264,6 @@ export class BarReviewOverlayView {
 
     this.popoverRoot.replaceChildren(header, list);
     this.popoverRoot.hidden = false;
+    this.lastPopoverSig = sig;
   }
 }
