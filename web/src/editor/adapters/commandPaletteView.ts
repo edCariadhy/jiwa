@@ -5,9 +5,11 @@ interface PaletteItem {
   readonly label: string;
   readonly shortcut: string;
   readonly action: EditorAction;
+  readonly arrangeOnly?: boolean;
 }
 
 const PALETTE_ITEMS: readonly PaletteItem[] = [
+  { label: "Open BYO-Agent Bridge", shortcut: "", arrangeOnly: true, action: { type: "OpenAgentBridge" } },
   { label: "Toggle Arrange / Rehearse Posture", shortcut: "\\", action: { type: "TogglePosture" } },
   { label: "Toggle Chord Mode (Same-Staff)", shortcut: "Q", action: { type: "ToggleSameStaffChordMode" } },
   { label: "Add Chord Tone: +3rd", shortcut: "Shift+3", action: { type: "AddChordInterval", interval: 3 } },
@@ -79,6 +81,7 @@ export class CommandPaletteView {
   private readonly input: HTMLInputElement;
   private readonly list: HTMLDivElement;
   private readonly dispatch: (action: EditorAction) => void;
+  private arrangeAvailable = false;
 
   public constructor(dispatch: (action: EditorAction) => void) {
     this.dispatch = dispatch;
@@ -127,6 +130,8 @@ export class CommandPaletteView {
   }
 
   public render(snap: EditorSnapshot): void {
+    this.arrangeAvailable =
+      snap.posture === "arrange" && snap.score !== null && !snap.rehearsal.readOnlyHashLock;
     const open = snap.focusScope === "CommandPalette";
     this.root.hidden = !open;
   }
@@ -135,6 +140,7 @@ export class CommandPaletteView {
     const q = query.trim().toLowerCase();
     this.list.replaceChildren();
     for (const item of PALETTE_ITEMS) {
+      if (item.arrangeOnly && !this.arrangeAvailable) continue;
       if (q && !item.label.toLowerCase().includes(q)) continue;
       const btn = document.createElement("button");
       btn.type = "button";

@@ -1,5 +1,12 @@
 import type {
+  AgentBridgeValidateRequest,
+  AgentByokComposeRequest,
+  AgentCompilePlaybackResult,
+  AgentValidationResult,
   AudioBackendMode,
+  BarReviewItem,
+  BarReviewMap,
+  ByokComposeResult,
   Command,
   CustomTimbrePreset,
   DispatchResult,
@@ -33,7 +40,14 @@ import type {
   TempoTrainerConfig,
   TransportState,
 } from "../../contracts";
-import type { BrowserFilePort, PickedBinaryFile, TimbreStoragePort, UiInteractionPort } from "../domain/ports";
+import type {
+  AgentBridgePort,
+  BarReviewOverlayPort,
+  BrowserFilePort,
+  PickedBinaryFile,
+  TimbreStoragePort,
+  UiInteractionPort,
+} from "../domain/ports";
 
 export function makeSatbScore(): ScoreDTO {
   return {
@@ -235,15 +249,27 @@ export class FakePlayback implements PlaybackPort {
   public hotSwapCount = 0;
   public loadPlanCount = 0;
   public stopCount = 0;
+  public lastLoadedPlan: PlaybackPlan | null = null;
+  public lastHotSwappedPlan: PlaybackPlan | null = null;
+  public playFromSecs: (number | undefined)[] = [];
   public state: TransportState = "stopped";
   public mix: MixState | null = null;
   public lastAuditionTimbre: PartTimbrePlan | undefined = undefined;
   private playheadCbs = new Set<(f: PlayheadFrame) => void>();
 
   public unlock(): void { this.unlocked = true; }
-  public loadPlan(_plan: PlaybackPlan): void { this.loadPlanCount += 1; }
-  public hotSwapPlan(_plan: PlaybackPlan): void { this.hotSwapCount += 1; }
-  public async play(): Promise<void> { this.state = "playing"; }
+  public loadPlan(plan: PlaybackPlan): void {
+    this.loadPlanCount += 1;
+    this.lastLoadedPlan = plan;
+  }
+  public hotSwapPlan(plan: PlaybackPlan): void {
+    this.hotSwapCount += 1;
+    this.lastHotSwappedPlan = plan;
+  }
+  public async play(fromSec?: number): Promise<void> {
+    this.state = "playing";
+    this.playFromSecs.push(fromSec);
+  }
   public pause(): number { this.state = "paused"; return 0; }
   public stop(): void { this.state = "stopped"; this.stopCount += 1; }
   public setMixState(mix: MixState): void { this.mix = mix; }
@@ -336,6 +362,97 @@ export class FakeStemExporter implements StemExportPort {
       frameCount: 64,
       durationSec: 2.4,
       peakLinear: 0.5,
+    };
+  }
+}
+
+export class FakeAgentBridge implements AgentBridgePort {
+  public validateResult: AgentValidationResult | null = null;
+  public compilePlaybackResult: AgentCompilePlaybackResult | null = null;
+  public byokResult: ByokComposeResult = { ok: true, replyText: '[{"type":"SetTempo","bpm":112}]' };
+  public validateCalls: AgentBridgeValidateRequest[] = [];
+  public compileCalls = 0;
+  public byokCalls: AgentByokComposeRequest[] = [];
+
+  public validateReply(req: AgentBridgeValidateRequest): AgentValidationResult {
+    this.validateCalls.push(req);
+    if (this.validateResult) return this.validateResult;
+    const proposedScore: ScoreDTO =
+      req.proposal.kind === "full-score" ? req.proposal.score : req.currentScore;
+    return {
+      ok: true,
+      proposal: req.proposal,
+      proposedScore,
+      diagnostics: [],
+      affectedMeasureIds: proposedScore.measureMap.map((m) => m.measureId),
+      createdEventIds: [],
+      changed: true,
+    };
+  }
+
+  public compileProposedPlayback(_proposedScore: ScoreDTO): AgentCompilePlaybackResult {
+    this.compileCalls += 1;
+    if (this.compilePlaybackResult) return this.compilePlaybackResult;
+    return {
+      ok: true,
+      plan: {
+        scoreRevision: 99,
+        tempoBpm: 112,
+        totalDurationBeat: { num: 1, den: 1 },
+        totalDurationSec: 2.0,
+        events: [],
+        playheadSpans: [
+          {
+            eventId: "e_s1",
+            partId: "p_s",
+            staffId: "s_s",
+            measureId: "m1",
+            startBeat: { num: 0, den: 1 },
+            durationBeat: { num: 1, den: 1 },
+            startSec: 0,
+            durationSec: 2.0,
+          },
+        ],
+        measureSpans: [],
+      },
+    };
+  }
+
+  public async composeWithByok(req: AgentByokComposeRequest): Promise<ByokComposeResult> {
+    this.byokCalls.push(req);
+    return this.byokResult;
+  }
+}
+
+export class FakeBarReviewStore implements BarReviewOverlayPort {
+  private reviews: BarReviewMap = Object.freeze({});
+  private readonly listeners = new Set<(reviews: BarReviewMap) => void>();
+
+  public getReviews(): BarReviewMap {
+    return this.reviews;
+  }
+
+  public setReviews(items: readonly BarReviewItem[]): BarReviewMap {
+    const map: Record<string, BarReviewItem[]> = {};
+    for (const item of items) {
+      const list = map[item.measureId] ?? [];
+      list.push(item);
+      map[item.measureId] = list;
+    }
+    this.reviews = Object.freeze(map);
+    for (const cb of this.listeners) cb(this.reviews);
+    return this.reviews;
+  }
+
+  public clear(): void {
+    this.reviews = Object.freeze({});
+    for (const cb of this.listeners) cb(this.reviews);
+  }
+
+  public subscribe(listener: (reviews: BarReviewMap) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
     };
   }
 }

@@ -35,6 +35,7 @@ export class ChromeHeaderView {
   private readonly barReadout: HTMLSpanElement;
   private readonly shareBtn: HTMLButtonElement;
   private readonly paletteBtn: HTMLButtonElement;
+  private readonly agentBtn: HTMLButtonElement;
   private readonly timbreBtn: HTMLButtonElement;
   private readonly moodButtons = new Map<StudioMood, HTMLButtonElement>();
   private readonly helpBtn: HTMLButtonElement;
@@ -132,12 +133,20 @@ export class ChromeHeaderView {
     this.shareBtn.setAttribute("aria-pressed", "false");
     shareGroup.appendChild(this.shareBtn);
 
-    // 5. Cmd+K & Timbre Trigger
+    // 5. Cmd+K, Agent Bridge & Timbre Trigger
     const paletteGroup = this.group("palette");
     this.paletteBtn = this.btn("Cmd+K", "Open Command Palette", () => {
       this.cb.dispatch({ type: "OpenFocusScope", scope: "CommandPalette" });
     });
     this.paletteBtn.classList.add("jiwa-palette-btn");
+    this.agentBtn = this.btn("Agent", "BYO-Agent Compose Bridge", () => {
+      this.cb.dispatch({ type: "OpenAgentBridge" });
+    });
+    this.agentBtn.dataset.testid = "agent-bridge-btn";
+    this.agentBtn.setAttribute("aria-controls", "jiwa-agent-modal");
+    this.agentBtn.setAttribute("aria-expanded", "false");
+    this.agentBtn.setAttribute("aria-pressed", "false");
+    this.agentBtn.hidden = true;
     this.timbreBtn = this.btn("Timbre", "Playback Timbre", () => {
       this.cb.dispatch({ type: "ToggleTimbrePanel" });
     });
@@ -146,7 +155,7 @@ export class ChromeHeaderView {
     this.timbreBtn.setAttribute("aria-expanded", "false");
     this.timbreBtn.setAttribute("aria-pressed", "false");
     this.timbreBtn.hidden = true;
-    paletteGroup.append(this.paletteBtn, this.timbreBtn);
+    paletteGroup.append(this.paletteBtn, this.agentBtn, this.timbreBtn);
 
     // 6. Studio Mood dots + ?
     const helpGroup = this.group("help");
@@ -215,6 +224,12 @@ export class ChromeHeaderView {
     this.playBtn.setAttribute("aria-pressed", String(snap.transport === "Playing"));
 
     this.paletteBtn.hidden = isRehearse;
+
+    const canOpenAgent = !isRehearse && snap.score !== null && !readOnly;
+    this.agentBtn.hidden = !canOpenAgent;
+    this.agentBtn.setAttribute("aria-expanded", String(snap.agentModalOpen));
+    this.agentBtn.setAttribute("aria-pressed", String(snap.agentModalOpen));
+    this.agentBtn.classList.toggle("is-active", snap.agentModalOpen);
 
     const shareOpen = snap.activePopover === "share-sheet";
     this.shareBtn.setAttribute("aria-expanded", String(shareOpen));

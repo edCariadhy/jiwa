@@ -219,6 +219,99 @@ export class SvgOverlayRenderer {
         );
       }
 
+      if (model.ghostDiff) {
+        const gd = model.ghostDiff;
+        if (gd.markers.length > 0 || gd.removedMeasures.length > 0 || gd.appendedStub !== null) {
+          const diffGroup = svgEl("g", { class: "jiwa-ghost-diff" });
+
+          for (const rm of gd.removedMeasures) {
+            diffGroup.appendChild(
+              svgEl("rect", {
+                class: "jiwa-ghost-removed-measure",
+                x: rm.x,
+                y: rm.y,
+                width: rm.width,
+                height: rm.height,
+                fill: "#DC2626",
+                "fill-opacity": 0.12,
+                stroke: "#DC2626",
+                "stroke-width": 1.25,
+                "stroke-dasharray": "4 3",
+              }),
+            );
+            diffGroup.appendChild(
+              svgEl("line", {
+                class: "jiwa-ghost-removed-strike",
+                x1: rm.x,
+                y1: rm.y,
+                x2: rm.x + rm.width,
+                y2: rm.y + rm.height,
+                stroke: "#DC2626",
+                "stroke-width": 1.5,
+                "stroke-opacity": 0.65,
+              }),
+            );
+          }
+
+          for (const marker of gd.markers) {
+            for (const ledger of marker.ledgerLines) {
+              diffGroup.appendChild(
+                svgEl("line", {
+                  class: `jiwa-ghost-ledger jiwa-ghost-ledger--${marker.status}`,
+                  x1: ledger.x1,
+                  x2: ledger.x2,
+                  y1: ledger.y,
+                  y2: ledger.y,
+                  "stroke-width": 1.25,
+                }),
+              );
+            }
+            diffGroup.appendChild(
+              svgEl("ellipse", {
+                class: `jiwa-ghost-note jiwa-ghost-note--${marker.status}`,
+                cx: marker.cx,
+                cy: marker.cy,
+                rx: marker.rx || 5.5,
+                ry: marker.ry || 4,
+                "fill-opacity": 0.45,
+                "stroke-width": 1.5,
+              }),
+            );
+          }
+
+          if (gd.appendedStub) {
+            const stub = gd.appendedStub;
+            diffGroup.appendChild(
+              svgEl("rect", {
+                class: "jiwa-ghost-appended-stub",
+                x: stub.x,
+                y: stub.y,
+                width: stub.width,
+                height: stub.height,
+                rx: 4,
+                fill: "#059669",
+                "fill-opacity": 0.08,
+                stroke: "#059669",
+                "stroke-width": 1.5,
+                "stroke-dasharray": "5 4",
+              }),
+            );
+            const label = svgEl("text", {
+              class: "jiwa-ghost-appended-label",
+              x: stub.x + stub.width / 2,
+              y: stub.y + stub.height / 2 + 4,
+              "text-anchor": "middle",
+              "font-size": 12,
+              fill: "#059669",
+            });
+            label.textContent = stub.label;
+            diffGroup.appendChild(label);
+          }
+
+          g.appendChild(diffGroup);
+        }
+      }
+
     }
 
     // Resolve active playhead once after updating all pages so later null-playhead pages never wipe page 0.

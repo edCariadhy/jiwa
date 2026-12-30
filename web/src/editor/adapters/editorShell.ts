@@ -1,11 +1,14 @@
-import type {
-  EngraverLayoutMode,
-  EnsemblePreset,
-  PlaybackPlan,
-  RenderedScore,
-  ScoreCorePort,
-  ScoreDTO,
-  StemExportPort,
+import {
+  AgentErrorVO,
+  type AuditionTrack,
+  type ByokProviderConfig,
+  type EngraverLayoutMode,
+  type EnsemblePreset,
+  type PlaybackPlan,
+  type RenderedScore,
+  type ScoreCorePort,
+  type ScoreDTO,
+  type StemExportPort,
 } from "../../contracts";
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { EditorSession, EditorSessionFactory } from "../domain/editorSession";
@@ -14,7 +17,9 @@ import { ImportFilePolicy, JIWA_JSON_FILE_ACCEPT, MUSICXML_FILE_ACCEPT } from ".
 import { KeyIntentPolicy } from "../domain/keyIntentPolicy";
 import { OverlayProjector, PlayheadInterpolationStrategy, resolvePreferredPlayheadStaffId } from "../domain/overlayProjector";
 import type {
+  AgentBridgePort,
   AsyncLifecyclePort,
+  BarReviewOverlayPort,
   BrowserFilePort,
   CommandDispatcherPort,
   PlaybackAuditionPort,
@@ -31,6 +36,8 @@ import type {
   UiInteractionPort,
 } from "../domain/ports";
 import { RequiresDirtyDiscardConfirmSpec } from "../domain/specifications";
+import { AgentBridgeModalView } from "./agentBridgeModalView";
+import { BarReviewOverlayView } from "./barReviewOverlayView";
 import { ChoralLinterRailView } from "./choralLinterRailView";
 import { ChromeHeaderView } from "./chromeHeaderView";
 import { CommandPaletteView } from "./commandPaletteView";
@@ -38,6 +45,7 @@ import demoAbideWithMe from "./demoAbideWithMe.json";
 import { CursorMicroHudView } from "./cursorMicroHudView";
 import { DomFocusAdapter, NativeControlKeyGuard } from "./domFocusAdapter";
 import { EmptyPresetView, HeroAuditionCadence, type HeroAuditionCallbacks, type HeroVoiceRole } from "./emptyPresetView";
+import { GhostDiffBarView } from "./ghostDiffBarView";
 import { ImportErrorBannerView } from "./importErrorBannerView";
 import { ImportWarningBannerView } from "./importWarningBannerView";
 import { MiniDslStripView } from "./miniDslStripView";
@@ -89,9 +97,103 @@ export interface EditorShellDeps {
   readonly files: BrowserFilePort;
   readonly stemExporter?: StemExportPort;
   readonly timbreStorage?: TimbreStoragePort;
+  readonly agentBridge?: AgentBridgePort;
+  readonly barReview?: BarReviewOverlayPort;
   readonly studioMood?: StudioMoodController;
   readonly ui?: UiInteractionPort;
   readonly config?: EditorConfig;
+}
+
+interface GhostAuditionContext {
+  readonly track: AuditionTrack;
+  readonly snap: EditorSnapshot;
+  readonly originalPlan: PlaybackPlan;
+  readonly agentBridge?: AgentBridgePort;
+  readonly pbCtrl: PlaybackControlPort;
+  readonly pbPlan: PlaybackPlanPort;
+}
+
+/**
+ * Stateful coordinator encapsulating SD-1 A/B audio audition transitions,
+ * clamped playhead seeking, hot-swap vs. loadPlan selection, and idempotent teardown.
+ */
+class GhostAuditionCoordinator {
+  private proposedPlan: PlaybackPlan | null = null;
+  private loadedPlanSource: AuditionTrack | null = null;
+  private activeAuditionTrack: AuditionTrack = "original";
+
+  public markOriginalLoaded(): void {
+    this.loadedPlanSource = "original";
+  }
+
+  public resetSource(): void {
+    this.loadedPlanSource = null;
+  }
+
+  public resolveActivePlan(snap: EditorSnapshot, originalPlan: PlaybackPlan | null): PlaybackPlan | null {
+    if (
+      snap.posture === "arrange" &&
+      snap.ghostDiff?.auditionTrack === "proposed" &&
+      this.proposedPlan !== null
+    ) {
+      return this.proposedPlan;
+    }
+    return originalPlan;
+  }
+
+  public clampSeekSec(currentSec: number, plan: PlaybackPlan): number {
+    const maxSec = Math.max(0, plan.totalDurationSec - 0.05);
+    if (!Number.isFinite(currentSec) || currentSec < 0) return 0;
+    return Math.min(currentSec, maxSec);
+  }
+
+  public switchTrack(ctx: GhostAuditionContext): { readonly ok: true } | { readonly ok: false; readonly message: string } {
+    ctx.pbCtrl.unlock();
+    let targetPlan: PlaybackPlan;
+
+    if (ctx.track === "proposed") {
+      if (!ctx.snap.ghostDiff) {
+        return { ok: false, message: "No active ghost-diff proposal to audition." };
+      }
+      if (!this.proposedPlan) {
+        if (!ctx.agentBridge) {
+          return { ok: false, message: "Agent bridge unavailable for playback audition." };
+        }
+        const compiled = ctx.agentBridge.compileProposedPlayback(ctx.snap.ghostDiff.proposedScore);
+        if (!compiled.ok) {
+          return { ok: false, message: compiled.error.message };
+        }
+        this.proposedPlan = compiled.plan;
+      }
+      targetPlan = this.proposedPlan;
+    } else {
+      targetPlan = ctx.originalPlan;
+    }
+
+    const rawSec = ctx.snap.activePlayheadFrame?.timeSec ?? ctx.snap.pausedSec ?? 0;
+    const seekSec = this.clampSeekSec(rawSec, targetPlan);
+    const isPlaying = ctx.pbPlan.getTransportState() === "playing" || ctx.snap.transport === "Playing";
+
+    if (isPlaying) {
+      ctx.pbPlan.hotSwapPlan(targetPlan);
+    } else {
+      ctx.pbPlan.loadPlan(targetPlan);
+      void ctx.pbCtrl.play(seekSec);
+    }
+
+    this.loadedPlanSource = ctx.track;
+    this.activeAuditionTrack = ctx.track;
+    return { ok: true };
+  }
+
+  public teardown(pbCtrl: PlaybackControlPort): void {
+    if (this.loadedPlanSource === "proposed" || this.activeAuditionTrack === "proposed") {
+      pbCtrl.stop();
+    }
+    this.proposedPlan = null;
+    this.loadedPlanSource = null;
+    this.activeAuditionTrack = "original";
+  }
 }
 
 /**
@@ -129,8 +231,13 @@ export class EditorShell {
   private shareSheet!: ShareSheetView;
   private palette!: CommandPaletteView;
   private shortcutModal!: ShortcutModalView;
+  private agentModal!: AgentBridgeModalView;
+  private ghostDiffBar!: GhostDiffBarView;
+  private barReviewView!: BarReviewOverlayView;
   private ui!: UiInteractionPort;
 
+  private readonly audition = new GhostAuditionCoordinator();
+  private byokAbort: AbortController | null = null;
   private rendered: RenderedScore | null = null;
   private cachedPlan: PlaybackPlan | null = null;
   private planLoadedInPlayback = false;
@@ -164,9 +271,14 @@ export class EditorShell {
 
   public async mount(container: HTMLElement): Promise<void> {
     const dispatch = (action: EditorAction) => this.dispatch(action);
+    this.barReviewView = new BarReviewOverlayView({
+      onSelectMeasure: (measureId) => dispatch({ type: "SelectBarReviewMeasure", measureId }),
+      onClosePopover: () => dispatch({ type: "CloseBarReviewPopover" }),
+    });
     this.viewport = new SheetViewport({
       dispatch,
       focusCanvas: () => this.ui.focusCanvas(),
+      barReviewView: this.barReviewView,
     });
     this.ui = this.deps.ui ?? new DomFocusAdapter(this.viewport.root);
 
@@ -195,6 +307,12 @@ export class EditorShell {
     });
     this.palette = new CommandPaletteView(dispatch);
     this.shortcutModal = new ShortcutModalView(dispatch);
+    this.agentModal = new AgentBridgeModalView({
+      dispatch,
+      onByokSend: (config) => dispatch({ type: "RequestByokCompose", config }),
+      onCopyError: (copyableText) => this.copyTextSafely(copyableText, "Validation error copied."),
+    });
+    this.ghostDiffBar = new GhostDiffBarView({ dispatch });
 
     const workspace = document.createElement("div");
     workspace.className = "jiwa-workspace";
@@ -218,6 +336,9 @@ export class EditorShell {
       this.shareSheet.root,
       this.palette.root,
       this.shortcutModal.root,
+      this.ghostDiffBar.root,
+      this.barReviewView.popoverRoot,
+      this.agentModal.root,
     );
     container.replaceChildren(app);
     this.renderViews(this.session.snapshot());
@@ -253,6 +374,16 @@ export class EditorShell {
       this.deps.pbObs.onEnded(() => this.dispatch({ type: "PlaybackEnded" })),
     );
 
+    if (this.deps.barReview) {
+      this.unsubs.push(
+        this.deps.barReview.subscribe((reviews) => {
+          const flat = Object.values(reviews).flat();
+          if (flat.length === 0) this.dispatch({ type: "ClearBarReviews" });
+          else this.dispatch({ type: "SetBarReviews", items: flat });
+        }),
+      );
+    }
+
     await Promise.all([this.deps.coreLife.init(), this.deps.engraver.init()]);
 
     if (this.deps.coreRulePacks) {
@@ -277,6 +408,13 @@ export class EditorShell {
     } else {
       this.dispatch({ type: "BootToEmpty" });
     }
+
+    if (this.deps.barReview) {
+      const initialReviews = Object.values(this.deps.barReview.getReviews()).flat();
+      if (initialReviews.length > 0) {
+        this.dispatch({ type: "SetBarReviews", items: initialReviews });
+      }
+    }
   }
 
   public dispatch(action: EditorAction): void {
@@ -298,6 +436,9 @@ export class EditorShell {
     try {
       const t0 = typeof performance !== "undefined" ? performance.now() : 0;
       const { state, effects } = this.session.applyAction(action);
+      if (!state.agentModalOpen) {
+        this.abortByok();
+      }
       this.runEffects(effects, state);
       this.renderViews(this.session.snapshot());
       if (action.type !== "PlayheadTick" && typeof performance !== "undefined") {
@@ -322,6 +463,8 @@ export class EditorShell {
 
   public dispose(): void {
     this.disposed = true;
+    this.abortByok();
+    this.audition.teardown(this.deps.pbCtrl);
     this.clearHeroAuditionTimers();
     if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(this.renderRafId);
@@ -384,6 +527,16 @@ export class EditorShell {
       if (NativeControlKeyGuard.classifyCanvasTargetKey(ev.target.tagName, inputType, ev) === "passthrough") {
         return;
       }
+    }
+    if (
+      ev.key === "Escape" &&
+      snap.focusScope === "Canvas" &&
+      !snap.shortcutModalOpen &&
+      snap.activeBarReviewMeasureId !== null
+    ) {
+      ev.preventDefault();
+      this.dispatch({ type: "CloseBarReviewPopover" });
+      return;
     }
     if (
       ev.key === "Escape" &&
@@ -452,6 +605,7 @@ export class EditorShell {
           break;
         }
         case "LoadDemo": {
+          this.audition.teardown(this.deps.pbCtrl);
           this.recordCoreCall();
           const res = this.deps.corePersist.loadJson(JSON.stringify(demoAbideWithMe));
           this.handleCoreResult("load", res);
@@ -479,10 +633,12 @@ export class EditorShell {
           break;
         }
         case "UndoCommand":
+          this.audition.teardown(this.deps.pbCtrl);
           this.recordCoreCall();
           this.handleCoreResult("edit", this.deps.coreCmd.undo());
           break;
         case "RedoCommand":
+          this.audition.teardown(this.deps.pbCtrl);
           this.recordCoreCall();
           this.handleCoreResult("edit", this.deps.coreCmd.redo());
           break;
@@ -538,6 +694,7 @@ export class EditorShell {
           this.cachedPlan = nextPlan;
           this.deps.pbPlan.hotSwapPlan(nextPlan);
           this.planLoadedInPlayback = true;
+          this.audition.markOriginalLoaded();
           break;
         }
         case "CoalescedRenderScore":
@@ -545,7 +702,9 @@ export class EditorShell {
           break;
         case "RenderOverlay":
           if (this.rendered) {
-            this.viewport.renderOverlays(OverlayProjector.project(snap, this.rendered, this.cachedPlan));
+            this.viewport.renderOverlays(
+              OverlayProjector.project(snap, this.rendered, this.audition.resolveActivePlan(snap, this.cachedPlan)),
+            );
           }
           break;
         case "UpdatePlayheadFastPath":
@@ -554,7 +713,7 @@ export class EditorShell {
               PlayheadInterpolationStrategy.project(
                 eff.frame,
                 this.rendered,
-                this.cachedPlan,
+                this.audition.resolveActivePlan(snap, this.cachedPlan),
                 snap.transport === "Paused",
                 resolvePreferredPlayheadStaffId(snap),
               ),
@@ -574,6 +733,7 @@ export class EditorShell {
           if (!this.planLoadedInPlayback) {
             this.deps.pbPlan.loadPlan(plan);
             this.planLoadedInPlayback = true;
+            this.audition.markOriginalLoaded();
           }
           void this.deps.pbCtrl.play(eff.fromSec);
           break;
@@ -620,7 +780,72 @@ export class EditorShell {
         case "FocusScopeElement":
           if (eff.scope === "MiniDslStrip") this.dslStrip.focus(eff.stripMode ?? "note");
           else if (eff.scope === "CommandPalette") this.palette.focus();
+          else if (eff.scope === "AgentModal") this.agentModal.focus();
           break;
+        case "CopyAgentPrompt":
+          this.agentModal.showCopyOutcome(true, eff.packet.text);
+          void this.copyPromptWithFallback(eff.packet.text);
+          break;
+        case "ValidateAgentReply": {
+          if (!this.deps.agentBridge) {
+            this.dispatch({
+              type: "AgentValidationFailed",
+              error: AgentErrorVO.create("bridge", "ErrBridgeUnavailable", "Agent bridge is not configured.").toDTO(),
+            });
+            break;
+          }
+          const res = this.deps.agentBridge.validateReply({
+            currentScore: eff.currentScore,
+            proposal: eff.proposal,
+            activeRulePack: eff.activeRulePack,
+            customRulePackJson: eff.customRulePackJson,
+          });
+          if (res.ok) this.dispatch({ type: "AgentValidationSucceeded", result: res });
+          else this.dispatch({ type: "AgentValidationFailed", error: res.error });
+          break;
+        }
+        case "ComposeWithByok":
+          this.runByokCompose(eff.promptText, eff.config);
+          break;
+        case "SyncGhostAuditionTrack": {
+          const res = this.audition.switchTrack({
+            track: eff.track,
+            snap,
+            originalPlan: this.ensureCachedPlan(),
+            agentBridge: this.deps.agentBridge,
+            pbCtrl: this.deps.pbCtrl,
+            pbPlan: this.deps.pbPlan,
+          });
+          if (!res.ok) {
+            this.header.announce(res.message, "assertive");
+            if (eff.track === "proposed" && snap.ghostDiff?.auditionTrack === "proposed") {
+              this.dispatch({ type: "ToggleGhostAudition" });
+            }
+          }
+          break;
+        }
+        case "TeardownGhostDiffAudio":
+          this.abortByok();
+          this.audition.teardown(this.deps.pbCtrl);
+          break;
+        case "CommitGhostCommands": {
+          this.audition.teardown(this.deps.pbCtrl);
+          this.recordCoreCall();
+          const res = this.deps.coreCmd.dispatch({
+            type: "BatchCommand",
+            commands: [...eff.commands],
+            ...(eff.label ? { label: eff.label } : {}),
+          });
+          this.handleCoreResult("ghost-accept", res);
+          break;
+        }
+        case "CommitGhostFullScore": {
+          this.audition.teardown(this.deps.pbCtrl);
+          this.recordCoreCall();
+          const res = this.deps.corePersist.loadJson(eff.scoreJson);
+          this.handleCoreResult("ghost-accept", res);
+          break;
+        }
         case "TriggerOverflowFlash":
           if (this.overflowTimer !== null) clearTimeout(this.overflowTimer);
           this.overflowTimer = setTimeout(() => this.dispatch({ type: "DismissError" }), eff.durationMs);
@@ -687,9 +912,73 @@ export class EditorShell {
     });
   }
 
+  private abortByok(): void {
+    if (this.byokAbort) {
+      this.byokAbort.abort();
+      this.byokAbort = null;
+    }
+  }
+
+  private async copyPromptWithFallback(text: string): Promise<void> {
+    try {
+      const ok = await Promise.resolve(this.deps.files.copyToClipboard(text));
+      if (this.disposed) return;
+      this.agentModal.showCopyOutcome(ok, text);
+      this.header.announce(ok ? "Prompt copied." : "Clipboard unavailable; copy manually.", "polite");
+    } catch {
+      if (this.disposed) return;
+      this.agentModal.showCopyOutcome(false, text);
+      this.header.announce("Clipboard unavailable; copy manually.", "polite");
+    }
+  }
+
+  private copyTextSafely(text: string, successMessage: string): void {
+    try {
+      void Promise.resolve(this.deps.files.copyToClipboard(text))
+        .then((ok) => {
+          if (!this.disposed && ok) this.header.announce(successMessage, "polite");
+        })
+        .catch(() => false);
+    } catch {
+      // Clipboard failure must never emit unhandled rejections.
+    }
+  }
+
+  private runByokCompose(promptText: string, config: ByokProviderConfig): void {
+    if (!this.deps.agentBridge?.composeWithByok) {
+      this.dispatch({
+        type: "ByokComposeFailed",
+        error: AgentErrorVO.create("bridge", "ErrByokUnavailable", "BYOK compose adapter is not configured.").toDTO(),
+      });
+      return;
+    }
+    this.abortByok();
+    const controller = new AbortController();
+    this.byokAbort = controller;
+
+    void this.deps.agentBridge
+      .composeWithByok({ promptText, config, signal: controller.signal })
+      .then((res) => {
+        if (this.disposed || this.byokAbort !== controller || controller.signal.aborted) return;
+        this.byokAbort = null;
+        if (res.ok) this.dispatch({ type: "ByokComposeSucceeded", replyText: res.replyText });
+        else this.dispatch({ type: "ByokComposeFailed", error: res.error });
+      })
+      .catch((err: unknown) => {
+        if (this.disposed || this.byokAbort !== controller || controller.signal.aborted) return;
+        this.byokAbort = null;
+        const msg = err instanceof Error ? err.message : String(err);
+        this.dispatch({
+          type: "ByokComposeFailed",
+          error: AgentErrorVO.create("bridge", "ErrByokNetwork", msg).toDTO(),
+        });
+      });
+  }
+
   private resetCachedPlanAndStemStatus(): void {
     this.cachedPlan = null;
     this.planLoadedInPlayback = false;
+    this.audition.resetSource();
     this.stemStatusText = "";
   }
 
@@ -743,7 +1032,7 @@ export class EditorShell {
   }
 
   private handleCoreResult(
-    origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet" | "timbre",
+    origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet" | "timbre" | "ghost-accept",
     res: ReturnType<ScoreCorePort["dispatch"]>,
     warnings?: readonly import("../../contracts").MusicXMLWarning[],
     advanceBar?: boolean,
@@ -809,7 +1098,10 @@ export class EditorShell {
       ? snap.rehearsal.resolveSpotlightStaffN(snap.score, rendered.staffNByStaffId)
       : null;
     this.viewport.setSpotlightStaff(staffN);
-    this.viewport.renderOverlays(OverlayProjector.project(snap, rendered, this.cachedPlan));
+    this.viewport.renderOverlays(
+      OverlayProjector.project(snap, rendered, this.audition.resolveActivePlan(snap, this.cachedPlan)),
+    );
+    this.viewport.renderBarReviews(snap);
   }
 
   private renderViews(snap: EditorSnapshot): void {
@@ -818,6 +1110,7 @@ export class EditorShell {
     this.warningBanner.render(snap);
     this.tokenView.render(snap);
     this.viewport.renderScoreHeader(snap);
+    this.viewport.renderBarReviews(snap);
     this.emptyView.render(snap);
     this.linterRail.render(snap);
     this.microHud.render(snap);
@@ -827,5 +1120,7 @@ export class EditorShell {
     this.shareSheet.render(snap);
     this.palette.render(snap);
     this.shortcutModal.render(snap);
+    this.ghostDiffBar.render(snap);
+    this.agentModal.render(snap);
   }
 }
