@@ -1,16 +1,22 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jiwa/jiwa/pkg/core/lint"
 	"github.com/jiwa/jiwa/pkg/core/playback"
 	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/mcp"
 )
 
 func TestWasmProtocolBridge(t *testing.T) {
@@ -1422,6 +1428,337 @@ func TestWasmProtocolRulePacks(t *testing.T) {
 			if gotOverride := h.Lint(id); gotOverride != want {
 				t.Fatalf("Lint(%q)=%s, want %s", id, gotOverride, want)
 			}
+		}
+	})
+}
+
+func makeMCPTestMXLBase64(t *testing.T, xmlContent []byte) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	container := `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0">
+  <rootfiles>
+    <rootfile full-path="score.musicxml" media-type="application/vnd.recordare.musicxml+xml"/>
+  </rootfiles>
+</container>`
+	w1, err := zw.Create("META-INF/container.xml")
+	if err != nil {
+		t.Fatalf("create container.xml: %v", err)
+	}
+	if _, err := w1.Write([]byte(container)); err != nil {
+		t.Fatalf("write container.xml: %v", err)
+	}
+	w2, err := zw.Create("score.musicxml")
+	if err != nil {
+		t.Fatalf("create score.musicxml: %v", err)
+	}
+	if _, err := w2.Write(xmlContent); err != nil {
+		t.Fatalf("write score.musicxml: %v", err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+func assertMCPBridgeError(t *testing.T, raw string, wantCode int) {
+	t.Helper()
+	var env struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		t.Fatalf("invalid JSON-RPC error %q: %v", raw, err)
+	}
+	if env.JSONRPC != "2.0" || string(bytes.TrimSpace(env.ID)) != "null" || env.Error == nil || env.Error.Code != wantCode {
+		t.Fatalf("unexpected error envelope (want code %d, id null): %s", wantCode, raw)
+	}
+	if strings.Contains(raw, "\n") {
+		t.Fatalf("expected compact single-line JSON-RPC error, got %q", raw)
+	}
+}
+
+func TestMCPBridgeHandler(t *testing.T) {
+	t.Run("AC8-02 7-tool parity and zero HTML escaping", func(t *testing.T) {
+		demoRaw, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "editor", "adapters", "demoAbideWithMe.json"))
+		if err != nil {
+			t.Fatalf("read demoAbideWithMe.json: %v", err)
+		}
+		demoRaw = bytes.TrimSpace(demoRaw)
+		var demoScore score.Score
+		if err := json.Unmarshal(demoRaw, &demoScore); err != nil {
+			t.Fatalf("unmarshal demo score: %v", err)
+		}
+		mID := demoScore.MeasureMap[0].MeasureID
+		vID := demoScore.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+
+		h := NewMCPBridgeHandler()
+		router := mcp.NewRouter()
+
+		expReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"export_musicxml","arguments":{"score":%s}}}`, string(demoRaw))
+		expResp := h.HandleRequest(expReq)
+		var expEnv struct {
+			Result mcp.ToolCallResult `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(expResp), &expEnv); err != nil || expEnv.Result.IsError {
+			t.Fatalf("export_musicxml failed: err=%v resp=%s", err, expResp)
+		}
+		var expOut struct {
+			XML string `json:"xml"`
+		}
+		if err := json.Unmarshal([]byte(expEnv.Result.Content[0].Text), &expOut); err != nil {
+			t.Fatalf("decode export_musicxml output: %v", err)
+		}
+		mxlB64 := makeMCPTestMXLBase64(t, []byte(expOut.XML))
+
+		requests := []struct {
+			name string
+			req  string
+		}{
+			{"initialize", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}}`},
+			{"ping", `{"jsonrpc":"2.0","id":2,"method":"ping"}`},
+			{"tools/list", `{"jsonrpc":"2.0","id":3,"method":"tools/list"}`},
+			{"validate_score", fmt.Sprintf(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"validate_score","arguments":{"score":%s}}}`, string(demoRaw))},
+			{"lint_score", fmt.Sprintf(`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"lint_score","arguments":{"score":%s,"pack":"choral"}}}`, string(demoRaw))},
+			{"dispatch_commands", fmt.Sprintf(`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"dispatch_commands","arguments":{"score":%s,"commands":[{"type":"PutEvent","measureId":%q,"voiceId":%q,"offset":{"num":0,"den":1},"kind":"note","duration":{"num":1,"den":4},"pitchInput":{"step":"C"}}],"pack":"choral"}}}`, string(demoRaw), mID, vID)},
+			{"compile_playback", fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"compile_playback","arguments":{"score":%s,"revision":1}}}`, string(demoRaw))},
+			{"encode_rehearsal_link", fmt.Sprintf(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"encode_rehearsal_link","arguments":{"score":%s}}}`, string(demoRaw))},
+			{"import_musicxml_mxl", fmt.Sprintf(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"import_musicxml","arguments":{"mxlBase64":%q}}}`, mxlB64)},
+			{"export_musicxml", expReq},
+		}
+
+		for _, tc := range requests {
+			got := h.HandleRequest(tc.req)
+			wantBytes, emit := router.HandleRequest([]byte(tc.req))
+			if !emit {
+				t.Fatalf("%s: expected emitted response from router", tc.name)
+			}
+			if got != string(wantBytes) {
+				t.Fatalf("%s: bridge output differs from direct mcp.Router", tc.name)
+			}
+			for _, esc := range []string{`\u0026`, `\u003c`, `\u003e`} {
+				if strings.Contains(got, esc) {
+					t.Fatalf("%s: unexpected HTML escape %s in response", tc.name, esc)
+				}
+			}
+			if tc.name == "encode_rehearsal_link" && !strings.Contains(got, "&mode=rehearse&focus=all") {
+				t.Fatalf("encode_rehearsal_link missing literal &: %s", got)
+			}
+			if tc.name == "export_musicxml" && !strings.Contains(got, "<score-partwise") {
+				t.Fatalf("export_musicxml missing literal <score-partwise: %s", got)
+			}
+			if strings.HasPrefix(tc.name, "validate_") || strings.HasPrefix(tc.name, "lint_") ||
+				strings.HasPrefix(tc.name, "dispatch_") || strings.HasPrefix(tc.name, "compile_") ||
+				strings.HasPrefix(tc.name, "encode_") || strings.HasPrefix(tc.name, "import_") ||
+				strings.HasPrefix(tc.name, "export_") {
+				var env struct {
+					Result mcp.ToolCallResult `json:"result"`
+				}
+				if err := json.Unmarshal([]byte(got), &env); err != nil {
+					t.Fatalf("%s: unmarshal tool result: %v", tc.name, err)
+				}
+				if env.Result.IsError {
+					t.Fatalf("%s: expected isError=false, got %s", tc.name, got)
+				}
+			}
+		}
+	})
+
+	t.Run("AC8-03 notifications return empty string", func(t *testing.T) {
+		h := NewMCPBridgeHandler()
+		for _, notif := range []string{
+			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+			`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`,
+		} {
+			if got := h.HandleRequest(notif); got != "" {
+				t.Fatalf("notification %s returned %q, want empty string", notif, got)
+			}
+		}
+	})
+
+	t.Run("AC8-04 empty whitespace and malformed JSON return -32700", func(t *testing.T) {
+		h := NewMCPBridgeHandler()
+		for _, raw := range []string{"", "   \t\r\n", `{"jsonrpc":"2.0"`} {
+			assertMCPBridgeError(t, h.HandleRequest(raw), mcp.CodeParseError)
+		}
+	})
+
+	t.Run("AC8-05 payload bounds and RejectInvalidRequest", func(t *testing.T) {
+		policy := DefaultMCPPayloadPolicy()
+		if policy.Max() != mcp.MaxMCPMessageBytes {
+			t.Fatalf("Max()=%d, want %d", policy.Max(), mcp.MaxMCPMessageBytes)
+		}
+		if err := policy.ValidateLength(mcp.MaxMCPMessageBytes); err != nil {
+			t.Fatalf("exact max length should pass, got %v", err)
+		}
+		if err := policy.ValidateLength(mcp.MaxMCPMessageBytes + 1); err == nil || score.ToDomainError(err).Code != score.ErrPayloadTooLarge {
+			t.Fatalf("expected ErrPayloadTooLarge, got %v", err)
+		}
+		if err := policy.ValidateLength(0); err != nil {
+			t.Fatalf("zero length must pass so empty classifies as -32700, got %v", err)
+		}
+		if err := policy.ValidateLength(-1); err == nil || score.ToDomainError(err).Code != score.ErrPayloadTooLarge {
+			t.Fatalf("expected ErrPayloadTooLarge on -1, got %v", err)
+		}
+		if NewMCPPayloadPolicy(0).Max() != mcp.MaxMCPMessageBytes {
+			t.Fatalf("non-positive policy should normalize to default")
+		}
+
+		bounded := NewMCPBridgeHandlerWithConfig(mcp.NewRouter(), NewMCPPayloadPolicy(128))
+		oversized := strings.Repeat("x", 129)
+		assertMCPBridgeError(t, bounded.HandleRequest(oversized), mcp.CodeInvalidRequest)
+		assertMCPBridgeError(t, bounded.RejectInvalidRequest("bad arg"), mcp.CodeInvalidRequest)
+	})
+
+	t.Run("AC8-06 strict session isolation from BridgeHandler", func(t *testing.T) {
+		editor := NewBridgeHandler()
+		_ = editor.NewPreset(`"satb-choir"`)
+		initSnap := editor.session.Snapshot()
+		initMID := string(initSnap.MeasureMap[0].MeasureID)
+		initVID := initSnap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+		putRaw := editor.Dispatch(fmt.Sprintf(`{"type":"PutEvent","measureId":%q,"voiceId":%q,"offset":{"num":0,"den":1},"kind":"note","duration":{"num":1,"den":4},"pitch":{"step":"C","alter":0,"octave":5}}`, initMID, initVID))
+		var putResp DispatchResponse
+		if err := json.Unmarshal([]byte(putRaw), &putResp); err != nil || !putResp.Ok {
+			t.Fatalf("PutEvent failed: err=%v resp=%s", err, putRaw)
+		}
+
+		customPack := `{"id":"tight-soprano","name":"Tight Soprano","ranges":{"soprano":{"minMidi":60,"maxMidi":64}},"voiceLeading":{"parallelFifths":false,"parallelOctaves":false,"voiceCrossing":false}}`
+		setResp := editor.SetRulePack(fmt.Sprintf(`{"customJson":%q}`, customPack))
+		var parsedSet SetRulePackResponse
+		if err := json.Unmarshal([]byte(setResp), &parsedSet); err != nil || !parsedSet.Ok {
+			t.Fatalf("SetRulePack failed: err=%v resp=%s", err, setResp)
+		}
+
+		scoreBefore := editor.ExportJSON()
+		metaBefore := editor.session.HistoryMeta()
+		packBefore := editor.rulePacks.Active()
+		lintBefore := editor.Lint()
+
+		if metaBefore.Revision == 0 || !metaBefore.CanUndo {
+			t.Fatalf("expected mutated editor history, got %+v", metaBefore)
+		}
+
+		mcpBridge := NewMCPBridgeHandler()
+		var snap score.Score
+		if err := json.Unmarshal([]byte(scoreBefore), &snap); err != nil {
+			t.Fatalf("unmarshal snapshot: %v", err)
+		}
+		mID := snap.MeasureMap[0].MeasureID
+		vID := snap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+
+		dispatchReq := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"dispatch_commands","arguments":{"score":%s,"commands":[{"type":"PutEvent","measureId":%q,"voiceId":%q,"offset":{"num":0,"den":1},"kind":"note","duration":{"num":1,"den":4},"pitchInput":{"step":"D"}}],"pack":"none"}}}`, scoreBefore, mID, vID)
+		_ = mcpBridge.HandleRequest(dispatchReq)
+		_ = mcpBridge.HandleRequest(fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"lint_score","arguments":{"score":%s,"pack":"none"}}}`, scoreBefore))
+		_ = mcpBridge.HandleRequest(fmt.Sprintf(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lint_score","arguments":{"score":%s,"pack":"strings"}}}`, scoreBefore))
+
+		if got := editor.ExportJSON(); got != scoreBefore {
+			t.Fatalf("editor score mutated by MCP call")
+		}
+		if got := editor.session.HistoryMeta(); got != metaBefore {
+			t.Fatalf("editor HistoryMeta mutated: got %+v want %+v", got, metaBefore)
+		}
+		if got := editor.rulePacks.Active(); got.ID != packBefore.ID || got.Name != packBefore.Name {
+			t.Fatalf("editor activePack mutated: got %+v want %+v", got, packBefore)
+		}
+		if got := editor.Lint(); got != lintBefore {
+			t.Fatalf("editor lint mutated: got %s want %s", got, lintBefore)
+		}
+	})
+}
+
+func TestMCPBridgeLifecycle(t *testing.T) {
+	t.Run("AC9-04 disposal state machine and nil safety", func(t *testing.T) {
+		var nilHandler *MCPBridgeHandler
+		if !nilHandler.IsDisposed() {
+			t.Fatalf("nil handler should report IsDisposed()==true")
+		}
+		nilHandler.Dispose()
+		assertMCPBridgeError(t, nilHandler.HandleRequest(`{"jsonrpc":"2.0","id":1,"method":"ping"}`), mcp.CodeInternalError)
+
+		h := NewMCPBridgeHandler()
+		if h.IsDisposed() {
+			t.Fatalf("fresh handler must not be disposed")
+		}
+		h.Dispose()
+		h.Dispose()
+		if !h.IsDisposed() {
+			t.Fatalf("disposed handler must report IsDisposed()==true")
+		}
+		for _, raw := range []string{
+			`{"jsonrpc":"2.0","id":1,"method":"ping"}`,
+			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		} {
+			got := h.HandleRequest(raw)
+			assertMCPBridgeError(t, got, mcp.CodeInternalError)
+			if !strings.Contains(got, mcpDisposedMessage) {
+				t.Fatalf("expected disposed message in %s", got)
+			}
+		}
+	})
+
+	t.Run("concurrent HandleRequest and Dispose race safety", func(t *testing.T) {
+		h := NewMCPBridgeHandler()
+		const workers = 8
+		const iters = 25
+		var wg sync.WaitGroup
+		wg.Add(workers + 1)
+
+		for i := 0; i < workers; i++ {
+			go func() {
+				defer wg.Done()
+				for j := 0; j < iters; j++ {
+					raw := h.HandleRequest(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+					if strings.Contains(raw, `"error"`) {
+						assertMCPBridgeError(t, raw, mcp.CodeInternalError)
+					} else if !strings.Contains(raw, `"result":{}`) {
+						t.Errorf("unexpected concurrent ping response: %s", raw)
+					}
+				}
+			}()
+		}
+		go func() {
+			defer wg.Done()
+			h.Dispose()
+			h.Dispose()
+		}()
+		wg.Wait()
+	})
+
+	t.Run("AC9-01..03 main.go mount order and dispose contract", func(t *testing.T) {
+		srcBytes, err := os.ReadFile("main.go")
+		if err != nil {
+			t.Fatalf("read main.go: %v", err)
+		}
+		src := string(srcBytes)
+
+		idxMcpSet := strings.Index(src, `js.Global().Set("__jiwaMcp"`)
+		idxCoreSet := strings.Index(src, `js.Global().Set("__jiwaCore"`)
+		if idxMcpSet < 0 || idxCoreSet < 0 || idxMcpSet >= idxCoreSet {
+			t.Fatalf("__jiwaMcp must be mounted strictly before __jiwaCore (mcp=%d core=%d)", idxMcpSet, idxCoreSet)
+		}
+
+		idxLengthGuard := strings.Index(src, `objectCtor.Invoke(arg).Get("length").Int()`)
+		extractStart := strings.Index(src, "func extractBoundedMCPRequest")
+		if extractStart < 0 || idxLengthGuard < 0 {
+			t.Fatalf("extractBoundedMCPRequest or O(1) length guard missing")
+		}
+		extractBody := src[extractStart:]
+		relLen := strings.Index(extractBody, `objectCtor.Invoke(arg).Get("length").Int()`)
+		relStr := strings.Index(extractBody, "arg.String()")
+		if relLen < 0 || relStr < 0 || relLen >= relStr {
+			t.Fatalf("O(1) length guard must execute before arg.String() in extractBoundedMCPRequest")
+		}
+
+		if !strings.Contains(src, `register(mcpBridge, "handleMcpRequest",`) {
+			t.Fatalf("handleMcpRequest must be registered via register() for js.Func cleanup")
+		}
+		if !strings.Contains(src, "mcpHandler.Dispose()") || !strings.Contains(src, `js.Global().Delete("__jiwaMcp")`) || !strings.Contains(src, `js.Global().Delete("__jiwaCore")`) {
+			t.Fatalf("dispose() must call mcpHandler.Dispose() and delete both __jiwaMcp and __jiwaCore")
 		}
 	})
 }

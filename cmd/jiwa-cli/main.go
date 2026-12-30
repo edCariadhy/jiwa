@@ -82,9 +82,20 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
+func cliUsageErr() error {
+	return score.NewDomainError(score.ErrInvalidTarget, "usage: jiwa-cli <validate|replay|compile-playback|lint|import-xml|export-xml|encode-link|decode-link|mcp> [flags] [path|-]")
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
+		writeErr(stderr, cliUsageErr())
+		return 1
+	}
+	if args[0] == "mcp" {
+		return runMCP(args[1:], stdin, stdout, stderr)
+	}
 	if len(args) < 2 {
-		writeErr(stderr, score.NewDomainError(score.ErrInvalidTarget, "usage: jiwa-cli <validate|replay|compile-playback|lint|import-xml|export-xml|encode-link|decode-link> [flags] <path|->"))
+		writeErr(stderr, cliUsageErr())
 		return 1
 	}
 
