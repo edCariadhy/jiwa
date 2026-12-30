@@ -1,0 +1,101 @@
+# jiwa — Agent Discovery Guide (llms.txt)
+
+> Web-native, keyboard-first music score editor backed by a pure-Go canonical symbolic musical AST and stateless MCP 2024-11-05 tool surface.
+> Machine-readable manifest & verbatim JSON Schemas: ./ai.json
+
+## 1. Core Architecture Invariants
+
+- Pure-Go semantic AST (`pkg/core`): zero DOM, browser, network, or UI side effects; compiles natively to `jiwa-cli` and to WebAssembly (`cmd/jiwa-wasm`).
+- Exact rational timing: every offset and duration uses reduced `Fraction` objects (`{ "num": int, "den": int }`, `den > 0`), never floating-point beats.
+- Deterministic stable node IDs matching `^[a-z]+_[1-9][0-9]*$`: `m_*` (measure), `p_*` (part), `s_*` (staff), `v_*` (voice), `e_*` (event), `t_*` (tie), `sl_*` (slur), `dyn_*` (dynamic), `hp_*` (hairpin), `tup_*` (tuplet), `vol_*` (volta).
+- All score mutations pass through validated typed `Command` values preserving bar auto-rest invariants and undo/redo history.
+- Western staff engraving is delegated behind an `Engraver` port (Verovio WASM); MCP execution is completely stateless with zero server cost.
+
+## 2. `.jiwa.json` v2.0 Score Schema
+
+Top-level fields of a canonical `.jiwa.json` document:
+
+- `schemaVersion`: `"2.0"` (decoding `"1.0"` scores automatically upgrades losslessly to `"2.0"`).
+- `nextId`: monotonic positive integer counter used to mint new node IDs.
+- `metadata`: `{ "title": string, "composer": string }`.
+- `measureMap`: ordered array of global measure metadata (time signature, pickup, key signature, tempo, barlines/repeats/voltas).
+- `parts`: hierarchical array of `parts -> staves -> measures -> voices -> events` (notes, rests, chords, grace notes, tuplets, articulations, fermatas, ornaments, lyrics).
+- `spans`: cross-event spans (ties, slurs, dynamics, hairpins).
+- `customTimbres`: optional user-defined timbre preset definitions (`custom:*` IDs).
+
+## 3. Typed `Command` Contract
+
+Every mutation command is a JSON object with a polymorphic `"type"` discriminator:
+
+- Core editing: `PutEvent`, `DeleteEvent`, `SetEventPitch`, `TransposeEvent`, `SetEventAccidental`, `SetEventDuration`, `AppendMeasure`, `AppendMeasureAndPutEvent`, `DeleteMeasure`, `SetTimeSignature`, `SetPickupDuration`, `SetKeySignature`, `SetTempo`, `SetMetadata`, `BatchCommand` (alias `"Batch"`).
+- Ensemble, parts, voices, lyrics, spans, voicing: `InitEnsemblePreset`, `AddPart`, `RemovePart`, `SetStaffClef`, `AddVoice`, `RemoveVoice`, `SetEventLyrics`, `AddSpan`, `RemoveSpan`, `ApplyVoicingTransform`.
+- Chords: `AddChordTone`, `RemoveChordTone`, `SetChordPitches`, `PutChord`.
+- Articulations, fermata, ornaments: `ToggleArticulation`, `SetFermata`, `ToggleOrnament`.
+- Grace notes & tuplets: `InsertGraceNote`, `ToggleGraceSlash`, `ApplyTuplet`, `RemoveTuplet`.
+- Repeats & voltas: `SetBarline`, `ToggleRepeat`, `SetVolta`, `ClearVolta`.
+- Instruments, transposition, timbre: `SetPartInstrument`, `SetPartTransposition`, `SetPartTimbre`, `SaveCustomTimbre`, `DeleteCustomTimbre`.
+
+Batch execution via `dispatch_commands` accepts `1..1024` ordered commands and applies them atomically with full rollback if any command fails validation or domain invariants.
+
+Built-in lint rule packs: `choral` (default SATB), `strings`, `keyboard`, `none` (disabled). Custom rule packs can be passed as raw JSON via `--rules` (`jiwa-cli lint`) or `customJson` (`lint_score`).
+
+## 4. `jiwa-cli` Subcommands (9 Total)
+
+Usage: `jiwa-cli <subcommand> [flags] [path|-]` (use `-` to read from `stdin`, or a relative path such as `./score.jiwa.json`).
+
+- `validate`: validate a `.jiwa.json` score (upgrading v1.0 to v2.0) and emit `{"ok":true}`.
+- `replay`: execute a JSON replay script (`initialScore`, `preset`, `ops`: `preset|dispatch|dsl|undo|redo`) and print the resulting `.jiwa.json` v2.0 score.
+- `compile-playback`: compile a score to a deterministic timed-event playback plan (supports `--no-humanize`).
+- `lint`: analyze a score with `--pack <choral|strings|keyboard|none>` or `--rules <path|->` (mutually exclusive) and emit diagnostics JSON.
+- `import-xml`: import a MusicXML `<score-partwise>` or compressed `.mxl` payload into a v2.0 score result JSON.
+- `export-xml`: export a `.jiwa.json` score as canonical MusicXML `<score-partwise>` XML.
+- `encode-link`: encode a score into a compact `#s=1...` rehearsal URL hash (supports `--focus=<sel>`, `--loop=<start>-<end>`, `--rate=<mult>`).
+- `decode-link`: decode a `#s=1...` rehearsal URL hash string or file back into score and rehearsal parameters JSON.
+- `mcp`: run the stateless MCP `2024-11-05` JSON-RPC 2.0 server over stdio.
+
+### Stdio MCP Invocation (`jiwa-cli mcp`)
+
+- Accepts zero extra arguments (fail-closed) and enforces a `33554432`-byte (32 MiB) frame limit.
+- Reads newline-delimited JSON-RPC 2.0 messages from `stdin`, writes compact JSON-RPC 2.0 responses to `stdout`, and writes structured errors to `stderr`.
+- Example requests (one JSON object per line piped into `jiwa-cli mcp`):
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"agent","version":"1.0"}}}
+{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"validate_score","arguments":{"score":{"schemaVersion":"2.0"}}}}
+```
+
+Local score validation pipeline with a relative path:
+
+```sh
+jiwa-cli validate ./score.jiwa.json
+go run ./cmd/jiwa-cli mcp < ./requests.jsonl
+```
+
+## 5. Browser WASM MCP Bridge
+
+In browser environments loading `jiwa-core.wasm`, the stateless MCP router is mounted at:
+
+- `globalThis.__jiwaMcp.handleMcpRequest(jsonRequest)`
+- Signature: synchronous `(jsonRequest: string) => string` accepting one JSON-RPC 2.0 frame and returning a compact JSON-RPC 2.0 response string (`""` for notifications).
+- Enforces the same `33554432`-byte UTF-16/UTF-8 frame ceiling and returns JSON-RPC error `-32603` if disposed.
+- Completely stateless and isolated from `globalThis.__jiwaCore` (the mutable interactive editor session bridge). Mounted strictly before `globalThis.__jiwaCore` so callers polling `__jiwaCore` always observe `__jiwaMcp` ready.
+
+## 6. Canonical 7 MCP Tools & Error Semantics
+
+Server info: `name: "jiwa-mcp"`, `version: "0.1.0"`, `protocolVersion: "2024-11-05"`.
+All tool schemas enforce `"additionalProperties": false` (strict decoding rejects unknown keys).
+
+1. `validate_score` — validate an inline v1.0 or v2.0 score and return structural metadata (`valid`, `schemaVersion`, `title`, `composer`, `partCount`, `measureCount`, `tempoBpm`, `timeSignature`, `keySignature`, `parts`).
+2. `lint_score` — lint an inline score with optional `pack` or `customJson` (mutually exclusive) and return rule pack metadata plus `diagnostics`.
+3. `dispatch_commands` — apply `1..1024` `Command` objects atomically to an inline score (optional lint `pack`) and return the updated v2.0 `score`, `changed`, `appliedCount`, `affectedMeasureIds`, `createdEventIds`, and `diagnostics`.
+4. `compile_playback` — compile an inline score into a deterministic timed-event playback plan (optional `humanize` boolean, non-negative `revision` integer).
+5. `encode_rehearsal_link` — encode an inline score into a `#s=1...` rehearsal URL hash (optional `mode`, `focus`, `loop: { startBar, endBar }`, `rate` in `[0.5..1.25]`).
+6. `import_musicxml` — import plain MusicXML `xml` (`<= 33554432` bytes) or `mxlBase64` (`<= 16777216` decoded bytes; mutually exclusive) into a v2.0 Jiwa score.
+7. `export_musicxml` — export an inline score as canonical MusicXML `<score-partwise>` XML (`xml`, `byteLength`).
+
+Two-tier error model:
+- Tier 1 (JSON-RPC protocol errors): `-32700` parse error, `-32600` invalid request, `-32601` method not found, `-32602` invalid params/unknown tool/schema mismatch, `-32603` internal or disposed error.
+- Tier 2 (domain errors): valid JSON-RPC response whose `result` sets `"isError": true` and carries the serialized `score.DomainError` JSON in `content[0].text`.
+
+For full machine-readable transport metadata, limits, and verbatim tool JSON Schemas, fetch `./ai.json`.
