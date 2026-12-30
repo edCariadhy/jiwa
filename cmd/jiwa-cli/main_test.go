@@ -1,16 +1,20 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jiwa/jiwa/pkg/core/lint"
 	"github.com/jiwa/jiwa/pkg/core/playback"
 	"github.com/jiwa/jiwa/pkg/core/score"
+	"github.com/jiwa/jiwa/pkg/mcp"
 )
 
 func TestCLISubcommands(t *testing.T) {
@@ -594,6 +598,477 @@ func TestCLILintRulePacks(t *testing.T) {
 					t.Fatalf("%s: code=%q, want %q (stderr=%q)", tc.name, domErr.Code, tc.want, errBuf.String())
 				}
 			})
+		}
+	})
+}
+
+type stubMCPStdioServer struct {
+	gotOpts mcp.StdioOptions
+	err     error
+	called  bool
+}
+
+func (s *stubMCPStdioServer) Serve(_ io.Reader, _ io.Writer, opts mcp.StdioOptions) error {
+	s.called = true
+	s.gotOpts = opts
+	return s.err
+}
+
+type failingWriter struct {
+	err error
+}
+
+func (w failingWriter) Write(_ []byte) (int, error) {
+	return 0, w.err
+}
+
+func assertDomainErrStderr(t *testing.T, label string, stderr []byte, wantCode score.DomainErrorCode) score.DomainError {
+	t.Helper()
+	var domErr score.DomainError
+	if err := json.Unmarshal(stderr, &domErr); err != nil {
+		t.Fatalf("%s: expected DomainError JSON on stderr, got %q (%v)", label, string(stderr), err)
+	}
+	if domErr.Code != wantCode {
+		t.Fatalf("%s: code=%q, want %q (stderr=%q)", label, domErr.Code, wantCode, string(stderr))
+	}
+	return domErr
+}
+
+func TestCLIMCPArityAndRegression(t *testing.T) {
+	t.Run("AC6-01 empty stdin exits 0 with silent streams", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"mcp"}, strings.NewReader(""), &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+		}
+		if out.Len() != 0 || errBuf.Len() != 0 {
+			t.Fatalf("expected empty stdout/stderr, got stdout=%q stderr=%q", out.String(), errBuf.String())
+		}
+	})
+
+	t.Run("AC6-02..05 fail-closed extra arguments", func(t *testing.T) {
+		cases := []struct {
+			name string
+			args []string
+		}{
+			{"AC6-02 extra", []string{"mcp", "extra"}},
+			{"AC6-03 dash", []string{"mcp", "-"}},
+			{"AC6-04 double-dash", []string{"mcp", "--"}},
+			{"AC6-05 flag", []string{"mcp", "--port"}},
+			{"AC6-05b empty-arg", []string{"mcp", ""}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var out, errBuf bytes.Buffer
+				code := run(tc.args, nil, &out, &errBuf)
+				if code != 1 {
+					t.Fatalf("%s: expected exit 1, got %d", tc.name, code)
+				}
+				if out.Len() != 0 {
+					t.Fatalf("%s: expected empty stdout, got %q", tc.name, out.String())
+				}
+				assertDomainErrStderr(t, tc.name, errBuf.Bytes(), score.ErrInvalidTarget)
+			})
+		}
+	})
+
+	t.Run("AC6-06 no args prints usage including mcp", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{}, nil, &out, &errBuf)
+		if code != 1 {
+			t.Fatalf("expected exit 1, got %d", code)
+		}
+		if out.Len() != 0 {
+			t.Fatalf("expected empty stdout, got %q", out.String())
+		}
+		domErr := assertDomainErrStderr(t, "no-args", errBuf.Bytes(), score.ErrInvalidTarget)
+		if !strings.Contains(domErr.Message, "mcp") {
+			t.Fatalf("expected usage message to mention mcp, got %q", domErr.Message)
+		}
+	})
+
+	t.Run("AC6-07 legacy subcommands preserve missing-target error", func(t *testing.T) {
+		legacy := []string{
+			"validate",
+			"replay",
+			"compile-playback",
+			"lint",
+			"import-xml",
+			"export-xml",
+			"encode-link",
+			"decode-link",
+		}
+		for _, subcmd := range legacy {
+			t.Run(subcmd, func(t *testing.T) {
+				var out, errBuf bytes.Buffer
+				code := run([]string{subcmd}, nil, &out, &errBuf)
+				if code != 1 {
+					t.Fatalf("%s: expected exit 1, got %d", subcmd, code)
+				}
+				if out.Len() != 0 {
+					t.Fatalf("%s: expected empty stdout, got %q", subcmd, out.String())
+				}
+				assertDomainErrStderr(t, subcmd, errBuf.Bytes(), score.ErrInvalidTarget)
+			})
+		}
+	})
+
+	t.Run("MCPCommandRunner unit tests with stub server", func(t *testing.T) {
+		t.Run("forwards MaxMCPMessageBytes", func(t *testing.T) {
+			stub := &stubMCPStdioServer{}
+			var out, errBuf bytes.Buffer
+			code := NewMCPCommandRunner(stub).Run(nil, nil, &out, &errBuf)
+			if code != 0 || !stub.called {
+				t.Fatalf("expected exit 0 and called=true, got code=%d called=%v stderr=%q", code, stub.called, errBuf.String())
+			}
+			if stub.gotOpts.MaxMessageBytes != mcp.MaxMCPMessageBytes {
+				t.Fatalf("got MaxMessageBytes=%d, want %d", stub.gotOpts.MaxMessageBytes, mcp.MaxMCPMessageBytes)
+			}
+		})
+
+		t.Run("maps Serve error to exit 1 and stderr JSON", func(t *testing.T) {
+			stub := &stubMCPStdioServer{err: io.ErrClosedPipe}
+			var out, errBuf bytes.Buffer
+			code := NewMCPCommandRunner(stub).Run(nil, strings.NewReader(""), &out, &errBuf)
+			if code != 1 {
+				t.Fatalf("expected exit 1, got %d", code)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("expected empty stdout, got %q", out.String())
+			}
+			var domErr score.DomainError
+			if err := json.Unmarshal(errBuf.Bytes(), &domErr); err != nil {
+				t.Fatalf("expected compact DomainError JSON, got %q (%v)", errBuf.String(), err)
+			}
+			if !strings.Contains(domErr.Message, io.ErrClosedPipe.Error()) {
+				t.Fatalf("expected error message to mention closed pipe, got %q", domErr.Message)
+			}
+		})
+
+		t.Run("guards nil server defensively", func(t *testing.T) {
+			var out, errBuf bytes.Buffer
+			code := NewMCPCommandRunner(nil).Run(nil, nil, &out, &errBuf)
+			if code != 1 {
+				t.Fatalf("expected exit 1, got %d", code)
+			}
+			if out.Len() != 0 {
+				t.Fatalf("expected empty stdout, got %q", out.String())
+			}
+			assertDomainErrStderr(t, "nil-server", errBuf.Bytes(), score.ErrInvalidTarget)
+		})
+
+		t.Run("rejects invalid MCPCLIOptions maxMessageBytes", func(t *testing.T) {
+			if err := (MCPCLIOptions{maxMessageBytes: 0}).Validate(); err == nil {
+				t.Fatalf("expected error for non-positive maxMessageBytes")
+			}
+		})
+
+		t.Run("tolerates nil streams without panic", func(t *testing.T) {
+			if code := NewMCPCommandRunner(nil).Run([]string{"extra"}, nil, nil, nil); code != 1 {
+				t.Fatalf("expected exit 1, got %d", code)
+			}
+		})
+	})
+}
+
+func TestStdioFraming(t *testing.T) {
+	t.Run("AC7-01 imports >64KiB Corelli MusicXML without truncation or HTML escaping", func(t *testing.T) {
+		xmlPath := filepath.Join("..", "..", "testdata", "corpus", "chamber", "corelli-op3no1-grave.xml")
+		xmlBytes, err := os.ReadFile(xmlPath)
+		if err != nil {
+			t.Fatalf("read Corelli fixture: %v", err)
+		}
+		req := map[string]any{
+			"jsonrpc": "2.0",
+			"id":      1,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      "import_musicxml",
+				"arguments": map[string]any{"xml": string(xmlBytes)},
+			},
+		}
+		reqLine, err := json.Marshal(req)
+		if err != nil {
+			t.Fatalf("marshal request: %v", err)
+		}
+		if len(reqLine) <= 65536 {
+			t.Fatalf("expected request line > 65536 bytes, got %d", len(reqLine))
+		}
+
+		var out, errBuf bytes.Buffer
+		code := run([]string{"mcp"}, bytes.NewReader(append(reqLine, '\n')), &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+		}
+		if errBuf.Len() != 0 {
+			t.Fatalf("expected empty stderr, got %q", errBuf.String())
+		}
+		rawOut := out.String()
+		for _, esc := range []string{`\u0026`, `\u003c`, `\u003e`} {
+			if strings.Contains(rawOut, esc) {
+				t.Fatalf("unexpected HTML escape %q in stdout", esc)
+			}
+		}
+		lines := strings.Split(strings.TrimSuffix(rawOut, "\n"), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("expected 1 response line, got %d", len(lines))
+		}
+		var resp struct {
+			ID     int `json:"id"`
+			Result struct {
+				IsError bool `json:"isError"`
+			} `json:"result"`
+			Error *mcp.RPCError `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(lines[0]), &resp); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		if resp.Error != nil || resp.ID != 1 || resp.Result.IsError {
+			t.Fatalf("unexpected import_musicxml response: %+v", resp)
+		}
+	})
+
+	t.Run("AC7-02 CRLF framing", func(t *testing.T) {
+		input := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\r\n" +
+			"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}\r\n"
+		var out, errBuf bytes.Buffer
+		code := run([]string{"mcp"}, strings.NewReader(input), &out, &errBuf)
+		if code != 0 || errBuf.Len() != 0 {
+			t.Fatalf("exit=%d stderr=%q", code, errBuf.String())
+		}
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("expected 2 response lines, got %d: %q", len(lines), out.String())
+		}
+	})
+
+	t.Run("AC7-03 blank and whitespace lines are ignored", func(t *testing.T) {
+		input := "\n   \t\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n   \r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n\n"
+		var out, errBuf bytes.Buffer
+		code := run([]string{"mcp"}, strings.NewReader(input), &out, &errBuf)
+		if code != 0 || errBuf.Len() != 0 {
+			t.Fatalf("exit=%d stderr=%q", code, errBuf.String())
+		}
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("expected 2 response lines, got %d: %q", len(lines), out.String())
+		}
+	})
+
+	t.Run("AC7-04 trailing frame without newline before EOF", func(t *testing.T) {
+		input := `{"jsonrpc":"2.0","id":7,"method":"ping"}`
+		var out, errBuf bytes.Buffer
+		code := run([]string{"mcp"}, strings.NewReader(input), &out, &errBuf)
+		if code != 0 || errBuf.Len() != 0 {
+			t.Fatalf("exit=%d stderr=%q", code, errBuf.String())
+		}
+		var resp map[string]any
+		if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &resp); err != nil {
+			t.Fatalf("unmarshal response: %v (%q)", err, out.String())
+		}
+		if resp["id"] != float64(7) {
+			t.Fatalf("expected id=7, got %v", resp["id"])
+		}
+	})
+
+	t.Run("AC7-05 interactive pipe flushes ping and silences notification", func(t *testing.T) {
+		prIn, pwIn := io.Pipe()
+		prOut, pwOut := io.Pipe()
+		var errBuf bytes.Buffer
+		done := make(chan int, 1)
+		go func() {
+			done <- run([]string{"mcp"}, prIn, pwOut, &errBuf)
+		}()
+
+		if _, err := io.WriteString(pwIn, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"); err != nil {
+			t.Fatalf("write notification: %v", err)
+		}
+		if _, err := io.WriteString(pwIn, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"); err != nil {
+			t.Fatalf("write ping: %v", err)
+		}
+
+		lineCh := make(chan string, 1)
+		readErrCh := make(chan error, 1)
+		go func() {
+			line, err := bufio.NewReader(prOut).ReadString('\n')
+			if err != nil {
+				readErrCh <- err
+				return
+			}
+			lineCh <- line
+		}()
+
+		select {
+		case line := <-lineCh:
+			var resp struct {
+				ID     int             `json:"id"`
+				Result json.RawMessage `json:"result"`
+			}
+			if err := json.Unmarshal([]byte(line), &resp); err != nil {
+				t.Fatalf("unmarshal ping response: %v (%q)", err, line)
+			}
+			if resp.ID != 1 || string(resp.Result) != "{}" {
+				t.Fatalf("unexpected interactive response: %s", line)
+			}
+		case err := <-readErrCh:
+			t.Fatalf("read pipe response: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for flushed ping response on io.Pipe")
+		}
+
+		_ = pwIn.Close()
+		select {
+		case code := <-done:
+			if code != 0 {
+				t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for run() to exit after EOF")
+		}
+		_ = prOut.Close()
+		_ = pwOut.Close()
+	})
+
+	t.Run("AC7-06 oversized line O(1) drain recovery", func(t *testing.T) {
+		oversized := strings.Repeat("x", 2048) + "\n"
+		input := oversized + "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n"
+		srv := stdioMCPServer{handler: mcp.NewRouter()}
+		var out bytes.Buffer
+		err := srv.Serve(strings.NewReader(input), &out, mcp.StdioOptions{MaxMessageBytes: 1024})
+		if err != nil {
+			t.Fatalf("Serve failed: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("expected 2 response lines, got %d: %q", len(lines), out.String())
+		}
+		var first struct {
+			ID    any           `json:"id"`
+			Error *mcp.RPCError `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+			t.Fatalf("unmarshal first response: %v", err)
+		}
+		if first.ID != nil || first.Error == nil || first.Error.Code != mcp.CodeInvalidRequest {
+			t.Fatalf("expected -32600 with id=null, got %s", lines[0])
+		}
+		var second struct {
+			ID     int             `json:"id"`
+			Result json.RawMessage `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(lines[1]), &second); err != nil {
+			t.Fatalf("unmarshal second response: %v", err)
+		}
+		if second.ID != 2 || string(second.Result) != "{}" {
+			t.Fatalf("expected ping recovery response, got %s", lines[1])
+		}
+	})
+
+	t.Run("AC7-07 fatal stdout write error exits 1", func(t *testing.T) {
+		var errBuf bytes.Buffer
+		code := run([]string{"mcp"}, strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n"), failingWriter{err: io.ErrClosedPipe}, &errBuf)
+		if code != 1 {
+			t.Fatalf("expected exit 1, got %d", code)
+		}
+		var domErr score.DomainError
+		if err := json.Unmarshal(errBuf.Bytes(), &domErr); err != nil {
+			t.Fatalf("expected compact DomainError JSON on stderr, got %q (%v)", errBuf.String(), err)
+		}
+		if !strings.Contains(domErr.Message, io.ErrClosedPipe.Error()) {
+			t.Fatalf("expected closed pipe error on stderr, got %q", domErr.Message)
+		}
+	})
+
+	t.Run("Oracle Check 3 parity with demoAbideWithMe.json", func(t *testing.T) {
+		demoPath := filepath.Join("..", "..", "web", "src", "editor", "adapters", "demoAbideWithMe.json")
+		demoRaw, err := os.ReadFile(demoPath)
+		if err != nil {
+			t.Fatalf("read demoAbideWithMe.json: %v", err)
+		}
+		reqs := []any{
+			map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2024-11-05"}},
+			map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"},
+			map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}},
+			map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": map[string]any{"name": "lint_score", "arguments": map[string]any{"score": json.RawMessage(demoRaw), "pack": "choral"}}},
+		}
+		var sb strings.Builder
+		for _, r := range reqs {
+			b, err := json.Marshal(r)
+			if err != nil {
+				t.Fatalf("marshal request: %v", err)
+			}
+			sb.Write(b)
+			sb.WriteByte('\n')
+		}
+
+		var out, errBuf bytes.Buffer
+		code := run([]string{"mcp"}, strings.NewReader(sb.String()), &out, &errBuf)
+		if code != 0 || errBuf.Len() != 0 {
+			t.Fatalf("exit=%d stderr=%q", code, errBuf.String())
+		}
+		rawOut := out.String()
+		for _, esc := range []string{`\u0026`, `\u003c`, `\u003e`} {
+			if strings.Contains(rawOut, esc) {
+				t.Fatalf("unexpected HTML escape %q in stdout", esc)
+			}
+		}
+		lines := strings.Split(strings.TrimSuffix(rawOut, "\n"), "\n")
+		if len(lines) != 3 {
+			t.Fatalf("expected 3 response lines, got %d", len(lines))
+		}
+
+		var listResp struct {
+			ID     int `json:"id"`
+			Result struct {
+				Tools []struct {
+					Name string `json:"name"`
+				} `json:"tools"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(lines[1]), &listResp); err != nil {
+			t.Fatalf("unmarshal tools/list: %v", err)
+		}
+		wantOrder := []string{
+			"validate_score",
+			"lint_score",
+			"dispatch_commands",
+			"compile_playback",
+			"encode_rehearsal_link",
+			"import_musicxml",
+			"export_musicxml",
+		}
+		if len(listResp.Result.Tools) != len(wantOrder) {
+			t.Fatalf("got %d tools, want %d", len(listResp.Result.Tools), len(wantOrder))
+		}
+		for i, want := range wantOrder {
+			if listResp.Result.Tools[i].Name != want {
+				t.Fatalf("tool[%d]=%q, want %q", i, listResp.Result.Tools[i].Name, want)
+			}
+		}
+
+		var lintResp struct {
+			ID     int `json:"id"`
+			Result struct {
+				IsError bool `json:"isError"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"result"`
+		}
+		if err := json.Unmarshal([]byte(lines[2]), &lintResp); err != nil {
+			t.Fatalf("unmarshal lint_score response: %v", err)
+		}
+		if lintResp.ID != 3 || lintResp.Result.IsError || len(lintResp.Result.Content) == 0 {
+			t.Fatalf("unexpected lint_score response: %s", lines[2])
+		}
+		var payload struct {
+			DiagnosticCount int `json:"diagnosticCount"`
+		}
+		if err := json.Unmarshal([]byte(lintResp.Result.Content[0].Text), &payload); err != nil {
+			t.Fatalf("unmarshal lint_score payload: %v", err)
+		}
+		if payload.DiagnosticCount != 0 {
+			t.Fatalf("expected diagnosticCount=0 for demoAbideWithMe.json, got %d", payload.DiagnosticCount)
 		}
 	})
 }
