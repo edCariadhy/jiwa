@@ -32,11 +32,17 @@ const REHEARSE_CANVAS: KeyIntentContext = {
 };
 
 describe("KeyIntentPolicy (4-scope collision-free keymap)", () => {
-  it("isolates MiniDslStrip, InlineTokenEditor, and CommandPalette from Canvas/Transport keys", () => {
-    for (const scope of ["MiniDslStrip", "InlineTokenEditor", "CommandPalette"] as const) {
+  it("isolates MiniDslStrip, InlineTokenEditor, CommandPalette, and AgentModal from Canvas/Transport keys (FIX-AC2-01..03)", () => {
+    for (const scope of ["MiniDslStrip", "InlineTokenEditor", "CommandPalette", "AgentModal"] as const) {
       const ctx: KeyIntentContext = { ...ARRANGE_CANVAS, focusScope: scope };
+      for (const pitchKey of ["a", "b", "c", "d", "e", "f", "g"]) {
+        expect(KeyIntentPolicy.resolve(key(pitchKey), ctx)).toBeNull();
+      }
       expect(KeyIntentPolicy.resolve(key(" "), ctx)).toBeNull();
-      expect(KeyIntentPolicy.resolve(key("c"), ctx)).toBeNull();
+      expect(KeyIntentPolicy.resolve(key("\\"), ctx)).toBeNull();
+      expect(KeyIntentPolicy.resolve(key("z", { ctrlKey: true }), ctx)).toBeNull();
+      expect(KeyIntentPolicy.resolve(key("z", { metaKey: true }), ctx)).toBeNull();
+      expect(KeyIntentPolicy.resolve(key("ArrowDown", { code: "ArrowDown" }), ctx)).toBeNull();
       expect(KeyIntentPolicy.resolve(key("m"), ctx)).toBeNull();
       expect(KeyIntentPolicy.resolve(key("x"), ctx)).toBeNull();
       expect(KeyIntentPolicy.resolve(key("Escape"), ctx)).toEqual({ type: "CancelFocusScope" });

@@ -1,4 +1,8 @@
 import type {
+  AgentPromptPacket,
+  AgentProposal,
+  AuditionTrack,
+  ByokProviderConfig,
   Command,
   CustomTimbrePreset,
   DslStripRequest,
@@ -10,6 +14,8 @@ import type {
   PartTimbrePlan,
   PlayheadFrame,
   RehearsalLinkParams,
+  RulePackSummary,
+  ScoreDTO,
   SetRulePackRequest,
   StagePosition,
   TempoTrainerConfig,
@@ -52,5 +58,18 @@ export type EditorEffect =
   | { readonly type: "ScrollEventIntoView"; readonly eventId: string }
   | { readonly type: "TriggerOverflowFlash"; readonly durationMs: number }
   | { readonly type: "ApplyRulePack"; readonly request: SetRulePackRequest }
+  | { readonly type: "CopyAgentPrompt"; readonly packet: AgentPromptPacket }
+  | {
+      readonly type: "ValidateAgentReply";
+      readonly proposal: AgentProposal;
+      readonly currentScore: ScoreDTO;
+      readonly activeRulePack: RulePackSummary;
+      readonly customRulePackJson?: string;
+    }
+  | { readonly type: "ComposeWithByok"; readonly promptText: string; readonly config: ByokProviderConfig }
+  | { readonly type: "SyncGhostAuditionTrack"; readonly track: AuditionTrack }
+  | { readonly type: "TeardownGhostDiffAudio" }
+  | { readonly type: "CommitGhostCommands"; readonly commands: readonly Command[]; readonly label?: string }
+  | { readonly type: "CommitGhostFullScore"; readonly scoreJson: string }
   | { readonly type: "AnnouncePolite"; readonly message: string }
   | { readonly type: "AnnounceAssertive"; readonly message: string };

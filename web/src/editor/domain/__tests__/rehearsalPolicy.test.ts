@@ -367,7 +367,7 @@ describe("RehearsalPolicy.reconcileAfterScoreLoad (AC-2, M2.2)", () => {
       pausedSec: 0.9,
     };
 
-    for (const origin of ["edit", "timbre", "dsl", "voice", "chord-stack", "chord-entry", "grace-tuplet"] as const) {
+    for (const origin of ["edit", "timbre", "dsl", "voice", "chord-stack", "chord-entry", "grace-tuplet", "ghost-accept"] as const) {
       const sync = RehearsalPolicy.reconcileAfterScoreLoad(origin, dirtySnap, satb);
       expect(sync.rehearsal).toBe(dirtySnap.rehearsal);
       expect(sync.loopRepCount).toBe(3);

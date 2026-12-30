@@ -7,6 +7,11 @@ import type {
 import { Rational } from "../../contracts";
 import type { EditorSnapshot } from "./actions";
 import {
+  EMPTY_GHOST_DIFF_PAGE_OVERLAY,
+  GhostDiffPolicy,
+  type GhostDiffPageOverlay,
+} from "./ghostDiffPolicy";
+import {
   PlayheadInterpolationStrategy,
   resolvePreferredPlayheadStaffId,
   type PlayheadGeometry,
@@ -72,6 +77,7 @@ export interface PageOverlayModel {
   readonly voiceLeadingHairlines: readonly VoiceLeadingHairline[];
   readonly loopBrackets: readonly LoopBracketOverlay[];
   readonly playhead: PlayheadGeometry | null;
+  readonly ghostDiff?: GhostDiffPageOverlay;
 }
 
 const arrangeVisibleSpec = new IsArrangeOnlyOverlayVisibleSpec();
@@ -116,6 +122,7 @@ export class OverlayProjector {
           voiceLeadingHairlines: [],
           loopBrackets,
           playhead: pagePlayhead,
+          ghostDiff: EMPTY_GHOST_DIFF_PAGE_OVERLAY,
         };
       }
 
@@ -128,6 +135,9 @@ export class OverlayProjector {
       const selectionRects = OverlayProjector.projectSelection(selectedIds, rendered, pageIdx);
       const shadowStems = OverlayProjector.projectShadowRhythm(snapshot, rendered, pageIdx);
       const { halos, hairlines } = OverlayProjector.projectLinter(snapshot, rendered, selectedIds, pageIdx);
+      const ghostDiff = snapshot.ghostDiff
+        ? GhostDiffPolicy.projectToPage(snapshot.ghostDiff, snapshot.score, snapshot.ghostDiff.proposedScore, rendered, pageIdx)
+        : EMPTY_GHOST_DIFF_PAGE_OVERLAY;
 
       return {
         pageIndex: pageIdx,
@@ -141,6 +151,7 @@ export class OverlayProjector {
         voiceLeadingHairlines: hairlines,
         loopBrackets,
         playhead: pagePlayhead,
+        ghostDiff,
       };
     });
   }

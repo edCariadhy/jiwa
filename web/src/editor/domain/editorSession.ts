@@ -1,6 +1,8 @@
 import type { Command, EngraverLayoutMode, HistoryMeta, ScoreDTO } from "../../contracts";
 import { Rational } from "../../contracts";
 import type { ArrangeSubstate, EditorAction, EditorPosture, EditorSnapshot } from "./actions";
+import { AgentBridgePolicy, FullScoreRollbackVO } from "./agentBridgePolicy";
+import { BarReviewPolicy } from "./barReviewPolicy";
 import { ChordStackSession } from "./chordStack";
 import { ChordVoicePolicy } from "./chordVoicePolicy";
 import { CursorPosition, getTimeSignatureAt } from "./cursor";
@@ -8,7 +10,9 @@ import { DurationSelection } from "./durationSelection";
 import type { EditorEffect } from "./effects";
 import { EnsemblePartPolicy } from "./ensemblePartPolicy";
 import { ExpressionPolicy } from "./expressionPolicy";
+import { GhostDiffPolicy } from "./ghostDiffPolicy";
 import { GraceTupletPolicy } from "./graceTupletPolicy";
+import { NavigationPolicy } from "./navigationPolicy";
 import { RepeatVoltaPolicy } from "./repeatVoltaPolicy";
 import { RehearsalPolicy } from "./rehearsalPolicy";
 import { RehearsalState } from "./rehearsalState";
@@ -54,6 +58,7 @@ export class EditorSessionFactory {
       overflowActive: false, errorBanner: null, dslError: null, warnings: [],
       timbrePanelOpen: false, timbreTargetPartId: null, storedCustomTimbres: [], hydratedCustomTimbreIds: [],
       ...RulePackPolicy.initialSnapshotFields(),
+      ...AgentBridgePolicy.initialSnapshotFields(),
     }, config.overflowFlashMs ?? 600);
   }
 }
@@ -95,7 +100,10 @@ export class EditorSession {
       case "SaveJsonRequested": return this.commit(next, [{ type: "SaveJson" }]);
       case "ExportMusicXmlRequested": return this.commit(next, [{ type: "ExportMusicXml" }]);
       case "OpenFocusScope": { const m = action.stripMode ?? next.dslStripMode; return this.commit({ ...next, focusScope: action.scope, dslStripMode: m, dslError: null }, [{ type: "FocusScopeElement", scope: action.scope, stripMode: m }]); }
-      case "CancelFocusScope": return this.commit({ ...next, focusScope: "Canvas", dslError: null }, [{ type: "FocusCanvas" }]);
+      case "CancelFocusScope": {
+        const closingModal = next.focusScope === "AgentModal";
+        return this.commit({ ...next, focusScope: "Canvas", dslError: null, ...(closingModal ? { agentModalOpen: false, agentBusy: false } : {}) }, [{ type: "FocusCanvas" }]);
+      }
       case "ToggleShortcutModal": { const open = !next.shortcutModalOpen; return this.commit({ ...next, shortcutModalOpen: open }, open ? [] : [{ type: "FocusCanvas" }]); }
       case "DismissError": return this.commit({ ...next, errorBanner: null, overflowActive: false }, effects);
       case "DismissWarnings": return this.commit({ ...next, warnings: [] }, effects);
@@ -123,6 +131,17 @@ export class EditorSession {
       case "ApplyCustomRulePackJson": case "CancelCustomRulePack": case "RulePackApplied": case "RulePackFailed": case "JumpToDiagnostic": {
         const res = RulePackPolicy.applyAction(action, next); return this.commit(res.state, res.effects);
       }
+      case "OpenAgentBridge": case "CloseAgentBridge": case "UpdateAgentInstruction": case "UpdateAgentReplyDraft":
+      case "CopyAgentPromptRequested": case "SubmitAgentReply": case "RequestByokCompose": case "ByokComposeSucceeded":
+      case "ByokComposeFailed": case "AgentValidationSucceeded": case "AgentValidationFailed": {
+        const res = AgentBridgePolicy.applyAction(action, next); return this.commit(res.state, res.effects);
+      }
+      case "ToggleGhostAudition": case "AcceptGhostDiff": case "CancelGhostDiff": {
+        const res = GhostDiffPolicy.applyAction(action, next); return this.commit(res.state, res.effects);
+      }
+      case "SetBarReviews": case "ClearBarReviews": case "SelectBarReviewMeasure": case "CloseBarReviewPopover": {
+        const res = BarReviewPolicy.applyAction(action, next); return this.commit(res.state, res.effects);
+      }
       default: return this.handleArrangeAction(action, next, effects);
     }
   }
@@ -141,7 +160,9 @@ export class EditorSession {
     };
     effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode }, { type: "SyncUnloadGuard", isDirty: action.history.isDirty }, { type: "FocusCanvas" });
     if (isHash) {
-      effects.push({ type: "SyncMixState", mixState: rehearsal.mixState }, { type: "SyncLoopBracket", loop: rehearsal.loopBracket }, { type: "SyncTempoTrainer", config: rehearsal.tempoTrainer });
+      const airgap = AgentBridgePolicy.applyRehearseAirgap(next);
+      next = airgap.state;
+      effects.push(...airgap.effects, { type: "SyncMixState", mixState: rehearsal.mixState }, { type: "SyncLoopBracket", loop: rehearsal.loopBracket }, { type: "SyncTempoTrainer", config: rehearsal.tempoTrainer });
     }
     return this.commit(next, effects);
   }
@@ -152,6 +173,7 @@ export class EditorSession {
     }
     const toRehearse = next.posture === "arrange";
     next = { ...next, posture: toRehearse ? "rehearse" : "arrange", substate: toRehearse ? "Navigate" : next.substate === "ChordStack" ? "NoteEntry" : next.substate, chordStack: null, chordInputMode: false, activePopover: "none" };
+    if (toRehearse) { const airgap = AgentBridgePolicy.applyRehearseAirgap(next); next = airgap.state; effects.push(...airgap.effects); }
     effects.push({ type: "SyncMixState", mixState: next.rehearsal.mixState }, { type: "RenderOverlay" }, { type: "AnnouncePolite", message: toRehearse ? "Rehearse posture" : "Arrange posture" });
     return this.commit(next, effects);
   }
@@ -230,8 +252,10 @@ export class EditorSession {
         return this.commit({ ...next, substate: "NoteEntry", cursor: loc ? GraceTupletPolicy.slotForEvent(loc) : next.cursor, selection: null }, [...effects, { type: "RenderOverlay" }]);
       }
       case "PointerClickEvent": case "MoveSelection": case "MoveBoundary": case "StepStaff": case "ExtendSelection":
-      case "SelectVerticalSlice": case "SelectVoicePhrase": case "PointerDragSelection": case "CycleVoiceSlot":
-        return this.handleNavigation(action, next, effects);
+      case "SelectVerticalSlice": case "SelectVoicePhrase": case "PointerDragSelection": case "CycleVoiceSlot": {
+        const res = NavigationPolicy.applyAction(action, next);
+        return this.commit(res.state, res.effects);
+      }
       case "ApplyVoicing": {
         if (!score || !this.voicingSpec.isSatisfiedBy({ posture: next.posture, selection: next.selection, score })) return this.commit(next, effects);
         const info = next.selection!.resolveVocalSliceInfo(score)!;
@@ -310,8 +334,14 @@ export class EditorSession {
         next = this.stopIfPaused(next, effects);
         return this.commit(next, [...effects, { type: "DispatchDslStrip", request: { input: action.input, mode: action.mode, staffId, measureId, voiceId, offset }, advanceBar: Boolean(action.advanceBar) }]);
       }
-      case "Undo": next = this.stopIfPaused(next, effects); return this.commit(next, [...effects, { type: "UndoCommand" }]);
-      case "Redo": next = this.stopIfPaused(next, effects); return this.commit(next, [...effects, { type: "RedoCommand" }]);
+      case "Undo": case "Redo": {
+        next = this.stopIfPaused(next, effects);
+        if (next.ghostDiff !== null) { next = { ...next, ghostDiff: null }; effects.push({ type: "TeardownGhostDiffAudio" }); }
+        const rb = next.ghostFullScoreRollback ? FullScoreRollbackVO.from(next.ghostFullScoreRollback) : null;
+        if (action.type === "Undo" && rb?.canUndo()) return this.commit({ ...next, ghostFullScoreRollback: rb.markUndone() }, [...effects, { type: "CommitGhostFullScore", scoreJson: rb.toState().beforeJson }]);
+        if (action.type === "Redo" && rb?.canRedo()) return this.commit({ ...next, ghostFullScoreRollback: rb.markApplied() }, [...effects, { type: "CommitGhostFullScore", scoreJson: rb.toState().afterJson }]);
+        return this.commit({ ...next, ghostFullScoreRollback: null }, [...effects, { type: action.type === "Undo" ? "UndoCommand" : "RedoCommand" }]);
+      }
       case "AppendMeasure": next = this.stopIfPaused(next, effects); return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "AppendMeasure" } }]);
       case "DeleteMeasure": {
         const measureId = next.cursor.measureId;
@@ -394,56 +424,6 @@ export class EditorSession {
     return this.commit(next, effects);
   }
 
-  private handleNavigation(action: EditorAction, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
-    const score = next.score;
-    if (!score) return this.commit(next, effects);
-    if (action.type === "PointerClickEvent") {
-      const loc = CursorPosition.findEventById(score, action.eventId);
-      if (!loc) return this.commit(next, effects);
-      return this.commit({ ...next, substate: "Navigate", cursor: GraceTupletPolicy.slotForEvent(loc), selection: Selection2D.single(score, action.eventId) }, [{ type: "RenderOverlay" }, { type: "FocusCanvas" }]);
-    }
-    if (action.type === "MoveSelection") {
-      next = this.stopIfPaused(next, effects);
-      const curId = next.selection?.primaryEventId ?? next.cursor.resolveEventAt(score)?.event.eventId;
-      const loc = curId ? (action.byMeasure ? CursorPosition.stepMeasure(score, curId, action.delta) : CursorPosition.stepEvent(score, curId, action.delta)) : null;
-      if (!loc) return this.commit(next, effects);
-      return this.commit({ ...next, substate: "Navigate", chordInputMode: false, cursor: GraceTupletPolicy.slotForEvent(loc), selection: Selection2D.single(score, loc.event.eventId) }, [...effects, { type: "RenderOverlay" }, { type: "ScrollEventIntoView", eventId: loc.event.eventId }]);
-    }
-    if (action.type === "MoveBoundary") {
-      const all = CursorPosition.flattenEvents(score, next.cursor.staffId ?? undefined, next.cursor.voiceSlot);
-      const loc = action.boundary === "start" ? all[0] : all[all.length - 1];
-      if (!loc) return this.commit(next, effects);
-      return this.commit({ ...next, cursor: CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset), selection: next.substate === "Navigate" ? Selection2D.single(score, loc.event.eventId) : null }, [{ type: "RenderOverlay" }, { type: "ScrollEventIntoView", eventId: loc.event.eventId }]);
-    }
-    if (action.type === "StepStaff" && next.cursor.staffId) {
-      const mIdx = next.cursor.measureId ? Math.max(0, score.measureMap.findIndex((m) => m.measureId === next.cursor.measureId)) : 0;
-      const loc = CursorPosition.stepStaff(score, next.cursor.staffId, mIdx, next.cursor.offset ?? Rational.ZERO, action.delta, next.cursor.voiceSlot);
-      if (!loc) return this.commit(next, effects);
-      return this.commit({ ...next, cursor: CursorPosition.slot(loc.partId, loc.staffId, loc.voiceSlot, loc.voiceId, loc.measureId, loc.offset), selection: next.substate === "Navigate" ? Selection2D.single(score, loc.event.eventId) : null, shadowManualOverrideOffset: null }, [{ type: "RenderOverlay" }]);
-    }
-    if (action.type === "ExtendSelection" && next.selection) {
-      return this.commit({ ...next, substate: "Navigate", selection: action.axis === "horizontal" ? next.selection.extendHorizontal(score, action.delta) : next.selection.extendVertical(score, action.delta) }, [{ type: "RenderOverlay" }]);
-    }
-    if (action.type === "SelectVerticalSlice" && next.cursor.measureId && next.cursor.offset) {
-      return this.commit({ ...next, substate: "Navigate", selection: Selection2D.verticalSlice(score, next.cursor.measureId, next.cursor.offset) }, [{ type: "RenderOverlay" }]);
-    }
-    if (action.type === "SelectVoicePhrase" && next.cursor.staffId && next.cursor.measureId) {
-      return this.commit({ ...next, substate: "Navigate", selection: Selection2D.voicePhrase(score, next.cursor.staffId, next.cursor.measureId, next.cursor.voiceSlot) }, [{ type: "RenderOverlay" }]);
-    }
-    if (action.type === "PointerDragSelection") {
-      const sLoc = CursorPosition.findEventById(score, action.startEventId);
-      const eLoc = CursorPosition.findEventById(score, action.endEventId);
-      if (sLoc && eLoc) return this.commit({ ...next, substate: "Navigate", selection: Selection2D.regionBlock(score, action.staffIndices, sLoc, eLoc) }, [{ type: "RenderOverlay" }]);
-    }
-    if (action.type === "CycleVoiceSlot") {
-      const cycled = next.cursor.toggleVoiceSlot(score);
-      return cycled.equals(next.cursor)
-        ? this.commit(next, [{ type: "AnnouncePolite", message: "Only 1 voice in this measure. Press Shift+V to add a voice." }])
-        : this.commit({ ...next, cursor: cycled }, [{ type: "RenderOverlay" }]);
-    }
-    return this.commit(next, effects);
-  }
-
   private handleDispatchSucceeded(action: Extract<EditorAction, { type: "DispatchSucceeded" }>, next: EditorSnapshot, effects: EditorEffect[]): TransitionResult {
     const tSync = TimbrePolicy.reconcileAfterDispatch(action.origin, next, action.score);
     const rSync = RehearsalPolicy.reconcileAfterScoreLoad(action.origin, next, action.score);
@@ -451,7 +431,9 @@ export class EditorSession {
     if (action.origin === "preset") { substate = "NoteEntry"; chordInputMode = false; }
     else if (action.origin === "load") { substate = "Navigate"; chordInputMode = false; }
     else if (action.origin === "dsl") { focusScope = action.advanceStripBar ? "MiniDslStrip" : "Canvas"; if (!action.advanceStripBar) effects.push({ type: "FocusCanvas" }); }
-    let cursor = action.origin === "timbre" ? next.cursor : ChordVoicePolicy.reconcileAfterDispatch(action.origin, next.score, action.score, next.cursor, action.createdEventId);
+    let cursor = action.origin === "timbre" || action.origin === "ghost-accept"
+      ? next.cursor
+      : ChordVoicePolicy.reconcileAfterDispatch(action.origin, next.score, action.score, next.cursor, action.createdEventId);
     let selection = next.selection, lastEnteredEventId = action.createdEventId ?? next.lastEnteredEventId;
     if (action.origin === "grace-tuplet") {
       const rec = GraceTupletPolicy.reconcileAfterDispatch(action.score, next.cursor, next.selection, action.createdEventId, next.lastEnteredEventId);
@@ -460,9 +442,17 @@ export class EditorSession {
       cursor = cursor.advanceAfterInsert(action.score, next.chordStack.measureId, next.chordStack.offset, next.duration.resolveFraction(getTimeSignatureAt(action.score, 0)));
       if (cursor.measureId && cursor.offset) next = { ...next, chordStack: ChordStackSession.startAt(action.score, cursor.measureId, cursor.offset) };
     }
+    let ghostDiff = next.ghostDiff, ghostFullScoreRollback = next.ghostFullScoreRollback;
+    if (action.origin !== "ghost-accept" && action.origin !== "timbre") {
+      ghostFullScoreRollback = null;
+      if (ghostDiff !== null) { ghostDiff = null; effects.push({ type: "TeardownGhostDiffAudio" }); }
+    }
+    const barReviews = action.origin === "load" || action.origin === "preset" ? BarReviewPolicy.sanitizeReviews(Object.values(next.barReviews).flat(), action.score) : next.barReviews;
+    const activeBarReviewMeasureId = action.origin === "load" || action.origin === "preset" ? null : next.activeBarReviewMeasureId;
     next = {
       ...next, substate, focusScope, chordInputMode, score: action.score, history: action.history, diagnostics: action.diagnostics,
       cursor, selection, lastEnteredEventId, overflowActive: false, errorBanner: null, dslError: null,
+      ghostDiff, ghostFullScoreRollback, barReviews, activeBarReviewMeasureId,
       rehearsal: rSync.rehearsal, loopRepCount: rSync.loopRepCount, activePopover: rSync.activePopover,
       lastShareLink: rSync.lastShareLink, activePlayheadFrame: rSync.activePlayheadFrame, pausedSec: rSync.pausedSec,
       timbreTargetPartId: tSync.timbreTargetPartId, storedCustomTimbres: tSync.storedCustomTimbres, hydratedCustomTimbreIds: tSync.hydratedCustomTimbreIds,

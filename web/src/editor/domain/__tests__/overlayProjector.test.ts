@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryMeta, PlaybackPlan, RenderedScore, ScoreDTO } from "../../../contracts";
 import { EditorSessionFactory } from "../editorSession";
+import { GhostDiffPolicy } from "../ghostDiffPolicy";
 import { SpatialHitTestIndex } from "../hitTestIndex";
 import { OverlayProjector, PlayheadInterpolationStrategy } from "../overlayProjector";
 
@@ -404,5 +405,52 @@ describe("OverlayProjector & SpatialHitTestIndex", () => {
     expect(pass1.onsetKey).toBeDefined();
     expect(pass2.onsetKey).toBeDefined();
     expect(pass1.onsetKey).not.toBe(pass2.onsetKey);
+  });
+
+  it("projects ghostDiff in Arrange and emits strictly empty ghostDiff in Rehearse (AC-7, AC-11)", () => {
+    const score = makeScore();
+    const proposed: ScoreDTO = {
+      ...score,
+      parts: [
+        {
+          ...score.parts[0]!,
+          staves: [
+            {
+              staffId: "s_s",
+              clef: "treble",
+              measures: [
+                {
+                  measureId: "m1",
+                  voices: [
+                    {
+                      voiceId: "v_s1_new",
+                      events: [
+                        { eventId: "e_new1", kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "E", alter: 0, octave: 5 } },
+                        { eventId: "e_new2", kind: "note", duration: { num: 1, den: 2 }, pitch: { step: "D", alter: 0, octave: 5 } },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        score.parts[1]!,
+      ],
+    };
+    const diff = GhostDiffPolicy.computeDiff(
+      score, proposed, { kind: "commands", commands: [{ type: "TransposeEvent", measureId: "m1", voiceId: "v_s1", eventId: "e_s1", diatonicSteps: 2 }] }, [], false,
+    );
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score, history: HIST, diagnostics: [] });
+    const arrangeSnap = { ...session.snapshot(), ghostDiff: diff };
+    const arrangePages = OverlayProjector.project(arrangeSnap, makeRendered(), null);
+    expect(arrangePages[0]?.ghostDiff?.markers).toHaveLength(1);
+    expect(arrangePages[0]?.ghostDiff?.markers[0]?.status).toBe("modified");
+
+    const rehearsePages = OverlayProjector.project({ ...arrangeSnap, posture: "rehearse" }, makeRendered(), null);
+    expect(rehearsePages[0]?.ghostDiff?.markers).toEqual([]);
+    expect(rehearsePages[0]?.ghostDiff?.removedMeasures).toEqual([]);
+    expect(rehearsePages[0]?.ghostDiff?.appendedStub).toBeNull();
   });
 });
