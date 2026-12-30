@@ -39,8 +39,13 @@ Open `http://127.0.0.1:4173` in your browser.
 ### 3. CLI Usage (Optional)
 
 ```bash
-go run ./cmd/jiwa-cli <validate|replay|compile-playback> <path|->
+go run ./cmd/jiwa-cli <validate|replay|compile-playback|lint|import-xml|export-xml|encode-link|decode-link|mcp> [flags] [path|-]
+
+# Run the stateless MCP 2024-11-05 JSON-RPC 2.0 server over stdio
+go run ./cmd/jiwa-cli mcp
 ```
+
+In browser builds, the same stateless MCP router is exposed via `globalThis.__jiwaMcp.handleMcpRequest(jsonStr)`. See [web/public/llms.txt](./web/public/llms.txt) and [web/public/ai.json](./web/public/ai.json) for agent discovery docs and verbatim tool schemas.
 
 ## Verification & Tests
 
@@ -79,3 +84,5 @@ Bundled Verovio WebAssembly assets (`web/public/vendor/verovio/`) are dynamicall
 - [CONTRIBUTING.md](./CONTRIBUTING.md) — Contribution workflow, CLA terms, and third-party notices.
 - [docs/ROADMAP.md](./docs/ROADMAP.md) — Shipped foundations and upcoming open-source milestones.
 - [docs/epics/single-score-mvp/00-seed.md](./docs/epics/single-score-mvp/00-seed.md) — Seed specification and domain seams for Epic 1.
+- [web/public/llms.txt](./web/public/llms.txt) — Static agent discovery guide for `.jiwa.json` v2.0, `Command`, CLI subcommands, browser WASM bridge, and MCP tools.
+- [web/public/ai.json](./web/public/ai.json) — Machine-readable MCP `2024-11-05` manifest and verbatim tool JSON Schemas.

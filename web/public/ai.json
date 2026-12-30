@@ -1,0 +1,261 @@
+{
+  "name": "jiwa",
+  "description": "Deterministic symbolic music score AST and stateless MCP tool surface for validation, linting, atomic command editing, playback compilation, rehearsal links, and MusicXML conversion.",
+  "protocol": "mcp",
+  "protocolVersion": "2024-11-05",
+  "serverInfo": {
+    "name": "jiwa-mcp",
+    "version": "0.1.0"
+  },
+  "discovery": {
+    "llmsTxt": "./llms.txt",
+    "aiJson": "./ai.json"
+  },
+  "limits": {
+    "maxMessageBytes": 33554432,
+    "maxDispatchCommands": 1024,
+    "maxMusicXmlBytes": 33554432,
+    "maxMxlDecodedBytes": 16777216
+  },
+  "transports": {
+    "stdio": {
+      "command": [
+        "jiwa-cli",
+        "mcp"
+      ],
+      "extraArgsAllowed": false,
+      "framing": "newline-delimited JSON-RPC 2.0 on stdin/stdout; structured errors on stderr",
+      "stateless": true,
+      "maxMessageBytes": 33554432
+    },
+    "wasm": {
+      "entrypoint": "globalThis.__jiwaMcp.handleMcpRequest",
+      "signature": "(jsonRequest: string) => string",
+      "notificationOutput": "",
+      "disposedErrorCode": -32603,
+      "stateless": true,
+      "isolatedFrom": "globalThis.__jiwaCore",
+      "maxMessageBytes": 33554432
+    }
+  },
+  "tools": [
+    {
+      "name": "validate_score",
+      "description": "Validate an inline Jiwa score (upgrading v1.0 to v2.0) and return structural metadata.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "score": {
+            "type": "object",
+            "description": "Inline Jiwa score JSON object (v1.0 or v2.0)."
+          }
+        },
+        "required": [
+          "score"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "lint_score",
+      "description": "Lint an inline Jiwa score using a built-in rule pack or customJson rule pack.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "score": {
+            "type": "object",
+            "description": "Inline Jiwa score JSON object (v1.0 or v2.0)."
+          },
+          "pack": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Built-in rule pack ID (default choral). Mutually exclusive with customJson."
+          },
+          "customJson": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Custom rule pack JSON string. Mutually exclusive with pack."
+          }
+        },
+        "required": [
+          "score"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "dispatch_commands",
+      "description": "Apply 1..1024 score commands atomically to an inline score and return the updated v2.0 score with diagnostics.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "score": {
+            "type": "object",
+            "description": "Inline Jiwa score JSON object (v1.0 or v2.0)."
+          },
+          "commands": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1024,
+            "items": {
+              "type": "object"
+            },
+            "description": "Ordered list of 1..1024 Jiwa score command objects applied atomically."
+          },
+          "pack": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rule pack ID used to lint the updated score (default choral)."
+          }
+        },
+        "required": [
+          "score",
+          "commands"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "compile_playback",
+      "description": "Compile an inline Jiwa score into a deterministic timed-event playback plan.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "score": {
+            "type": "object",
+            "description": "Inline Jiwa score JSON object (v1.0 or v2.0)."
+          },
+          "humanize": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Enable deterministic playback humanization (default true)."
+          },
+          "revision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Non-negative score revision stamped on the compiled plan (default 0)."
+          }
+        },
+        "required": [
+          "score"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "encode_rehearsal_link",
+      "description": "Encode an inline Jiwa score into a compact #s=1... rehearsal URL hash.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "score": {
+            "type": "object",
+            "description": "Inline Jiwa score JSON object (v1.0 or v2.0)."
+          },
+          "mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Rehearsal hydration mode (default rehearse)."
+          },
+          "focus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Focused part or voice selector (default all)."
+          },
+          "loop": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "startBar": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "endBar": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "startBar",
+              "endBar"
+            ],
+            "additionalProperties": false,
+            "description": "Inclusive 1-based measure loop range."
+          },
+          "rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0.5,
+            "maximum": 1.25,
+            "description": "Playback tempo multiplier in [0.5..1.25]."
+          }
+        },
+        "required": [
+          "score"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "import_musicxml",
+      "description": "Import a MusicXML <score-partwise> string or base64-encoded .mxl archive into a v2.0 Jiwa score.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "xml": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain MusicXML <score-partwise> string (<= 32 MiB). Mutually exclusive with mxlBase64."
+          },
+          "mxlBase64": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Base64-encoded compressed .mxl ZIP archive (decoded <= 16 MiB). Mutually exclusive with xml."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "export_musicxml",
+      "description": "Export an inline Jiwa score as canonical MusicXML <score-partwise> XML.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "score": {
+            "type": "object",
+            "description": "Inline Jiwa score JSON object (v1.0 or v2.0)."
+          }
+        },
+        "required": [
+          "score"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
