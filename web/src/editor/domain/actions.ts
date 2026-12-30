@@ -1,6 +1,12 @@
 import type {
+  AgentProposal,
+  AgentValidationError,
+  AgentValidationResult,
   ArticulationKind,
+  BarReviewItem,
+  BarReviewMap,
   BarlineStyle,
+  ByokProviderConfig,
   ClefKind,
   Command,
   CustomTimbrePreset,
@@ -11,6 +17,7 @@ import type {
   EnsemblePreset,
   FermataKind,
   Fraction,
+  GhostDiffModel,
   GraceKind,
   HistoryMeta,
   LintDiagnostic,
@@ -39,8 +46,14 @@ import type { Selection2D } from "./selection2d";
 export type EditorPosture = "arrange" | "rehearse";
 export type ArrangeSubstate = "Booting" | "EmptyPresetPicker" | "NoteEntry" | "ChordStack" | "Navigate";
 export type TransportLifecycle = "Stopped" | "Playing" | "Paused";
-export type FocusScope = "Canvas" | "MiniDslStrip" | "InlineTokenEditor" | "CommandPalette";
+export type FocusScope = "Canvas" | "MiniDslStrip" | "InlineTokenEditor" | "CommandPalette" | "AgentModal";
 export type ActiveEditorPopover = "none" | "loop-stepper" | "mobile-stage" | "share-sheet";
+
+export interface FullScoreRollbackState {
+  readonly beforeJson: string;
+  readonly afterJson: string;
+  readonly phase: "applied" | "undone";
+}
 
 export interface RecordedShareLink {
   readonly url: string;
@@ -86,6 +99,16 @@ export interface EditorSnapshot {
   readonly rulePackCustomOpen: boolean;
   readonly rulePackCustomDraft: string;
   readonly rulePackError: string | null;
+  readonly agentModalOpen: boolean;
+  readonly agentInstruction: string;
+  readonly agentReplyDraft: string;
+  readonly agentPromptPreview: string;
+  readonly agentValidationError: AgentValidationError | null;
+  readonly agentBusy: boolean;
+  readonly ghostDiff: GhostDiffModel | null;
+  readonly ghostFullScoreRollback: FullScoreRollbackState | null;
+  readonly barReviews: BarReviewMap;
+  readonly activeBarReviewMeasureId: string | null;
 }
 
 export type EditorAction =
@@ -239,10 +262,28 @@ export type EditorAction =
       readonly diagnostics?: readonly LintDiagnostic[];
     }
   | { readonly type: "JumpToDiagnostic"; readonly eventId: string }
+  | { readonly type: "OpenAgentBridge" }
+  | { readonly type: "CloseAgentBridge" }
+  | { readonly type: "UpdateAgentInstruction"; readonly instruction: string }
+  | { readonly type: "UpdateAgentReplyDraft"; readonly draft: string }
+  | { readonly type: "CopyAgentPromptRequested" }
+  | { readonly type: "SubmitAgentReply"; readonly rawText?: string }
+  | { readonly type: "RequestByokCompose"; readonly config: ByokProviderConfig }
+  | { readonly type: "ByokComposeSucceeded"; readonly replyText: string }
+  | { readonly type: "ByokComposeFailed"; readonly error: AgentValidationError }
+  | { readonly type: "AgentValidationSucceeded"; readonly result: Extract<AgentValidationResult, { readonly ok: true }> }
+  | { readonly type: "AgentValidationFailed"; readonly error: AgentValidationError }
+  | { readonly type: "ToggleGhostAudition" }
+  | { readonly type: "AcceptGhostDiff" }
+  | { readonly type: "CancelGhostDiff" }
+  | { readonly type: "SetBarReviews"; readonly items: readonly BarReviewItem[] }
+  | { readonly type: "ClearBarReviews" }
+  | { readonly type: "SelectBarReviewMeasure"; readonly measureId: string }
+  | { readonly type: "CloseBarReviewPopover" }
   | { readonly type: "DispatchCommandDirect"; readonly command: Command }
   | {
       readonly type: "DispatchSucceeded";
-      readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet" | "timbre";
+      readonly origin: "edit" | "chord-stack" | "chord-entry" | "voice" | "dsl" | "preset" | "load" | "grace-tuplet" | "timbre" | "ghost-accept";
       readonly score: ScoreDTO;
       readonly history: HistoryMeta;
       readonly diagnostics: readonly LintDiagnostic[];

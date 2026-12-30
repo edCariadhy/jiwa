@@ -927,4 +927,129 @@ describe("EditorSession Aggregate Root Reducer", () => {
       },
     ]);
   });
+
+  it("AC-2/AC-9/AC-11: closes AgentModal on Escape, orders TeardownGhostDiffAudio before CommitGhost*, supports 1-step full-score Undo/Redo, and enforces Rehearse airgap", () => {
+    const score = makeScore();
+    const proposed: ScoreDTO = {
+      ...score,
+      metadata: { ...score.metadata, title: "Proposed" },
+    };
+    const priorUndoHist: HistoryMeta = { revision: 2, cleanRevision: 1, isDirty: true, canUndo: true, canRedo: false };
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score, history: priorUndoHist, diagnostics: [] });
+
+    // Open modal -> Escape (CancelFocusScope) closes modal and restores Canvas focusScope
+    const opened = session.applyAction({ type: "OpenAgentBridge" });
+    expect(opened.state.agentModalOpen).toBe(true);
+    expect(opened.state.focusScope).toBe("AgentModal");
+    const closed = session.applyAction({ type: "CancelFocusScope" });
+    expect(closed.state.agentModalOpen).toBe(false);
+    expect(closed.state.agentBusy).toBe(false);
+    expect(closed.state.focusScope).toBe("Canvas");
+
+    // Command-array Accept emits TeardownGhostDiffAudio strictly before CommitGhostCommands (FIX-AC9-01)
+    session.applyAction({ type: "OpenAgentBridge" });
+    session.applyAction({
+      type: "AgentValidationSucceeded",
+      result: {
+        ok: true,
+        proposal: { kind: "commands", commands: [{ type: "SetTempo", bpm: 112 }] },
+        proposedScore: proposed,
+        diagnostics: [],
+        affectedMeasureIds: ["m1"],
+        createdEventIds: [],
+        changed: true,
+      },
+    });
+    expect(session.snapshot().agentModalOpen).toBe(false);
+    expect(session.snapshot().ghostDiff).not.toBeNull();
+    const cmdAccept = session.applyAction({ type: "AcceptGhostDiff" });
+    expect(cmdAccept.effects[0]).toEqual({ type: "TeardownGhostDiffAudio" });
+    expect(cmdAccept.effects[1]).toMatchObject({ type: "CommitGhostCommands" });
+
+    // Full-score Accept sets replacesUndoHistoryHint, preserves rehearsal state, and supports 1-step Undo -> Redo (FIX-AC9-02)
+    session.applyAction({ type: "SetLoopBracket", loop: { startMeasureIndex: 0, endMeasureIndex: 0 } });
+    session.applyAction({
+      type: "AgentValidationSucceeded",
+      result: {
+        ok: true,
+        proposal: { kind: "full-score", scoreJson: JSON.stringify(proposed), score: proposed },
+        proposedScore: proposed,
+        diagnostics: [],
+        affectedMeasureIds: ["m1"],
+        createdEventIds: [],
+        changed: true,
+      },
+    });
+    expect(session.snapshot().ghostDiff?.replacesUndoHistoryHint).toBe(true);
+    const fullAccept = session.applyAction({ type: "AcceptGhostDiff" });
+    expect(fullAccept.effects[0]).toEqual({ type: "TeardownGhostDiffAudio" });
+    expect(fullAccept.effects[1]).toEqual({ type: "CommitGhostFullScore", scoreJson: JSON.stringify(proposed) });
+
+    session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "ghost-accept",
+      score: proposed,
+      history: CLEAN_HIST,
+      diagnostics: [],
+    });
+    expect(session.snapshot().rehearsal.loopBracket).toEqual({ startMeasureIndex: 0, endMeasureIndex: 0 });
+    expect(session.snapshot().ghostFullScoreRollback?.phase).toBe("applied");
+
+    const undoRes = session.applyAction({ type: "Undo" });
+    expect(undoRes.effects).toEqual([{ type: "CommitGhostFullScore", scoreJson: JSON.stringify(score) }]);
+    expect(undoRes.state.ghostFullScoreRollback?.phase).toBe("undone");
+
+    const redoRes = session.applyAction({ type: "Redo" });
+    expect(redoRes.effects).toEqual([{ type: "CommitGhostFullScore", scoreJson: JSON.stringify(proposed) }]);
+    expect(redoRes.state.ghostFullScoreRollback?.phase).toBe("applied");
+
+    // Manual Undo while ghostDiff active tears down ghost audio first (FIX-AC9-03)
+    session.applyAction({
+      type: "AgentValidationSucceeded",
+      result: {
+        ok: true,
+        proposal: { kind: "commands", commands: [{ type: "SetTempo", bpm: 120 }] },
+        proposedScore: proposed,
+        diagnostics: [],
+        affectedMeasureIds: ["m1"],
+        createdEventIds: [],
+        changed: true,
+      },
+    });
+    const undoMidGhost = session.applyAction({ type: "Undo" });
+    expect(undoMidGhost.state.ghostDiff).toBeNull();
+    expect(undoMidGhost.effects[0]).toEqual({ type: "TeardownGhostDiffAudio" });
+
+    // Arrange -> Rehearse mid-modal & mid-ghost-diff enforces airgap (FIX-AC11-01..02)
+    session.applyAction({ type: "SetBarReviews", items: [{ measureId: "m1", severity: "info", message: "Note" }] });
+    session.applyAction({ type: "SelectBarReviewMeasure", measureId: "m1" });
+    session.applyAction({ type: "OpenAgentBridge" });
+    const toReh = session.applyAction({ type: "SetPosture", posture: "rehearse" });
+    expect(toReh.state.agentModalOpen).toBe(false);
+    expect(toReh.state.focusScope).toBe("Canvas");
+    expect(toReh.state.ghostDiff).toBeNull();
+    expect(toReh.state.activeBarReviewMeasureId).toBeNull();
+    expect(toReh.effects[0]).toEqual({ type: "TeardownGhostDiffAudio" });
+
+    // Re-sanitizes barReviews on load/preset
+    session.applyAction({ type: "SetPosture", posture: "arrange" });
+    session.applyAction({ type: "SetBarReviews", items: [{ measureId: "m1", severity: "warning", message: "Keep" }] });
+    const shrunk: ScoreDTO = { ...score, measureMap: [{ measureId: "m99", index: 0, timeSignature: { beats: 4, beatType: 4 } }] };
+    const loadRes = session.applyAction({ type: "DispatchSucceeded", origin: "load", score: shrunk, history: CLEAN_HIST, diagnostics: [] });
+    expect(Object.keys(loadRes.state.barReviews)).toEqual([]);
+
+    // #s= hash boot enforces airgap (FIX-AC11-03)
+    const hashRes = session.applyAction({
+      type: "BootSucceeded",
+      score,
+      history: CLEAN_HIST,
+      diagnostics: [],
+      linkParams: { mode: "rehearse", focus: "s" },
+    });
+    expect(hashRes.state.posture).toBe("rehearse");
+    expect(hashRes.state.agentModalOpen).toBe(false);
+    expect(hashRes.state.ghostDiff).toBeNull();
+    expect(hashRes.state.activeBarReviewMeasureId).toBeNull();
+  });
 });
