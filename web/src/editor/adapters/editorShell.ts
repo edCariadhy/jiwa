@@ -164,7 +164,10 @@ export class EditorShell {
 
   public async mount(container: HTMLElement): Promise<void> {
     const dispatch = (action: EditorAction) => this.dispatch(action);
-    this.viewport = new SheetViewport({ dispatch });
+    this.viewport = new SheetViewport({
+      dispatch,
+      focusCanvas: () => this.ui.focusCanvas(),
+    });
     this.ui = this.deps.ui ?? new DomFocusAdapter(this.viewport.root);
 
     const { OnCanvasTokenView } = await import("./onCanvasTokenView");
@@ -814,6 +817,7 @@ export class EditorShell {
     this.banner.render(snap);
     this.warningBanner.render(snap);
     this.tokenView.render(snap);
+    this.viewport.renderScoreHeader(snap);
     this.emptyView.render(snap);
     this.linterRail.render(snap);
     this.microHud.render(snap);

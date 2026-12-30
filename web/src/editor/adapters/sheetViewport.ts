@@ -1,12 +1,14 @@
 import type { LoopBracket, RenderedScore } from "../../contracts";
-import type { EditorAction } from "../domain/actions";
+import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { SpatialHitTestIndex } from "../domain/hitTestIndex";
 import type { PageOverlayModel, PlayheadGeometry } from "../domain/overlayProjector";
 import type { SheetOverlayViewPort, ViewportScrollPort } from "../domain/ports";
+import { EngravedScoreHeaderView } from "./engravedScoreHeaderView";
 import { SvgOverlayRenderer } from "./svgOverlayRenderer";
 
 export interface SheetViewportCallbacks {
   readonly dispatch: (action: EditorAction) => void;
+  readonly focusCanvas?: () => void;
   readonly onHoverMetric?: () => void;
 }
 
@@ -17,6 +19,7 @@ export interface SheetViewportCallbacks {
 export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
   public readonly root: HTMLElement;
   private readonly overlayRenderer = new SvgOverlayRenderer();
+  private readonly scoreHeader: EngravedScoreHeaderView;
   private readonly cb: SheetViewportCallbacks;
   private hitIndex: SpatialHitTestIndex | null = null;
   private rendered: RenderedScore | null = null;
@@ -36,6 +39,14 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
     this.root.setAttribute("role", "application");
     this.root.setAttribute("aria-label", "SATB Score Editor");
     this.root.tabIndex = 0;
+    this.scoreHeader = new EngravedScoreHeaderView({
+      dispatch: cb.dispatch,
+      focusCanvas: () => (cb.focusCanvas ? cb.focusCanvas() : this.root.focus()),
+    });
+  }
+
+  public renderScoreHeader(snap: EditorSnapshot): void {
+    this.scoreHeader.render(snap);
   }
 
   public mountPages(rendered: RenderedScore): void {
@@ -45,6 +56,8 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
     this.hitIndex = SpatialHitTestIndex.fromRendered(rendered);
     this.overlayRenderer.clearAll();
     this.root.replaceChildren();
+    this.scoreHeader.setWidth(rendered.pages[0]?.width ?? null);
+    this.root.appendChild(this.scoreHeader.root);
 
     const useVirtualization =
       rendered.pages.length > 4 && typeof IntersectionObserver === "function";
