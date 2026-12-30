@@ -1,5 +1,12 @@
 import type {
+  AgentBridgeValidateRequest,
+  AgentByokComposeRequest,
+  AgentCompilePlaybackResult,
+  AgentValidationResult,
   AudioBackendMode,
+  BarReviewItem,
+  BarReviewMap,
+  ByokComposeResult,
   Command,
   CustomTimbrePreset,
   DispatchResult,
@@ -125,6 +132,24 @@ export type TimbreStoragePort = {
 export type RulePackPort = {
   listRulePacks(): readonly RulePackSummary[];
   setRulePack(req: SetRulePackRequest): SetRulePackResult;
+};
+
+/** Stateless agent validation, proposed playback compilation & optional BYOK compose port (type alias preserves 15 export interfaces in ports.ts) */
+export type AgentBridgePort = {
+  validateReply(req: AgentBridgeValidateRequest): AgentValidationResult;
+  compileProposedPlayback(
+    proposedScore: ScoreDTO,
+    options?: { readonly humanize?: boolean },
+  ): AgentCompilePlaybackResult;
+  composeWithByok?(req: AgentByokComposeRequest): Promise<ByokComposeResult>;
+};
+
+/** Provider-agnostic read-only bar-level review & crop overlay store port (type alias preserves 15 export interfaces in ports.ts) */
+export type BarReviewOverlayPort = {
+  getReviews(): BarReviewMap;
+  setReviews(items: readonly BarReviewItem[]): BarReviewMap;
+  clear(): void;
+  subscribe(listener: (reviews: BarReviewMap) => void): () => void;
 };
 
 /** 11. Playback observer subscription slice (4 methods) */
