@@ -742,4 +742,38 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(rail.root.querySelector('[data-testid="rule-pack-select"]')).not.toBeNull();
     rail.root.remove();
   });
+
+  it("mounts Arrange-only agent-bridge-btn in Group 5 (<= 6 groups) and gates Cmd+K entry", () => {
+    const dispatch = vi.fn();
+    const header = new ChromeHeaderView({ dispatch, focusCanvas: vi.fn() });
+    const palette = new CommandPaletteView(dispatch);
+    const session = EditorSessionFactory.createBooting();
+
+    // Still strictly 6 top-level control groups and 1 transport button
+    expect(header.root.querySelectorAll(".jiwa-header-control").length).toBe(6);
+    expect(header.root.querySelectorAll('[data-control-group="transport"] button').length).toBe(1);
+    const group5 = header.root.querySelector('[data-control-group="palette"]') as HTMLElement;
+    const agentBtn = group5.querySelector('[data-testid="agent-bridge-btn"]') as HTMLButtonElement;
+    expect(agentBtn).not.toBeNull();
+    expect(agentBtn.hidden).toBe(true);
+
+    // Arrange with loaded unlocked score shows button and palette entry
+    session.applyAction({ type: "BootSucceeded", score: makeScore(), history: HIST, diagnostics: [] });
+    header.render(session.snapshot());
+    palette.render(session.snapshot());
+    palette.focus();
+    expect(agentBtn.hidden).toBe(false);
+    expect(palette.root.textContent).toContain("Open BYO-Agent Bridge");
+
+    agentBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "OpenAgentBridge" });
+
+    // Rehearse posture hides button and filters out Cmd+K entry
+    session.applyAction({ type: "SetPosture", posture: "rehearse" });
+    header.render(session.snapshot());
+    palette.render(session.snapshot());
+    palette.focus();
+    expect(agentBtn.hidden).toBe(true);
+    expect(palette.root.textContent).not.toContain("Open BYO-Agent Bridge");
+  });
 });

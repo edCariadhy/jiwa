@@ -3,6 +3,7 @@ import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { SpatialHitTestIndex } from "../domain/hitTestIndex";
 import type { PageOverlayModel, PlayheadGeometry } from "../domain/overlayProjector";
 import type { SheetOverlayViewPort, ViewportScrollPort } from "../domain/ports";
+import type { BarReviewOverlayView } from "./barReviewOverlayView";
 import { EngravedScoreHeaderView } from "./engravedScoreHeaderView";
 import { SvgOverlayRenderer } from "./svgOverlayRenderer";
 
@@ -10,6 +11,7 @@ export interface SheetViewportCallbacks {
   readonly dispatch: (action: EditorAction) => void;
   readonly focusCanvas?: () => void;
   readonly onHoverMetric?: () => void;
+  readonly barReviewView?: BarReviewOverlayView;
 }
 
 /**
@@ -23,6 +25,8 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
   private readonly cb: SheetViewportCallbacks;
   private hitIndex: SpatialHitTestIndex | null = null;
   private rendered: RenderedScore | null = null;
+  private lastOverlayModels: readonly PageOverlayModel[] = [];
+  private lastBarReviewState: { readonly snap: EditorSnapshot; readonly rendered: RenderedScore } | null = null;
   private observer: IntersectionObserver | null = null;
   private dragStart: {
     readonly kind: "event" | "loop";
@@ -55,6 +59,7 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
     this.rendered = rendered;
     this.hitIndex = SpatialHitTestIndex.fromRendered(rendered);
     this.overlayRenderer.clearAll();
+    this.cb.barReviewView?.clearAll();
     this.root.replaceChildren();
     this.scoreHeader.setWidth(rendered.pages[0]?.width ?? null);
     this.root.appendChild(this.scoreHeader.root);
@@ -101,10 +106,30 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
     pageEl.dataset.mounted = "true";
     pageEl.innerHTML = page.svgMarkup;
     this.overlayRenderer.attachPage(page.pageIndex, pageEl, page.viewBox);
+    this.cb.barReviewView?.attachPage(page.pageIndex, pageEl);
+
+    const cachedOverlay = this.lastOverlayModels.find((m) => m.pageIndex === page.pageIndex);
+    if (cachedOverlay) {
+      this.overlayRenderer.renderOverlays([cachedOverlay]);
+    }
+    if (this.lastBarReviewState && this.cb.barReviewView) {
+      this.cb.barReviewView.renderPage(
+        page.pageIndex,
+        this.lastBarReviewState.snap,
+        this.lastBarReviewState.rendered,
+      );
+    }
   }
 
   public renderOverlays(models: readonly PageOverlayModel[]): void {
+    this.lastOverlayModels = models;
     this.overlayRenderer.renderOverlays(models);
+  }
+
+  public renderBarReviews(snap: EditorSnapshot): void {
+    if (!this.cb.barReviewView) return;
+    this.lastBarReviewState = this.rendered ? { snap, rendered: this.rendered } : null;
+    this.cb.barReviewView.render(snap, this.rendered);
   }
 
   public updatePlayhead(geometry: PlayheadGeometry | null): void {
@@ -160,6 +185,9 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
   }
 
   private handlePointerDown(pageIndex: number, pageEl: HTMLElement, viewBox: string, ev: PointerEvent | MouseEvent): void {
+    if (ev.target instanceof Element && ev.target.closest(".jiwa-bar-review-layer, .jiwa-bar-review-popover")) {
+      return;
+    }
     if (!this.hitIndex || !this.rendered) return;
     const pt = this.toViewBoxCoords(pageEl, viewBox, ev.clientX, ev.clientY);
 

@@ -2,7 +2,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { EditorShell } from "../adapters/editorShell";
 import { ImportFileRejectedError, MUSICXML_FILE_ACCEPT } from "../domain/importFilePolicy";
-import { FakeEngraver, FakeFiles, FakePlayback, FakeScoreCore, FakeStemExporter, FakeUi } from "./fakes";
+import {
+  FakeAgentBridge,
+  FakeBarReviewStore,
+  FakeEngraver,
+  FakeFiles,
+  FakePlayback,
+  FakeScoreCore,
+  FakeStemExporter,
+  FakeUi,
+} from "./fakes";
 
 function createShell(
   opts: {
@@ -16,6 +25,8 @@ function createShell(
   const playback = new FakePlayback();
   const files = new FakeFiles();
   const ui = new FakeUi();
+  const agentBridge = new FakeAgentBridge();
+  const barReview = new FakeBarReviewStore();
   const stemExporter = opts.withStemExporter === false ? undefined : new FakeStemExporter();
   const shell = new EditorShell({
     coreLife: core,
@@ -32,10 +43,12 @@ function createShell(
     pbObs: playback,
     files,
     ui,
+    agentBridge,
+    barReview,
     stemExporter,
     config: { initialHash: opts.initialHash, initialPreset: opts.initialPreset },
   });
-  return { shell, core, engraver, playback, files, ui, stemExporter };
+  return { shell, core, engraver, playback, files, ui, agentBridge, barReview, stemExporter };
 }
 
 describe("EditorShell Integration (EUI-8)", () => {
@@ -514,6 +527,207 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(shell.snapshot().rulePackError).toContain("rule pack id length");
     const errEl = root.querySelector('[data-testid="rule-pack-error"]') as HTMLElement;
     expect(errEl.hidden).toBe(false);
+
+    shell.dispose();
+  });
+
+  it("isolates AgentModal shortcuts, restores canvas on Escape, and preserves draft on invalid JSON", async () => {
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const { shell, core, playback, ui } = createShell({ initialPreset: "satb-choir" });
+    const focusSpy = vi.spyOn(ui, "focusCanvas");
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    (root.querySelector('[data-testid="agent-bridge-btn"]') as HTMLButtonElement).click();
+    expect(shell.snapshot().focusScope).toBe("AgentModal");
+
+    const replyInput = root.querySelector('[data-testid="agent-reply-input"]') as HTMLTextAreaElement;
+    for (const key of ["a", "g", " ", "\\", "z"]) {
+      replyInput.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: key === "z", bubbles: true, cancelable: true }));
+    }
+    expect(core.dispatched).toHaveLength(0);
+    expect(playback.state).toBe("stopped");
+    expect(shell.snapshot().posture).toBe("arrange");
+
+    // Invalid reply preserves draft and touches 0 live score mutations
+    replyInput.value = "{invalid";
+    replyInput.dispatchEvent(new Event("input", { bubbles: true }));
+    (root.querySelector('[data-testid="agent-apply-btn"]') as HTMLButtonElement).click();
+    expect(core.dispatched).toHaveLength(0);
+    expect(shell.snapshot().agentReplyDraft).toBe("{invalid");
+    expect((root.querySelector('[data-testid="agent-validation-error"]') as HTMLElement).hidden).toBe(false);
+
+    // Escape closes modal and restores canvas focus
+    focusSpy.mockClear();
+    replyInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(shell.snapshot().focusScope).toBe("Canvas");
+    expect(shell.snapshot().agentModalOpen).toBe(false);
+    expect(focusSpy).toHaveBeenCalled();
+
+    shell.dispose();
+    root.remove();
+  });
+
+  it("supports Command[] ghost-diff A/B audition (loadPlan + hotSwapPlan), BatchCommand Accept, and full-score rollback", async () => {
+    const root = document.createElement("div");
+    const { shell, core, playback, agentBridge } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    // Open modal & submit valid Command[] proposal
+    shell.dispatch({ type: "OpenAgentBridge" });
+    shell.dispatch({ type: "SubmitAgentReply", rawText: '[{"type":"SetTempo","bpm":112}]' });
+    expect(shell.snapshot().ghostDiff).not.toBeNull();
+    expect(agentBridge.validateCalls).toHaveLength(1);
+
+    // Toggle audition from stopped -> unlocks, compiles proposed plan, calls loadPlan + play(clamped)
+    const auditionBtn = root.querySelector('[data-testid="ghost-diff-audition-btn"]') as HTMLButtonElement;
+    auditionBtn.click();
+    expect(playback.unlocked).toBe(true);
+    expect(agentBridge.compileCalls).toBe(1);
+    expect(playback.loadPlanCount).toBe(1);
+    expect(playback.lastLoadedPlan?.scoreRevision).toBe(99);
+    expect(shell.snapshot().ghostDiff?.auditionTrack).toBe("proposed");
+
+    // Live toggle while playing calls hotSwapPlan back to original
+    (root.querySelector('[data-testid="ghost-diff-audition-btn"]') as HTMLButtonElement).click();
+    expect(playback.hotSwapCount).toBeGreaterThanOrEqual(1);
+    expect(shell.snapshot().ghostDiff?.auditionTrack).toBe("original");
+
+    // Accept dispatches 1 atomic BatchCommand
+    (root.querySelector('[data-testid="ghost-diff-accept-btn"]') as HTMLButtonElement).click();
+    expect(shell.snapshot().ghostDiff).toBeNull();
+    expect(core.dispatched).toHaveLength(1);
+    expect(core.dispatched[0]?.type).toBe("BatchCommand");
+
+    // Full-score proposal commits via ghost-accept
+    const fullScore = core.getScore();
+    shell.dispatch({ type: "OpenAgentBridge" });
+    shell.dispatch({ type: "SubmitAgentReply", rawText: JSON.stringify(fullScore) });
+    expect(shell.snapshot().ghostDiff?.replacesUndoHistoryHint).toBe(true);
+    (root.querySelector('[data-testid="ghost-diff-accept-btn"]') as HTMLButtonElement).click();
+    expect(shell.snapshot().ghostFullScoreRollback?.phase).toBe("applied");
+
+    shell.dispose();
+  });
+
+  it("enforces strict 0-node Rehearse airgap across agent modal, ghost-diff, audition, and bar-review badges", async () => {
+    const root = document.createElement("div");
+    const { shell, playback, barReview } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    barReview.setReviews([{ measureId: "m1", severity: "error", message: "Check bar 1" }]);
+    shell.dispatch({ type: "SelectBarReviewMeasure", measureId: "m1" });
+    expect(root.querySelectorAll('[data-testid="bar-review-badge"]')).toHaveLength(1);
+
+    shell.dispatch({ type: "OpenAgentBridge" });
+    shell.dispatch({ type: "SubmitAgentReply", rawText: '[{"type":"SetTempo","bpm":120}]' });
+    shell.dispatch({ type: "ToggleGhostAudition" });
+    expect(shell.snapshot().ghostDiff?.auditionTrack).toBe("proposed");
+
+    const stopsBefore = playback.stopCount;
+    shell.dispatch({ type: "SetPosture", posture: "rehearse" });
+    expect(playback.stopCount).toBeGreaterThan(stopsBefore);
+    expect(shell.snapshot().ghostDiff).toBeNull();
+    expect(shell.snapshot().agentModalOpen).toBe(false);
+    expect((root.querySelector('[data-testid="agent-bridge-btn"]') as HTMLElement).hidden).toBe(true);
+    expect((root.querySelector('[data-testid="ghost-diff-bar"]') as HTMLElement).hidden).toBe(true);
+    expect(root.querySelector('[data-testid="ghost-diff-bar"]')?.children.length).toBe(0);
+    expect(root.querySelectorAll('[data-testid="bar-review-badge"]')).toHaveLength(0);
+    expect((root.querySelector('[data-testid="bar-review-popover"]') as HTMLElement).hidden).toBe(true);
+
+    shell.dispose();
+  });
+
+  it("PR #98 P0: reloads Original plan when playing in Rehearse after Audition Proposed teardown", async () => {
+    const root = document.createElement("div");
+    const { shell, playback } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    // 1. Play Original in Arrange -> planLoadedInPlayback = true
+    shell.dispatch({ type: "PlayToggle" });
+    expect(playback.loadPlanCount).toBe(1);
+    expect(playback.lastLoadedPlan?.scoreRevision).not.toBe(99);
+
+    // 2. Stop playback
+    shell.dispatch({ type: "StopRequested" });
+    expect(playback.state).toBe("stopped");
+
+    // 3. Submit proposal and audition Proposed (loads rev 99)
+    shell.dispatch({ type: "OpenAgentBridge" });
+    shell.dispatch({ type: "SubmitAgentReply", rawText: '[{"type":"SetTempo","bpm":112}]' });
+    shell.dispatch({ type: "ToggleGhostAudition" });
+    expect(playback.lastLoadedPlan?.scoreRevision).toBe(99);
+
+    // 4. Switch to Rehearse -> teardown must clear planLoadedInPlayback
+    shell.dispatch({ type: "SetPosture", posture: "rehearse" });
+    const loadsBeforeRehearsePlay = playback.loadPlanCount;
+
+    // 5. Press Play in Rehearse -> MUST reload Original plan, NOT leaked Proposed plan
+    shell.dispatch({ type: "PlayToggle" });
+    expect(playback.loadPlanCount).toBe(loadsBeforeRehearsePlay + 1);
+    expect(playback.lastLoadedPlan?.scoreRevision).not.toBe(99);
+
+    shell.dispose();
+  });
+
+  it("PR #98 P1: keeps auditionTrack 'original' and playback stopped when compileProposedPlayback fails", async () => {
+    const root = document.createElement("div");
+    const { shell, playback, agentBridge } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    agentBridge.compilePlaybackResult = {
+      ok: false,
+      error: { stage: "bridge", code: "ErrCompile", message: "Compile failed", copyableText: "[bridge:ErrCompile] Compile failed" },
+    };
+
+    shell.dispatch({ type: "OpenAgentBridge" });
+    shell.dispatch({ type: "SubmitAgentReply", rawText: '[{"type":"SetTempo","bpm":112}]' });
+    expect(playback.state).toBe("stopped");
+
+    shell.dispatch({ type: "ToggleGhostAudition" });
+    expect(shell.snapshot().ghostDiff?.auditionTrack).toBe("original");
+    expect(playback.state).toBe("stopped");
+    expect(playback.loadPlanCount).toBe(0);
+
+    shell.dispose();
+  });
+
+  it("PR #98 P1: preserves ghost-diff-audition-btn and bar-review-badge DOM identity across PlayheadTick and PointerHoverEvent", async () => {
+    const root = document.createElement("div");
+    const { shell, barReview } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    barReview.setReviews([{ measureId: "m1", severity: "warning", message: "Check tenor entry" }]);
+    shell.dispatch({ type: "OpenAgentBridge" });
+    shell.dispatch({ type: "SubmitAgentReply", rawText: '[{"type":"SetTempo","bpm":112}]' });
+
+    const auditionBtnBefore = root.querySelector('[data-testid="ghost-diff-audition-btn"]');
+    const badgeBefore = root.querySelector('[data-testid="bar-review-badge"]');
+    expect(auditionBtnBefore).not.toBeNull();
+    expect(badgeBefore).not.toBeNull();
+
+    shell.dispatch({
+      type: "PlayheadTick",
+      frame: {
+        timeSec: 0.5,
+        effectiveRateBps: 10000,
+        activeMeasureId: "m1",
+        activeEventIdsByStaff: { s_s: "e_s1" },
+        progressInMeasure: 0.2,
+        activeEventId: "e_s1",
+        progressInEvent: 0.2,
+      },
+    });
+    shell.dispatch({ type: "PointerHoverEvent", eventId: "e_s1" });
+
+    expect(root.querySelector('[data-testid="ghost-diff-audition-btn"]')).toBe(auditionBtnBefore);
+    expect(root.querySelector('[data-testid="bar-review-badge"]')).toBe(badgeBefore);
 
     shell.dispose();
   });
