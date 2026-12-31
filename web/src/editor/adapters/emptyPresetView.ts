@@ -14,23 +14,23 @@ export interface HeroAuditionCallbacks {
 }
 
 const HERO_VOICE_PITCHES: Readonly<Record<HeroVoiceRole, readonly number[]>> = {
-  soprano: [67], // G4
-  alto: [63], // Eb4
-  tenor: [58], // Bb3
-  bass: [51], // Eb3
+  soprano: [66], // F#4
+  alto: [62], // D4
+  tenor: [57], // A3
+  bass: [50], // D3
 };
 
 const HERO_CADENCE_STEPS: readonly HeroCadenceStep[] = [
-  { pitches: [51, 58, 63, 67], delayMs: 0 }, // I (Eb)
-  { pitches: [50, 58, 65, 67], delayMs: 520 }, // V6 (Bb/D)
-  { pitches: [48, 55, 63, 67], delayMs: 1040 }, // vi (Cm)
-  { pitches: [46, 58, 62, 65], delayMs: 1560 }, // V/IV -> cadence
+  { pitches: [50, 57, 62, 66], delayMs: 0 }, // I (D)
+  { pitches: [49, 57, 64, 67], delayMs: 520 }, // V6 (A/C#)
+  { pitches: [47, 54, 62, 66], delayMs: 1040 }, // vi (Bm)
+  { pitches: [45, 57, 61, 64], delayMs: 1560 }, // V (A)
 ];
 
 const HERO_CADENCE_TOTAL_MS = 2150;
 
 /**
- * Pure immutable value object encapsulating the offline Eb-major SATB hero audition cadence.
+ * Pure immutable value object encapsulating the offline D-major SATB hero audition cadence.
  */
 export class HeroAuditionCadence {
   public static voicePreview(role: HeroVoiceRole): readonly number[] {
@@ -216,7 +216,7 @@ export class EmptyPresetView {
     const primaryRow = document.createElement("div");
     primaryRow.className = "jiwa-hero-primary-actions";
     const primaryButtons: readonly { label: string; action: EditorAction; testid?: string; cta?: boolean }[] = [
-      { label: "Abide With Me (Demo)", action: { type: "LoadDemoRequested" }, testid: "hero-open-score-btn", cta: true },
+      { label: "Ode to Joy (Demo)", action: { type: "LoadDemoRequested" }, testid: "hero-open-score-btn", cta: true },
       { label: "New SATB Choir", action: { type: "SelectPreset", preset: "satb-choir" } },
       { label: "New SSAATTBB (8-Part)", action: { type: "SelectPreset", preset: "ssaattbb-choir" } },
       { label: "Import .musicxml / .mxl", action: { type: "ImportMusicXmlRequested" }, testid: "empty-import-musicxml-btn" },
@@ -261,10 +261,10 @@ export class EmptyPresetView {
     previewHeader.className = "jiwa-hero-preview-header";
     const previewTitle = document.createElement("span");
     previewTitle.className = "jiwa-hero-preview-title";
-    previewTitle.textContent = "Abide With Me";
+    previewTitle.textContent = "Ode to Joy";
     const previewMeta = document.createElement("span");
     previewMeta.className = "jiwa-hero-preview-meta";
-    previewMeta.textContent = "SATB · E♭ Major";
+    previewMeta.textContent = "SATB · D Major";
     previewHeader.append(previewTitle, previewMeta);
 
     const legend = document.createElement("div");

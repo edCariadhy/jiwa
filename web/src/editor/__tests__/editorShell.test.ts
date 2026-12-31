@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import type { DemoLoaderPort } from "../adapters/demoLoader";
 import { EditorShell } from "../adapters/editorShell";
 import type { EditorPlaybackQualityMode, EditorPlaybackQualityPort } from "../adapters/timbrePanelView";
 import { ImportFileRejectedError, MUSICXML_FILE_ACCEPT } from "../domain/importFilePolicy";
@@ -14,11 +17,47 @@ import {
   FakeUi,
 } from "./fakes";
 
+const ODE_TO_JOY_JSON = readFileSync(
+  resolve(__dirname, "../../../public/demos/ode-to-joy.jiwa.json"),
+  "utf-8",
+);
+
+function createFakeDemoLoader(json = ODE_TO_JOY_JSON): DemoLoaderPort & { loadCalls: number } {
+  let cached: string | null = null;
+  const loader: DemoLoaderPort & { loadCalls: number } = {
+    loadCalls: 0,
+    peekCached: () => cached,
+    load: async () => {
+      loader.loadCalls += 1;
+      cached = json;
+      return json;
+    },
+  };
+  return loader;
+}
+
+async function flushMicrotasks(turns = 4): Promise<void> {
+  for (let i = 0; i < turns; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function createShell(
   opts: {
     initialHash?: string;
     initialPreset?: "satb-choir";
     withStemExporter?: boolean;
+    demoLoader?: DemoLoaderPort;
   } = {},
 ) {
   const core = new FakeScoreCore();
@@ -29,6 +68,7 @@ function createShell(
   const agentBridge = new FakeAgentBridge();
   const barReview = new FakeBarReviewStore();
   const stemExporter = opts.withStemExporter === false ? undefined : new FakeStemExporter();
+  const demoLoader = opts.demoLoader ?? createFakeDemoLoader();
   const shell = new EditorShell({
     coreLife: core,
     coreCmd: core,
@@ -47,9 +87,10 @@ function createShell(
     agentBridge,
     barReview,
     stemExporter,
+    demoLoader,
     config: { initialHash: opts.initialHash, initialPreset: opts.initialPreset },
   });
-  return { shell, core, engraver, playback, files, ui, agentBridge, barReview, stemExporter };
+  return { shell, core, engraver, playback, files, ui, agentBridge, barReview, stemExporter, demoLoader };
 }
 
 describe("EditorShell Integration (EUI-8)", () => {
@@ -124,10 +165,11 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(shell.snapshot().history.isDirty).toBe(false);
     expect((root.querySelector(".jiwa-dirty-dot") as HTMLElement).hidden).toBe(true);
 
-    // LoadDemo boots the full 8-bar Abide With Me SATB score
+    // LoadDemo boots the full 16-bar Ode to Joy SATB score asynchronously
     shell.dispatch({ type: "LoadDemoRequested" });
-    expect(shell.snapshot().score?.metadata.title).toBe("Abide With Me");
-    expect(shell.snapshot().score?.measureMap).toHaveLength(8);
+    await flushMicrotasks();
+    expect(shell.snapshot().score?.metadata.title).toBe("Ode to Joy");
+    expect(shell.snapshot().score?.measureMap).toHaveLength(16);
     expect(shell.snapshot().score?.parts).toHaveLength(4);
     const sopranoEvents = shell.snapshot().score?.parts[0]?.staves[0]?.measures[0]?.voices[0]?.events ?? [];
     expect(sopranoEvents.some((ev) => ev.kind === "note")).toBe(true);
@@ -374,6 +416,7 @@ describe("EditorShell Integration (EUI-8)", () => {
 
     // Preset / LoadDemo / HydrateRehearsalLink reset cached plan & status
     shell.dispatch({ type: "LoadDemoRequested" });
+    await flushMicrotasks();
     if ((root.querySelector('[data-testid="share-sheet"]') as HTMLElement).hidden) {
       (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
     }
@@ -860,5 +903,159 @@ describe("EditorShell Integration (EUI-8)", () => {
     shell.dispose();
     expect(unsubSpy).toHaveBeenCalledTimes(1);
     expect(listeners.size).toBe(0);
+  });
+
+  it("ODJ-05 (AC-5): overlaps bare / demo fetch with engine init, lands in Navigate with focused canvas, and hides EmptyPresetView", async () => {
+    const root = document.createElement("div");
+    const coreInit = createDeferred<void>();
+    const engraverInit = createDeferred<void>();
+    const demoFetch = createDeferred<string>();
+    const loadSpy = vi.fn(() => demoFetch.promise);
+    const demoLoader: DemoLoaderPort = { load: loadSpy, peekCached: () => null };
+
+    const { shell, core, engraver, ui } = createShell({ demoLoader });
+    const focusSpy = vi.spyOn(ui, "focusCanvas");
+    vi.spyOn(core, "init").mockImplementation(() => coreInit.promise);
+    vi.spyOn(engraver, "init").mockImplementation(() => engraverInit.promise);
+
+    const mountPromise = shell.mount(root);
+    await flushMicrotasks();
+
+    // Demo fetch MUST start before coreLife.init() or engraver.init() resolves
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+
+    coreInit.resolve();
+    engraverInit.resolve();
+    await flushMicrotasks();
+    expect(shell.snapshot().score).toBeNull();
+
+    demoFetch.resolve(ODE_TO_JOY_JSON);
+    await mountPromise;
+    shell.flushPendingRender();
+
+    expect(shell.snapshot().score?.metadata.title).toBe("Ode to Joy");
+    expect(shell.snapshot().score?.measureMap).toHaveLength(16);
+    expect(shell.snapshot().score?.parts).toHaveLength(4);
+    expect(shell.snapshot().substate).toBe("Navigate");
+    expect(shell.snapshot().errorBanner).toBeNull();
+    expect((root.querySelector('[data-testid="hero-screen"]') as HTMLElement).hidden).toBe(true);
+    expect(focusSpy).toHaveBeenCalled();
+
+    shell.dispose();
+  });
+
+  it("ODJ-05 (AC-5): skips demo fetch on #s= hash, ?preset= query, and lets #s= win over ?preset=", async () => {
+    for (const opts of [
+      { initialHash: "#s=1.abc&mode=rehearse&focus=a" },
+      { initialPreset: "satb-choir" as const },
+      { initialHash: "#s=1.abc&mode=rehearse&focus=a", initialPreset: "satb-choir" as const },
+    ]) {
+      const root = document.createElement("div");
+      const loadSpy = vi.fn(async () => ODE_TO_JOY_JSON);
+      const { shell } = createShell({ ...opts, demoLoader: { load: loadSpy, peekCached: () => null } });
+      await shell.mount(root);
+      expect(loadSpy).toHaveBeenCalledTimes(0);
+      if (opts.initialHash) {
+        expect(shell.snapshot().posture).toBe("rehearse");
+        expect(shell.snapshot().rehearsal.readOnlyHashLock).toBe(true);
+      } else {
+        expect(shell.snapshot().posture).toBe("arrange");
+      }
+      shell.dispose();
+    }
+  });
+
+  it("ODJ-05 (AC-6): degrades silently to EmptyPresetPicker on offline rejection or corrupt JSON during bare / boot", async () => {
+    const offlineRoot = document.createElement("div");
+    const offlineLoader: DemoLoaderPort = {
+      load: vi.fn().mockRejectedValue(new Error("offline")),
+      peekCached: () => null,
+    };
+    const offline = createShell({ demoLoader: offlineLoader });
+    await offline.shell.mount(offlineRoot);
+    expect(offline.shell.snapshot().substate).toBe("EmptyPresetPicker");
+    expect(offline.shell.snapshot().errorBanner).toBeNull();
+    expect((offlineRoot.querySelector('[data-testid="hero-screen"]') as HTMLElement).hidden).toBe(false);
+    offline.shell.dispose();
+
+    const corruptRoot = document.createElement("div");
+    const corruptLoader: DemoLoaderPort = {
+      load: vi.fn().mockResolvedValue("{not-valid-json"),
+      peekCached: () => null,
+    };
+    const corrupt = createShell({ demoLoader: corruptLoader });
+    vi.spyOn(corrupt.core, "loadJson").mockReturnValueOnce({
+      ok: false,
+      error: { code: "ErrInvalidScore", message: "Invalid JSON" },
+      history: corrupt.core.history,
+    });
+    await corrupt.shell.mount(corruptRoot);
+    expect(corrupt.shell.snapshot().substate).toBe("EmptyPresetPicker");
+    expect(corrupt.shell.snapshot().errorBanner).toBeNull();
+    corrupt.shell.dispose();
+  });
+
+  it("ODJ-05 (AC-6): cancels post-dispose bare / boot continuation when disposed mid-fetch", async () => {
+    const root = document.createElement("div");
+    const demoFetch = createDeferred<string>();
+    const { shell, core } = createShell({
+      demoLoader: { load: () => demoFetch.promise, peekCached: () => null },
+    });
+    const loadJsonSpy = vi.spyOn(core, "loadJson");
+
+    const mountPromise = shell.mount(root);
+    await flushMicrotasks();
+    shell.dispose();
+
+    demoFetch.resolve(ODE_TO_JOY_JSON);
+    await mountPromise;
+    expect(loadJsonSpy).not.toHaveBeenCalled();
+  });
+
+  it("ODJ-05 (AC-6): stops playback, fences stale LoadDemo via ScoreLoadEpochGuard, and preserves active score on click failure", async () => {
+    const root = document.createElement("div");
+    const slowDemo = createDeferred<string>();
+    const demoLoader: DemoLoaderPort = {
+      load: vi.fn(() => slowDemo.promise),
+      peekCached: () => null,
+    };
+    const { shell, core, playback } = createShell({ initialPreset: "satb-choir", demoLoader });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    // Start playing, then trigger slow LoadDemo -> stops playback immediately
+    shell.dispatch({ type: "PlayToggle" });
+    expect(shell.snapshot().transport).toBe("Playing");
+    const stopsBefore = playback.stopCount;
+
+    shell.dispatch({ type: "LoadDemoRequested" });
+    expect(playback.stopCount).toBeGreaterThan(stopsBefore);
+
+    // Load a newer preset before slow demo finishes -> stale demo must NOT overwrite
+    const loadJsonSpy = vi.spyOn(core, "loadJson");
+    shell.dispatch({ type: "SelectPreset", preset: "satb-choir" });
+    const presetScore = shell.snapshot().score;
+
+    slowDemo.resolve(ODE_TO_JOY_JSON);
+    await flushMicrotasks();
+    expect(loadJsonSpy).not.toHaveBeenCalled();
+    expect(shell.snapshot().score).toBe(presetScore);
+    shell.dispose();
+
+    // Explicit LoadDemo failure preserves active score and surfaces DispatchFailed errorBanner
+    const failRoot = document.createElement("div");
+    const failLoader: DemoLoaderPort = {
+      load: vi.fn().mockRejectedValue(new Error("Network down")),
+      peekCached: () => null,
+    };
+    const failCase = createShell({ initialPreset: "satb-choir", demoLoader: failLoader });
+    await failCase.shell.mount(failRoot);
+    const activeScore = failCase.shell.snapshot().score;
+
+    failCase.shell.dispatch({ type: "LoadDemoRequested" });
+    await flushMicrotasks();
+    expect(failCase.shell.snapshot().score).toBe(activeScore);
+    expect(failCase.shell.snapshot().errorBanner).toContain("Network down");
+    failCase.shell.dispose();
   });
 });

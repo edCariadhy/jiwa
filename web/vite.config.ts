@@ -16,6 +16,7 @@ export default defineConfig({
   define: {
     __JIWA_WASM_HASH__: JSON.stringify(fileContentHash("public/jiwa-core.wasm")),
     __JIWA_WASM_EXEC_HASH__: JSON.stringify(fileContentHash("public/wasm_exec.js")),
+    __JIWA_DEMO_HASH__: JSON.stringify(fileContentHash("public/demos/ode-to-joy.jiwa.json")),
   },
   build: {
     outDir: "dist",

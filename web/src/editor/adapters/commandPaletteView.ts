@@ -100,7 +100,7 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
     category: "parts-instruments",
     action: { type: "SetPartTransposition", transpose: preset.transpose },
   })),
-  { label: "Load Demo: Abide With Me (SATB)", shortcut: "", category: "score-file", action: { type: "LoadDemoRequested" } },
+  { label: "Load Demo: Ode to Joy (SATB)", shortcut: "", category: "score-file", action: { type: "LoadDemoRequested" } },
   { label: "Print / Paginated View", shortcut: "", category: "score-file", action: { type: "SetLayoutMode", layoutMode: "paginated" } },
   { label: "Continuous Flow View", shortcut: "", category: "score-file", action: { type: "SetLayoutMode", layoutMode: "continuous" } },
   { label: "Toggle Timbre Panel", shortcut: "", category: "sound-ai", action: { type: "ToggleTimbrePanel" } },

@@ -76,7 +76,7 @@ export class ChromeHeaderView {
       {
         label: "Open & Import",
         items: [
-          ["Load Demo: Abide With Me", { type: "LoadDemoRequested" }],
+          ["Load Demo: Ode to Joy", { type: "LoadDemoRequested" }],
           ["Open .jiwa.json…", { type: "OpenJsonRequested" }],
           ["Import .musicxml / .mxl…", { type: "ImportMusicXmlRequested" }],
         ],

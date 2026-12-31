@@ -43,7 +43,7 @@ import { BarReviewOverlayView } from "./barReviewOverlayView";
 import { ChoralLinterRailView } from "./choralLinterRailView";
 import { ChromeHeaderView } from "./chromeHeaderView";
 import { CommandPaletteView } from "./commandPaletteView";
-import demoAbideWithMe from "./demoAbideWithMe.json";
+import { createDemoLoader, type DemoLoaderPort } from "./demoLoader";
 import { CursorMicroHudView } from "./cursorMicroHudView";
 import { DomFocusAdapter, NativeControlKeyGuard } from "./domFocusAdapter";
 import { EmptyPresetView, HeroAuditionCadence, type HeroAuditionCallbacks, type HeroVoiceRole } from "./emptyPresetView";
@@ -103,8 +103,36 @@ export interface EditorShellDeps {
   readonly agentBridge?: AgentBridgePort;
   readonly barReview?: BarReviewOverlayPort;
   readonly studioMood?: StudioMoodController;
+  readonly demoLoader?: DemoLoaderPort;
   readonly ui?: UiInteractionPort;
   readonly config?: EditorConfig;
+}
+
+/**
+ * Pure monotonic ticket fence guarding async boot and LoadDemo continuations
+ * against stale overwrites and post-dispose mutations.
+ */
+class ScoreLoadEpochGuard {
+  private epoch = 0;
+  private disposed = false;
+
+  public next(): number {
+    this.epoch += 1;
+    return this.epoch;
+  }
+
+  public invalidate(): void {
+    this.epoch += 1;
+  }
+
+  public markDisposed(): void {
+    this.disposed = true;
+    this.epoch += 1;
+  }
+
+  public isCurrent(ticket: number): boolean {
+    return !this.disposed && ticket === this.epoch;
+  }
 }
 
 interface GhostAuditionContext {
@@ -242,6 +270,8 @@ export class EditorShell {
   private ui!: UiInteractionPort;
 
   private readonly audition = new GhostAuditionCoordinator();
+  private readonly demoLoader: DemoLoaderPort;
+  private readonly loadEpoch = new ScoreLoadEpochGuard();
   private byokAbort: AbortController | null = null;
   private revertingAuditionError = false;
   private rendered: RenderedScore | null = null;
@@ -260,6 +290,7 @@ export class EditorShell {
   public constructor(deps: EditorShellDeps) {
     this.deps = deps;
     this.config = deps.config ?? {};
+    this.demoLoader = deps.demoLoader ?? createDemoLoader();
     this.studioMood = deps.studioMood ?? new StudioMoodAdapter();
     this.session = EditorSessionFactory.createBooting({
       layoutMode: this.config.layoutMode,
@@ -276,6 +307,10 @@ export class EditorShell {
   }
 
   public async mount(container: HTMLElement): Promise<void> {
+    const hash = this.config.initialHash ?? (typeof window !== "undefined" ? window.location.hash : "");
+    const isBareBoot = !(hash && hash.startsWith("#s=")) && !this.config.initialPreset;
+    const demoPromise = isBareBoot ? this.demoLoader.load().catch(() => null) : null;
+
     const dispatch = (action: EditorAction) => this.dispatch(action);
     this.barReviewView = new BarReviewOverlayView({
       onSelectMeasure: (measureId) => dispatch({ type: "SelectBarReviewMeasure", measureId }),
@@ -289,6 +324,7 @@ export class EditorShell {
     this.ui = this.deps.ui ?? new DomFocusAdapter(this.viewport.root);
 
     const { OnCanvasTokenView } = await import("./onCanvasTokenView");
+    if (this.disposed) return;
     this.header = new ChromeHeaderView({
       dispatch,
       focusCanvas: () => this.ui.focusCanvas(),
@@ -414,6 +450,7 @@ export class EditorShell {
     }
 
     await Promise.all([this.deps.coreLife.init(), this.deps.engraver.init()]);
+    if (this.disposed) return;
 
     if (this.deps.coreRulePacks) {
       this.dispatch({
@@ -429,14 +466,14 @@ export class EditorShell {
       });
     }
 
-    const hash = this.config.initialHash ?? (typeof window !== "undefined" ? window.location.hash : "");
     if (hash && hash.startsWith("#s=")) {
       this.dispatch({ type: "BootWithHash", hash });
     } else if (this.config.initialPreset) {
       this.dispatch({ type: "SelectPreset", preset: this.config.initialPreset });
     } else {
-      this.dispatch({ type: "BootToEmpty" });
+      await this.bootBareWithDemo(demoPromise);
     }
+    if (this.disposed) return;
 
     if (this.deps.barReview) {
       const initialReviews = Object.values(this.deps.barReview.getReviews()).flat();
@@ -448,6 +485,9 @@ export class EditorShell {
 
   public dispatch(action: EditorAction): void {
     if (this.disposed) return;
+    if (action.type === "BootToEmpty") {
+      this.loadEpoch.invalidate();
+    }
     const prevHover = this.activeInHover;
     const prevSpot = this.activeInSpotlight;
     if (action.type === "PointerHoverEvent") this.activeInHover = true;
@@ -492,6 +532,7 @@ export class EditorShell {
 
   public dispose(): void {
     this.disposed = true;
+    this.loadEpoch.markDisposed();
     this.teardownGhostDiffAudio();
     this.clearHeroAuditionTimers();
     if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
@@ -609,6 +650,7 @@ export class EditorShell {
     for (const eff of effects) {
       switch (eff.type) {
         case "HydrateRehearsalLink": {
+          this.loadEpoch.invalidate();
           this.teardownGhostDiffAudio();
           this.recordCoreCall();
           const res = this.deps.coreInterop.decodeRehearsalLink(eff.hash);
@@ -628,6 +670,7 @@ export class EditorShell {
           break;
         }
         case "CreateEnsemblePreset": {
+          this.loadEpoch.invalidate();
           this.teardownGhostDiffAudio();
           this.recordCoreCall();
           const res = this.deps.corePersist.newPreset(eff.preset);
@@ -636,9 +679,15 @@ export class EditorShell {
         }
         case "LoadDemo": {
           this.teardownGhostDiffAudio();
-          this.recordCoreCall();
-          const res = this.deps.corePersist.loadJson(JSON.stringify(demoAbideWithMe));
-          this.handleCoreResult("load", res);
+          this.deps.pbCtrl.stop();
+          const ticket = this.loadEpoch.next();
+          const cached = this.demoLoader.peekCached?.();
+          if (cached && cached.trim().length > 0) {
+            this.recordCoreCall();
+            this.handleCoreResult("load", this.deps.corePersist.loadJson(cached));
+            break;
+          }
+          void this.handleLoadDemo(ticket);
           break;
         }
         case "DispatchCommand": {
@@ -685,12 +734,14 @@ export class EditorShell {
           break;
         case "PickAndLoadJson":
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
+          this.loadEpoch.invalidate();
           this.teardownGhostDiffAudio();
           this.deps.pbCtrl.stop();
           void this.handlePickedJson();
           break;
         case "PickAndImportMusicXml":
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
+          this.loadEpoch.invalidate();
           this.teardownGhostDiffAudio();
           this.deps.pbCtrl.stop();
           void this.handlePickedMusicXml();
@@ -880,6 +931,7 @@ export class EditorShell {
           break;
         }
         case "CommitGhostFullScore": {
+          this.loadEpoch.invalidate();
           this.teardownGhostDiffAudio();
           this.recordCoreCall();
           const res = this.deps.corePersist.loadJson(eff.scoreJson);
@@ -917,6 +969,40 @@ export class EditorShell {
           this.header.announce(eff.message, "assertive");
           break;
       }
+    }
+  }
+
+  private async bootBareWithDemo(demoPromise: Promise<string | null> | null): Promise<void> {
+    const ticket = this.loadEpoch.next();
+    const demoJson = demoPromise ? await demoPromise : null;
+    if (!this.loadEpoch.isCurrent(ticket)) return;
+    if (!demoJson || demoJson.trim().length === 0) {
+      this.dispatch({ type: "BootToEmpty" });
+      return;
+    }
+    this.recordCoreCall();
+    const res = this.deps.corePersist.loadJson(demoJson);
+    if (!res.ok) {
+      this.dispatch({ type: "BootToEmpty" });
+      return;
+    }
+    this.handleCoreResult("load", res);
+    this.ui.focusCanvas();
+  }
+
+  private async handleLoadDemo(ticket: number): Promise<void> {
+    try {
+      const json = await this.demoLoader.load();
+      if (!this.loadEpoch.isCurrent(ticket)) return;
+      this.recordCoreCall();
+      this.handleCoreResult("load", this.deps.corePersist.loadJson(json));
+    } catch (err: unknown) {
+      if (!this.loadEpoch.isCurrent(ticket)) return;
+      const message = err instanceof Error && err.message ? err.message : "Failed to load demo score.";
+      this.dispatch({
+        type: "DispatchFailed",
+        error: { code: "ErrInvalidScore", message },
+      });
     }
   }
 
