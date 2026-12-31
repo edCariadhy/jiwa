@@ -124,35 +124,17 @@ func (c InitEnsemblePresetCommand) Validate() error {
 
 // AddPartCommand adds a synchronized rest-filled Part to the Score.
 type AddPartCommand struct {
-	Role      PartRole           `json:"role"`
-	Name      string             `json:"name"`
-	ShortName string             `json:"shortName"`
-	Clefs     []string           `json:"clefs"`
-	Transpose *PartTransposition `json:"transpose,omitempty"`
-	Timbre    *PartTimbre        `json:"timbre,omitempty"`
+	Role              PartRole           `json:"role"`
+	Name              string             `json:"name"`
+	ShortName         string             `json:"shortName"`
+	Clefs             []string           `json:"clefs"`
+	Transpose         *PartTransposition `json:"transpose,omitempty"`
+	Timbre            *PartTimbre        `json:"timbre,omitempty"`
+	InsertAfterPartID NodeID             `json:"insertAfterPartId,omitempty"`
 }
 
 func (c AddPartCommand) CommandType() CommandKind { return CmdAddPart }
-func (c AddPartCommand) Validate() error {
-	if !c.Role.IsValid() {
-		return NewDomainError(ErrInvalidScore, fmt.Sprintf("invalid part role %q", c.Role))
-	}
-	if len(c.Clefs) < 1 || len(c.Clefs) > 2 {
-		return NewDomainError(ErrInvalidScore, "part must declare 1..2 clefs")
-	}
-	if c.Role == RolePiano && len(c.Clefs) != 2 {
-		return NewDomainError(ErrInvalidScore, "piano part requires 2 clefs")
-	}
-	for _, cl := range c.Clefs {
-		if !ClefKind(cl).IsValid() {
-			return NewDomainError(ErrInvalidClef, fmt.Sprintf("unsupported clef %q", cl))
-		}
-	}
-	if err := c.Transpose.Normalize().Validate(); err != nil {
-		return err
-	}
-	return c.Timbre.Validate()
-}
+func (c AddPartCommand) Validate() error          { return validateAddPart(c) }
 
 // RemovePartCommand removes an existing Part (rejects removing sole remaining part).
 type RemovePartCommand struct {

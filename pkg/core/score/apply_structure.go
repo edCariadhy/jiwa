@@ -61,10 +61,53 @@ func (s *Score) applyInitEnsemblePreset(c InitEnsemblePresetCommand) (*Score, Pa
 	return next, buildStructuralPatch(s, next), allMeasureIDs(next), "", true, nil
 }
 
+func validateAddPart(c AddPartCommand) error {
+	if !c.Role.IsValid() {
+		return NewDomainError(ErrInvalidScore, fmt.Sprintf("invalid part role %q", c.Role))
+	}
+	if len(c.Clefs) < 1 || len(c.Clefs) > 2 {
+		return NewDomainError(ErrInvalidScore, "part must declare 1..2 clefs")
+	}
+	if c.Role == RolePiano && len(c.Clefs) != 2 {
+		return NewDomainError(ErrInvalidScore, "piano part requires 2 clefs")
+	}
+	for _, cl := range c.Clefs {
+		if !ClefKind(cl).IsValid() {
+			return NewDomainError(ErrInvalidClef, fmt.Sprintf("unsupported clef %q", cl))
+		}
+	}
+	if c.InsertAfterPartID != "" {
+		if c.InsertAfterPartID.Prefix() != PrefixPart || c.InsertAfterPartID.Validate() != nil {
+			return NewDomainError(ErrInvalidTarget, fmt.Sprintf("invalid insertAfterPartId %q", c.InsertAfterPartID))
+		}
+	}
+	if err := c.Transpose.Normalize().Validate(); err != nil {
+		return err
+	}
+	return c.Timbre.Validate()
+}
+
+func findPartIndex(parts []Part, id NodeID) int {
+	for i, p := range parts {
+		if p.PartID == id {
+			return i
+		}
+	}
+	return -1
+}
+
 func (s *Score) applyAddPart(c AddPartCommand) (*Score, Patch, []string, string, bool, error) {
 	normTimbre := c.Timbre.Normalize()
 	if err := s.validateCustomTimbreRef(normTimbre); err != nil {
 		return nil, Patch{}, nil, "", false, err
+	}
+	insertPos := len(s.Parts)
+	if c.InsertAfterPartID != "" {
+		idx := findPartIndex(s.Parts, c.InsertAfterPartID)
+		if idx < 0 {
+			return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("part %s not found", c.InsertAfterPartID))
+		}
+		insertPos = idx + 1
 	}
 	next := cloneScoreShallow(s)
 	p := Part{
@@ -85,7 +128,11 @@ func (s *Score) applyAddPart(c AddPartCommand) (*Score, Patch, []string, string,
 		}
 		p.Staves = append(p.Staves, st)
 	}
-	next.Parts = append(next.Parts, p)
+	parts := make([]Part, 0, len(next.Parts)+1)
+	parts = append(parts, next.Parts[:insertPos]...)
+	parts = append(parts, p)
+	parts = append(parts, next.Parts[insertPos:]...)
+	next.Parts = parts
 	return next, buildStructuralPatch(s, next), allMeasureIDs(next), string(p.PartID), true, nil
 }
 
@@ -93,13 +140,7 @@ func (s *Score) applyRemovePart(c RemovePartCommand) (*Score, Patch, []string, s
 	if len(s.Parts) <= 1 {
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidScore, "cannot remove the sole remaining part")
 	}
-	idx := -1
-	for i, p := range s.Parts {
-		if p.PartID == c.PartID {
-			idx = i
-			break
-		}
-	}
+	idx := findPartIndex(s.Parts, c.PartID)
 	if idx < 0 {
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("part %s not found", c.PartID))
 	}
