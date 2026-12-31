@@ -42,4 +42,5 @@ Unlock Bring-Your-Own-Key (BYOK) cinematic audio-to-audio rendering anchored to 
 ## Locked Contracts
 
 - **ISP Gate (`web/src/editor/domain/ports.ts`):** Declare `StudioRenderPort` as `export type` (preserving `15` `export interface` blocks).
-- **Mobile & Rehearse Sanctuary:** Shared rehearsal links and mobile docks must never display ads, banners, or tracking scripts.
+- **Lazy-Loaded Chunks:** Dynamic-`import()` BYOK Studio Render and desktop rail adapters so initial boot entry JS stays within budget.
+- **Mobile & Rehearse Sanctuary (Dual-Viewport Verified):** Verify both Desktop (`1440×900`) and Mobile (`390×844`, `scrollWidth <= innerWidth`); shared rehearsal links and mobile docks must never display ads, banners, or tracking scripts.

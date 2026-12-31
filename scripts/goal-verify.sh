@@ -40,7 +40,7 @@ if command -v gh >/dev/null 2>&1; then
   fi
 fi
 
-# Verify the live GitHub Pages deployment with headless Playwright Chromium.
+# Verify the live GitHub Pages deployment across BOTH Desktop (1440x900) and Mobile (390x844).
 node --input-type=module - "$REPO_ROOT" "$PAGES_URL" <<'EOF'
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -53,74 +53,107 @@ const { chromium } = req("@playwright/test");
 const sep = pagesUrl.includes("?") ? "&" : "?";
 const targetUrl = `${pagesUrl}${sep}audio=synth&_cb=${Date.now()}`;
 
-const browser = await chromium.launch({ headless: true });
-const errors = [];
-try {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+async function verifyViewport(browser, { name, width, height, runInteractiveSmoke }) {
+  const errors = [];
+  const context = await browser.newContext({ viewport: { width, height } });
   const page = await context.newPage();
 
   page.on("dialog", (d) => {
     void d.accept();
   });
   page.on("pageerror", (err) => {
-    errors.push(`pageerror: ${err.message}`);
+    errors.push(`[${name}] pageerror: ${err.message}`);
   });
   page.on("console", (msg) => {
     if (msg.type() === "error") {
-      errors.push(`console.error: ${msg.text()}`);
+      errors.push(`[${name}] console.error: ${msg.text()}`);
     }
   });
   page.on("response", (res) => {
     if (res.status() >= 400) {
-      errors.push(`http ${res.status()}: ${res.url()}`);
+      errors.push(`[${name}] http ${res.status()}: ${res.url()}`);
     }
   });
 
-  const resp = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
-  if (!resp || resp.status() !== 200) {
-    throw new Error(`Expected HTTP 200 from ${targetUrl}, got ${resp ? resp.status() : "null"}`);
+  try {
+    const resp = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 25_000 });
+    if (!resp || resp.status() !== 200) {
+      throw new Error(`[${name}] Expected HTTP 200 from ${targetUrl}, got ${resp ? resp.status() : "null"}`);
+    }
+
+    await page.locator(".jiwa-header").waitFor({ state: "visible", timeout: 20_000 });
+    const headerBox = await page.locator(".jiwa-header").boundingBox();
+    if (!headerBox || headerBox.height > 44) {
+      throw new Error(`[${name}] Header height exceeded budget: ${JSON.stringify(headerBox)}`);
+    }
+
+    const heroBtn = page.locator('[data-testid="hero-open-score-btn"]');
+    const sheet = page.locator(".jiwa-sheet");
+    await Promise.race([
+      heroBtn.waitFor({ state: "visible", timeout: 20_000 }),
+      sheet.waitFor({ state: "visible", timeout: 20_000 }),
+    ]);
+    if (await heroBtn.isVisible().catch(() => false)) {
+      await heroBtn.click();
+    }
+    await sheet.waitFor({ state: "visible", timeout: 20_000 });
+
+    const initialNotes = page.locator(".jiwa-page svg g.note");
+    await initialNotes.first().waitFor({ state: "visible", timeout: 20_000 });
+    const initialCount = await initialNotes.count();
+    const bbox = await initialNotes.first().boundingBox();
+    if (!bbox || bbox.width <= 0 || bbox.height <= 0) {
+      throw new Error(`[${name}] First SVG note has invalid bbox: ${JSON.stringify(bbox)}`);
+    }
+
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    if (overflow.scrollWidth > overflow.innerWidth + 1) {
+      throw new Error(`[${name}] Horizontal overflow detected: scrollWidth=${overflow.scrollWidth} > innerWidth=${overflow.innerWidth}`);
+    }
+
+    let smokeNoteCount = 0;
+    if (runInteractiveSmoke) {
+      await page.getByRole("button", { name: "jiwa ▾" }).click();
+      await page.locator(".jiwa-dropdown-menu button", { hasText: "New: Single Melody" }).click();
+      await page.locator(".jiwa-sheet").focus();
+      await page.keyboard.press("c");
+      await page.locator(".jiwa-page svg g.note").first().waitFor({ state: "visible", timeout: 10_000 });
+      smokeNoteCount = await page.locator(".jiwa-page svg g.note").count();
+      if (smokeNoteCount < 1) {
+        throw new Error(`[${name}] Expected >= 1 SVG note after pressing 'c' in Single Melody`);
+      }
+
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(200);
+      await page.keyboard.press("Space");
+    } else {
+      // Mobile Rehearse airgap: ensure Arrange-only docks/inspectors do not bleed onto 390x844 mobile.
+      const arrangeDockCount = await page.locator('[data-testid="arrange-left-dock"]:visible, [data-testid="arrange-right-inspector"]:visible').count();
+      if (arrangeDockCount > 0) {
+        throw new Error(`[${name}] Arrange dock/inspector leaked onto mobile viewport (${arrangeDockCount} visible)`);
+      }
+    }
+
+    if (errors.length > 0) {
+      throw new Error(`Live GitHub Pages errors (${name}):\n${errors.join("\n")}`);
+    }
+
+    return { name, initialCount, smokeNoteCount, overflow };
+  } finally {
+    await context.close();
   }
+}
 
-  await page.locator(".jiwa-header").waitFor({ state: "visible", timeout: 20_000 });
-  const demoBtn = page.getByRole("button", { name: "Abide With Me (Demo)" });
-  const sheet = page.locator(".jiwa-sheet");
-  await Promise.race([
-    demoBtn.waitFor({ state: "visible", timeout: 20_000 }),
-    sheet.waitFor({ state: "visible", timeout: 20_000 }),
-  ]);
-  if (await demoBtn.isVisible().catch(() => false)) {
-    await demoBtn.click();
-  }
-  await sheet.waitFor({ state: "visible", timeout: 20_000 });
-
-  const initialNotes = page.locator(".jiwa-page svg g.note");
-  await initialNotes.first().waitFor({ state: "visible", timeout: 20_000 });
-  const initialCount = await initialNotes.count();
-  const bbox = await initialNotes.first().boundingBox();
-  if (!bbox || bbox.width <= 0 || bbox.height <= 0) {
-    throw new Error(`First SVG note has invalid bbox: ${JSON.stringify(bbox)}`);
-  }
-
-  // Interactive smoke test: switch to Single Melody, enter note C, toggle playback briefly.
-  await page.getByRole("button", { name: "jiwa ▾" }).click();
-  await page.locator(".jiwa-dropdown-menu button", { hasText: "New: Single Melody" }).click();
-  await page.locator(".jiwa-sheet").focus();
-  await page.keyboard.press("c");
-  await page.locator(".jiwa-page svg g.note").first().waitFor({ state: "visible", timeout: 10_000 });
-  const smokeNoteCount = await page.locator(".jiwa-page svg g.note").count();
-  if (smokeNoteCount < 1) {
-    throw new Error("Expected >= 1 SVG note after pressing 'c' in Single Melody");
-  }
-
-  await page.keyboard.press("Space");
-  await page.waitForTimeout(200);
-  await page.keyboard.press("Space");
-
-  if (errors.length > 0) {
-    throw new Error(`Live GitHub Pages errors:\n${errors.join("\n")}`);
-  }
-
-  console.log(`VERIFY_GH_PAGES_OK url=${pagesUrl} notes=${initialCount} smoke_notes=${smokeNoteCount}`);
+const browser = await chromium.launch({ headless: true });
+try {
+  const desktop = await verifyViewport(browser, { name: "desktop-1440x900", width: 1440, height: 900, runInteractiveSmoke: true });
+  const mobile = await verifyViewport(browser, { name: "mobile-390x844", width: 390, height: 844, runInteractiveSmoke: false });
+  console.log(
+    `VERIFY_GH_PAGES_OK url=${pagesUrl} desktop_notes=${desktop.initialCount} smoke_notes=${desktop.smokeNoteCount} mobile_notes=${mobile.initialCount} mobile_overflow=${mobile.overflow.scrollWidth}/${mobile.overflow.innerWidth}`
+  );
 } finally {
   await browser.close();
 }
