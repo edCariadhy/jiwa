@@ -26,6 +26,8 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 const AUDIO_DIR = path.join(REPO_ROOT, "web", "public", "audio");
 const MANIFEST_PATH = path.join(AUDIO_DIR, "manifest.json");
 const LICENSE_PATH = path.join(AUDIO_DIR, "LICENSE.txt");
+const STUDIO_DIR = path.join(AUDIO_DIR, "studio");
+const STUDIO_MANIFEST_PATH = path.join(AUDIO_DIR, "studio-bank.json");
 
 const PIANO_SAMPLE_RATE = 44100;
 const PIANO_DURATION_SEC = 1.8;
@@ -37,6 +39,81 @@ const MAX_LOOP_DISCONTINUITY = 0.005;
 
 const MAX_BUDGET_BYTES = 460800; // 450 KB total pack ceiling
 const MAX_VOCAL_BUDGET_BYTES = 131072; // 128 KB vocal WAV ceiling
+
+const STUDIO_SAMPLE_RATE = 22050;
+const STUDIO_LOOP_DURATION_SEC = 0.55;
+const STUDIO_ONESHOT_DURATION_SEC = 0.7;
+const STUDIO_IR_DURATION_SEC = 1.1;
+const STUDIO_MAX_BUDGET_BYTES = 1572864; // 1.5 MB lazy studio bank ceiling
+
+const STUDIO_FAMILY_SPECS = {
+  choir: {
+    loop: true,
+    zones: [
+      { zoneId: 40, note: "E2", slug: "e2" },
+      { zoneId: 48, note: "C3", slug: "c3" },
+      { zoneId: 60, note: "C4", slug: "c4" },
+      { zoneId: 72, note: "C5", slug: "c5" },
+    ],
+  },
+  strings: {
+    loop: true,
+    zones: [
+      { zoneId: 36, note: "C2", slug: "c2" },
+      { zoneId: 55, note: "G3", slug: "g3" },
+      { zoneId: 62, note: "D4", slug: "d4" },
+      { zoneId: 81, note: "A5", slug: "a5" },
+    ],
+  },
+  brass: {
+    loop: true,
+    zones: [
+      { zoneId: 41, note: "F2", slug: "f2" },
+      { zoneId: 48, note: "C3", slug: "c3" },
+      { zoneId: 67, note: "G4", slug: "g4" },
+      { zoneId: 72, note: "C5", slug: "c5" },
+    ],
+  },
+  woodwinds: {
+    loop: true,
+    zones: [
+      { zoneId: 48, note: "C3", slug: "c3" },
+      { zoneId: 67, note: "G4", slug: "g4" },
+      { zoneId: 72, note: "C5", slug: "c5" },
+      { zoneId: 79, note: "G5", slug: "g5" },
+    ],
+  },
+  piano: {
+    loop: false,
+    zones: [
+      { zoneId: 36, note: "C2", slug: "c2" },
+      { zoneId: 48, note: "C3", slug: "c3" },
+      { zoneId: 60, note: "C4", slug: "c4" },
+      { zoneId: 72, note: "C5", slug: "c5" },
+    ],
+  },
+  organ: {
+    loop: true,
+    zones: [
+      { zoneId: 36, note: "C2", slug: "c2" },
+      { zoneId: 60, note: "C4", slug: "c4" },
+      { zoneId: 84, note: "C6", slug: "c6" },
+    ],
+  },
+  percussion: {
+    loop: false,
+    zones: [
+      { zoneId: 36, note: "C2", slug: "c2" },
+      { zoneId: 43, note: "G2", slug: "g2" },
+      { zoneId: 60, note: "C4", slug: "c4" },
+    ],
+  },
+};
+
+const STUDIO_REQUIRED_FAMILIES = ["choir", "strings", "brass", "woodwinds", "piano"];
+const STUDIO_ALL_FAMILIES = Object.keys(STUDIO_FAMILY_SPECS);
+const STUDIO_IR_FILE = "studio/ir-concert-hall.wav";
+const STUDIO_IR_ID = "concert-hall";
 
 const PIANO_ZONES = [
   { zoneId: 42, note: "Gb2", slug: "gb2" },
@@ -225,31 +302,81 @@ function encodeWav16(int16Samples, sampleRate) {
   return buf;
 }
 
-function parseWav16Mono(buf) {
-  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
+function encodeWav16Stereo(leftInt16, rightInt16, sampleRate) {
+  if (leftInt16.length !== rightInt16.length) {
+    throw new Error("Stereo WAV channels must have identical frame counts");
+  }
+  const frames = leftInt16.length;
+  const dataBytes = frames * 4;
+  const buf = Buffer.alloc(44 + dataBytes);
+  buf.write("RIFF", 0);
+  buf.writeUInt32LE(36 + dataBytes, 4);
+  buf.write("WAVE", 8);
+  buf.write("fmt ", 12);
+  buf.writeUInt32LE(16, 16);
+  buf.writeUInt16LE(1, 20);
+  buf.writeUInt16LE(2, 22);
+  buf.writeUInt32LE(sampleRate, 24);
+  buf.writeUInt32LE(sampleRate * 4, 28);
+  buf.writeUInt16LE(4, 32);
+  buf.writeUInt16LE(16, 34);
+  buf.write("data", 36);
+  buf.writeUInt32LE(dataBytes, 40);
+  for (let i = 0; i < frames; i++) {
+    const offset = 44 + i * 4;
+    buf.writeInt16LE(leftInt16[i], offset);
+    buf.writeInt16LE(rightInt16[i], offset + 2);
+  }
+  return buf;
+}
+
+function parseWav16(buf) {
+  if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") {
     throw new Error("Invalid WAV header");
   }
-  const channels = buf.readUInt16LE(22);
-  const sampleRate = buf.readUInt32LE(24);
-  const bitsPerSample = buf.readUInt16LE(34);
-  if (channels !== 1 || bitsPerSample !== 16) {
-    throw new Error(`Expected 16-bit mono WAV, got ${channels}ch ${bitsPerSample}-bit`);
-  }
+  let channels = 0;
+  let sampleRate = 0;
+  let bitsPerSample = 0;
+  let dataStart = -1;
+  let dataSize = 0;
   let offset = 12;
   while (offset + 8 <= buf.length) {
     const chunkId = buf.toString("ascii", offset, offset + 4);
     const chunkSize = buf.readUInt32LE(offset + 4);
-    if (chunkId === "data") {
-      const sampleCount = Math.floor(chunkSize / 2);
-      const samples = new Float32Array(sampleCount);
-      for (let i = 0; i < sampleCount; i++) {
-        samples[i] = buf.readInt16LE(offset + 8 + i * 2) / 32768;
-      }
-      return { sampleRate, samples };
+    if (chunkId === "fmt " && chunkSize >= 16) {
+      channels = buf.readUInt16LE(offset + 10);
+      sampleRate = buf.readUInt32LE(offset + 12);
+      bitsPerSample = buf.readUInt16LE(offset + 22);
+    } else if (chunkId === "data") {
+      dataStart = offset + 8;
+      dataSize = chunkSize;
+      break;
     }
     offset += 8 + chunkSize + (chunkSize % 2);
   }
-  throw new Error("Missing WAV data chunk");
+  if ((channels !== 1 && channels !== 2) || bitsPerSample !== 16) {
+    throw new Error(`Expected 16-bit mono/stereo WAV, got ${channels}ch ${bitsPerSample}-bit`);
+  }
+  if (dataStart < 0 || dataStart + dataSize > buf.length) {
+    throw new Error("Missing or truncated WAV data chunk");
+  }
+  const frameCount = Math.floor(dataSize / (2 * channels));
+  const left = new Float32Array(frameCount);
+  const right = channels === 2 ? new Float32Array(frameCount) : null;
+  for (let i = 0; i < frameCount; i++) {
+    const frameOffset = dataStart + i * 2 * channels;
+    left[i] = buf.readInt16LE(frameOffset) / 32768;
+    if (right) right[i] = buf.readInt16LE(frameOffset + 2) / 32768;
+  }
+  return { channels, sampleRate, bitsPerSample, frameCount, left, right };
+}
+
+function parseWav16Mono(buf) {
+  const parsed = parseWav16(buf);
+  if (parsed.channels !== 1) {
+    throw new Error(`Expected 16-bit mono WAV, got ${parsed.channels}ch ${parsed.bitsPerSample}-bit`);
+  }
+  return { sampleRate: parsed.sampleRate, samples: parsed.left };
 }
 
 function resolveFfmpegBin() {
@@ -334,12 +461,429 @@ function writeLicense() {
     "License: CC0-1.0 (Public Domain Dedication)",
     "Origin: Deterministically synthesized in-repo via scripts/build-audio-pack.mjs",
     "        (zero third-party runtime CDN requests; 100% offline local static assets).",
-    "Format:",
+    "Fast-Boot Pack (manifest.json v2.0):",
     "  - 14 Piano zones (Gb2, C3..C6): mono 44.1 kHz, 96 kbps CBR MP3",
     "  - 4 Vocal excitation zones (E2, C3, C4, C5): 16-bit mono 22.05 kHz PCM WAV",
     "",
+    "Studio Sample Bank & Concert-Hall Impulse Response (studio-bank.json v1.0):",
+    "  - License: CC0-1.0 (Public Domain Dedication)",
+    "  - 26 Instrument zones across choir, strings, brass, woodwinds, piano, organ,",
+    "    and percussion under web/public/audio/studio/*.wav (16-bit mono 22.05 kHz PCM WAV)",
+    "  - 1 Stereo Concert-Hall IR: web/public/audio/studio/ir-concert-hall.wav",
+    "    (16-bit stereo 22.05 kHz PCM WAV, 1.1s deterministic early reflections + tail)",
+    "",
   ].join("\n");
   fs.writeFileSync(LICENSE_PATH, content, "utf8");
+}
+
+function normalizeToInt16(pcm, targetPeak) {
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const abs = Math.abs(pcm[i]);
+    if (abs > peak) peak = abs;
+  }
+  const scale = peak > 0 ? targetPeak / peak : 1;
+  const out = new Int16Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) {
+    out[i] = Math.round(Math.max(-1, Math.min(1, pcm[i] * scale)) * 32767);
+  }
+  return out;
+}
+
+function gaussian(x, center, width) {
+  const d = (x - center) / width;
+  return Math.exp(-0.5 * d * d);
+}
+
+function studioHarmonicWeight(family, h, f0, maxHarmonic) {
+  const freq = h * f0;
+  const rolloff = 0.5 * (1 + Math.cos((Math.PI * h) / (maxHarmonic + 1)));
+  if (family === "choir") {
+    const f1 = 1.0 * gaussian(freq, 560, 180);
+    const f2 = 0.72 * gaussian(freq, 1180, 320);
+    const f3 = 0.35 * gaussian(freq, 2550, 550);
+    return (0.18 + f1 + f2 + f3) * Math.pow(h, -1.05) * rolloff;
+  }
+  if (family === "strings") {
+    const body = 1.0 + 0.55 * gaussian(freq, 260, 110) + 0.4 * gaussian(freq, 540, 190);
+    return body * Math.pow(h, -0.95) * rolloff;
+  }
+  if (family === "brass") {
+    const bloom = 0.45 + 0.95 * gaussian(h, 3.6, 2.2);
+    const hfRolloff = freq > 2600 ? Math.exp(-(freq - 2600) / 1400) : 1.0;
+    return bloom * Math.pow(h, -0.85) * hfRolloff * rolloff;
+  }
+  if (family === "woodwinds") {
+    return (h % 2 === 1 ? Math.pow(h, -1.12) : 0.26 * Math.pow(h, -1.55)) * rolloff;
+  }
+  // organ drawbars: 8', 4', 2-2/3', 2', 1-1/3', 1'
+  const drawbars = { 1: 1.0, 2: 0.72, 3: 0.5, 4: 0.46, 6: 0.25, 8: 0.22 };
+  return (drawbars[h] || 0) * rolloff;
+}
+
+function synthesizeSustainedStudioZone(family, midi) {
+  const numSamples = Math.round(STUDIO_SAMPLE_RATE * STUDIO_LOOP_DURATION_SEC);
+  const f0 = midiToFreq(midi);
+  const k0 = Math.max(1, Math.round((f0 * numSamples) / STUDIO_SAMPLE_RATE));
+  const maxHarmonic = Math.min(28, Math.floor((numSamples * 0.42) / k0));
+  const pcm = new Float64Array(numSamples);
+
+  const weights = new Float64Array(maxHarmonic + 1);
+  for (let h = 1; h <= maxHarmonic; h++) {
+    weights[h] = studioHarmonicWeight(family, h, f0, maxHarmonic);
+  }
+
+  for (let i = 0; i < numSamples; i++) {
+    const phaseBase = (2 * Math.PI * k0 * (i + 0.5)) / numSamples;
+    let sum = 0;
+    for (let h = 1; h <= maxHarmonic; h++) {
+      if (weights[h] > 0) sum += weights[h] * Math.cos(h * phaseBase);
+    }
+    pcm[i] = sum;
+  }
+  return normalizeToInt16(pcm, 0.78);
+}
+
+function synthesizeStudioPianoZone(midi) {
+  const numSamples = Math.round(STUDIO_SAMPLE_RATE * STUDIO_ONESHOT_DURATION_SEC);
+  const f0 = midiToFreq(midi);
+  const reg = Math.max(0, Math.min(1, (midi - 36) / 36));
+  const B = 0.00012 + 0.00045 * Math.pow(reg, 1.5);
+  const maxPartials = Math.min(16, Math.floor((STUDIO_SAMPLE_RATE * 0.43) / f0));
+  const rng = createRng(0x5049414e ^ (midi * 2654435761));
+  const pcm = new Float64Array(numSamples);
+  let lp = 0;
+  let feltLp = 0;
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / STUDIO_SAMPLE_RATE;
+    const attack = t < 0.003 ? t / 0.003 : 1.0;
+    const rem = STUDIO_ONESHOT_DURATION_SEC - t;
+    const tail = rem < 0.06 ? Math.max(0, rem / 0.06) : 1.0;
+    let sum = 0;
+    for (let n = 1; n <= maxPartials; n++) {
+      const fn = n * f0 * Math.sqrt(1 + B * n * n);
+      if (fn >= STUDIO_SAMPLE_RATE * 0.45) break;
+      const amp = Math.pow(n, -1.18 + 0.18 * reg);
+      const env = 0.45 * Math.exp(-(6.2 + 1.8 * n) * t) + 0.55 * Math.exp(-(1.9 + 0.5 * n) * t);
+      sum += amp * env * (0.66 * Math.sin(2 * Math.PI * fn * t) + 0.34 * Math.sin(2 * Math.PI * fn * 1.0004 * t + 0.3));
+    }
+    feltLp += 0.35 * ((rng() * 2 - 1) - feltLp);
+    const raw = (sum * 0.42 + feltLp * Math.exp(-t / 0.004) * 0.24) * attack * tail;
+    lp += 0.72 * (raw - lp);
+    pcm[i] = lp;
+  }
+  return normalizeToInt16(pcm, 0.84);
+}
+
+function synthesizeStudioPercussionZone(midi) {
+  const numSamples = Math.round(STUDIO_SAMPLE_RATE * STUDIO_ONESHOT_DURATION_SEC);
+  const f0 = midiToFreq(midi);
+  const modes = [
+    { ratio: 1.0, amp: 1.0, decay: 3.4 },
+    { ratio: 1.5, amp: 0.62, decay: 5.8 },
+    { ratio: 1.98, amp: 0.36, decay: 8.5 },
+    { ratio: 2.44, amp: 0.2, decay: 12.0 },
+  ];
+  const rng = createRng(0x50455243 ^ (midi * 2654435761));
+  const pcm = new Float64Array(numSamples);
+  let strikeLp = 0;
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / STUDIO_SAMPLE_RATE;
+    const attack = t < 0.0018 ? t / 0.0018 : 1.0;
+    const rem = STUDIO_ONESHOT_DURATION_SEC - t;
+    const tail = rem < 0.06 ? Math.max(0, rem / 0.06) : 1.0;
+    let modal = 0;
+    for (const m of modes) {
+      const fm = f0 * m.ratio;
+      if (fm >= STUDIO_SAMPLE_RATE * 0.45) continue;
+      modal += m.amp * Math.exp(-m.decay * t) * Math.sin(2 * Math.PI * fm * t);
+    }
+    strikeLp += 0.28 * ((rng() * 2 - 1) - strikeLp);
+    const strike = strikeLp * Math.exp(-t / 0.008) * 0.55;
+    pcm[i] = (modal * 0.72 + strike) * attack * tail;
+  }
+  return normalizeToInt16(pcm, 0.84);
+}
+
+function synthesizeConcertHallIrStereo() {
+  const frames = Math.round(STUDIO_SAMPLE_RATE * STUDIO_IR_DURATION_SEC);
+  const left = new Float64Array(frames);
+  const right = new Float64Array(frames);
+  const rng = createRng(0x4a495749);
+  const earlyTapsMs = [12, 19, 27, 34, 43, 52, 61, 71, 82];
+
+  for (let idx = 0; idx < earlyTapsMs.length; idx++) {
+    const lIdx = Math.min(frames - 1, Math.round((earlyTapsMs[idx] / 1000) * STUDIO_SAMPLE_RATE));
+    const rOffsetMs = earlyTapsMs[idx] + (idx % 2 === 0 ? 3.5 : -2.5);
+    const rIdx = Math.min(frames - 1, Math.round((rOffsetMs / 1000) * STUDIO_SAMPLE_RATE));
+    const gain = 0.65 * Math.pow(0.79, idx);
+    left[lIdx] += gain * (idx % 2 === 0 ? 1 : -0.88);
+    right[rIdx] += gain * (idx % 2 === 0 ? -0.84 : 1);
+  }
+
+  let lpL = 0;
+  let lpR = 0;
+  const rt60Decay = 6.9078 / STUDIO_IR_DURATION_SEC;
+  const fadeFrames = Math.round(0.06 * STUDIO_SAMPLE_RATE);
+
+  for (let i = 0; i < frames; i++) {
+    const t = i / STUDIO_SAMPLE_RATE;
+    const progress = t / STUDIO_IR_DURATION_SEC;
+    const env = Math.exp(-rt60Decay * t) * Math.min(1, t / 0.02);
+    const alpha = Math.max(0.08, 0.42 * (1 - 0.72 * progress));
+    lpL += alpha * ((rng() * 2 - 1) - lpL);
+    lpR += alpha * ((rng() * 2 - 1) - lpR);
+    const fade = i >= frames - fadeFrames ? Math.max(0, (frames - 1 - i) / fadeFrames) : 1.0;
+    left[i] = (left[i] + lpL * env * 0.55) * fade;
+    right[i] = (right[i] + lpR * env * 0.55) * fade;
+  }
+
+  let peak = 0;
+  for (let i = 0; i < frames; i++) {
+    peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]));
+  }
+  const scale = peak > 0 ? 0.82 / peak : 1;
+  const leftInt16 = new Int16Array(frames);
+  const rightInt16 = new Int16Array(frames);
+  for (let i = 0; i < frames; i++) {
+    leftInt16[i] = Math.round(Math.max(-1, Math.min(1, left[i] * scale)) * 32767);
+    rightInt16[i] = Math.round(Math.max(-1, Math.min(1, right[i] * scale)) * 32767);
+  }
+  return { leftInt16, rightInt16 };
+}
+
+function isSafeRelativeAssetPath(relPath) {
+  if (typeof relPath !== "string" || relPath.length === 0) return false;
+  if (relPath.startsWith("/") || relPath.startsWith("//")) return false;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(relPath)) return false;
+  if (relPath.includes("\\") || relPath.includes("?") || relPath.includes("#")) return false;
+  return !relPath.split("/").includes("..");
+}
+
+function assertValidStudioUrl(entry, label) {
+  if (!isSafeRelativeAssetPath(entry.file)) {
+    throw new Error(`${label} has unsafe file path: ${String(entry.file)}`);
+  }
+  if (typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(entry.sha256)) {
+    throw new Error(`${label} has invalid sha256 digest`);
+  }
+  const expectedUrl = `${entry.file}?v=${entry.sha256}`;
+  if (entry.url !== expectedUrl) {
+    throw new Error(`${label} url mismatch: expected ${expectedUrl}, got ${String(entry.url)}`);
+  }
+}
+
+function synthesizeStudioZoneEntry(family, spec, zone) {
+  const relFile = `studio/${family}-${zone.zoneId}-${zone.slug}.wav`;
+  const outPath = path.join(AUDIO_DIR, relFile);
+  let int16;
+  if (spec.loop) {
+    int16 = synthesizeSustainedStudioZone(family, zone.zoneId);
+  } else if (family === "piano") {
+    int16 = synthesizeStudioPianoZone(zone.zoneId);
+  } else {
+    int16 = synthesizeStudioPercussionZone(zone.zoneId);
+  }
+
+  const wavBuf = encodeWav16(int16, STUDIO_SAMPLE_RATE);
+  fs.writeFileSync(outPath, wavBuf);
+  const { bytes, sha256 } = sha256File(outPath);
+  const entry = {
+    zoneId: zone.zoneId,
+    note: zone.note,
+    file: relFile,
+    url: `${relFile}?v=${sha256}`,
+    bytes,
+    sha256,
+    sampleRate: STUDIO_SAMPLE_RATE,
+    loop: spec.loop,
+  };
+  if (!spec.loop) return entry;
+
+  const { samples } = parseWav16Mono(wavBuf);
+  const loopDelta = Math.abs(samples[0] - samples[samples.length - 1]);
+  if (loopDelta >= MAX_LOOP_DISCONTINUITY) {
+    throw new Error(`Studio WAV ${relFile} loop discontinuity ${loopDelta} >= ${MAX_LOOP_DISCONTINUITY}`);
+  }
+  return {
+    ...entry,
+    loopStartSample: 0,
+    loopEndSample: samples.length,
+    loopDelta: Number(loopDelta.toFixed(6)),
+  };
+}
+
+function buildStudioBank() {
+  fs.mkdirSync(STUDIO_DIR, { recursive: true });
+  const families = {};
+  let totalBytes = 0;
+  let zoneCount = 0;
+
+  for (const family of STUDIO_ALL_FAMILIES) {
+    const spec = STUDIO_FAMILY_SPECS[family];
+    const entries = spec.zones.map((zone) => synthesizeStudioZoneEntry(family, spec, zone));
+    entries.sort((a, b) => a.zoneId - b.zoneId);
+    for (const entry of entries) totalBytes += entry.bytes;
+    zoneCount += entries.length;
+    families[family] = entries;
+  }
+
+  const irOutPath = path.join(AUDIO_DIR, STUDIO_IR_FILE);
+  const { leftInt16, rightInt16 } = synthesizeConcertHallIrStereo();
+  fs.writeFileSync(irOutPath, encodeWav16Stereo(leftInt16, rightInt16, STUDIO_SAMPLE_RATE));
+  const irStats = sha256File(irOutPath);
+  totalBytes += irStats.bytes;
+
+  const manifest = {
+    schemaVersion: "1.0",
+    license: "CC0-1.0",
+    totalBytes,
+    maxBudgetBytes: STUDIO_MAX_BUDGET_BYTES,
+    encoding: {
+      format: "wav",
+      sampleRate: STUDIO_SAMPLE_RATE,
+      bitDepth: 16,
+      maxLoopDiscontinuity: MAX_LOOP_DISCONTINUITY,
+    },
+    impulseResponse: {
+      id: STUDIO_IR_ID,
+      file: STUDIO_IR_FILE,
+      url: `${STUDIO_IR_FILE}?v=${irStats.sha256}`,
+      channels: 2,
+      sampleRate: STUDIO_SAMPLE_RATE,
+      bitDepth: 16,
+      durationSec: STUDIO_IR_DURATION_SEC,
+      bytes: irStats.bytes,
+      sha256: irStats.sha256,
+    },
+    families,
+  };
+
+  if (totalBytes > STUDIO_MAX_BUDGET_BYTES) {
+    throw new Error(`Studio bank ${totalBytes} B exceeds ${STUDIO_MAX_BUDGET_BYTES} B`);
+  }
+  fs.writeFileSync(STUDIO_MANIFEST_PATH, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  console.log(
+    `Built studio sample bank (${zoneCount} mono zone WAVs + 1 stereo IR) in ${path.relative(REPO_ROOT, STUDIO_DIR)}: total=${totalBytes} B (<= ${STUDIO_MAX_BUDGET_BYTES} B).`
+  );
+}
+
+function signalStats(samples) {
+  let peak = 0;
+  let sumSq = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i];
+    const abs = Math.abs(v);
+    if (abs > peak) peak = abs;
+    sumSq += v * v;
+  }
+  return { peak, rms: samples.length > 0 ? Math.sqrt(sumSq / samples.length) : 0 };
+}
+
+function verifyStudioImpulseResponse(ir) {
+  if (!ir || ir.id !== STUDIO_IR_ID || ir.channels !== 2 || ir.sampleRate !== STUDIO_SAMPLE_RATE) {
+    throw new Error("Invalid impulseResponse metadata in studio-bank.json");
+  }
+  assertValidStudioUrl(ir, "impulseResponse");
+  const irPath = path.join(AUDIO_DIR, ir.file);
+  if (!fs.existsSync(irPath)) throw new Error(`Missing stereo IR asset: ${irPath}`);
+  const actual = sha256File(irPath);
+  if (actual.bytes !== ir.bytes || actual.sha256 !== ir.sha256) {
+    throw new Error("Checksum/size mismatch for studio impulseResponse");
+  }
+  const parsed = parseWav16(fs.readFileSync(irPath));
+  if (parsed.channels !== 2 || parsed.sampleRate !== STUDIO_SAMPLE_RATE || parsed.frameCount < 2) {
+    throw new Error("Invalid stereo IR WAV encoding");
+  }
+  const leftStats = signalStats(parsed.left);
+  const rightStats = signalStats(parsed.right);
+  if (leftStats.rms <= 0 || rightStats.rms <= 0 || Math.max(leftStats.peak, rightStats.peak) > 0.9) {
+    throw new Error("Stereo IR failed RMS or peak headroom invariant");
+  }
+  return actual.bytes;
+}
+
+function verifyStudioZone(family, spec, expected, entry) {
+  const expectedFile = `studio/${family}-${expected.zoneId}-${expected.slug}.wav`;
+  if (!entry || entry.file !== expectedFile || entry.note !== expected.note || entry.loop !== spec.loop) {
+    throw new Error(`Missing or mismatched studio zone ${family}/${expected.zoneId}`);
+  }
+  assertValidStudioUrl(entry, `studio zone ${family}/${expected.zoneId}`);
+  const filePath = path.join(AUDIO_DIR, entry.file);
+  if (!fs.existsSync(filePath)) throw new Error(`Missing studio WAV asset: ${filePath}`);
+  const actual = sha256File(filePath);
+  if (actual.bytes <= 0 || actual.bytes !== entry.bytes || actual.sha256 !== entry.sha256) {
+    throw new Error(`Checksum/size mismatch for ${entry.file}`);
+  }
+  const { sampleRate, samples } = parseWav16Mono(fs.readFileSync(filePath));
+  if (sampleRate !== STUDIO_SAMPLE_RATE || samples.length < 2) {
+    throw new Error(`Invalid WAV format in ${entry.file}`);
+  }
+  if (signalStats(samples).peak <= 0.05) {
+    throw new Error(`Studio WAV ${entry.file} appears silent`);
+  }
+  if (!spec.loop) return actual.bytes;
+  const loopStart = entry.loopStartSample ?? 0;
+  const loopEnd = entry.loopEndSample ?? samples.length;
+  const endIdx = loopEnd === samples.length ? samples.length - 1 : loopEnd;
+  const delta = Math.abs(samples[loopStart] - samples[endIdx]);
+  if (delta >= MAX_LOOP_DISCONTINUITY) {
+    throw new Error(`Studio WAV ${entry.file} failed loop continuity: ${delta} >= ${MAX_LOOP_DISCONTINUITY}`);
+  }
+  return actual.bytes;
+}
+
+function verifyStudioBank(licenseText) {
+  if (!licenseText.includes("Studio Sample Bank")) {
+    throw new Error("LICENSE.txt must document Studio Sample Bank CC0-1.0 licensing.");
+  }
+  if (!fs.existsSync(STUDIO_MANIFEST_PATH)) {
+    throw new Error(`Missing studio-bank.json at ${STUDIO_MANIFEST_PATH}`);
+  }
+  const manifest = JSON.parse(fs.readFileSync(STUDIO_MANIFEST_PATH, "utf8"));
+  if (manifest.schemaVersion !== "1.0" || manifest.license !== "CC0-1.0") {
+    throw new Error("studio-bank.json must declare schemaVersion 1.0 and license CC0-1.0");
+  }
+  if (!manifest.families || typeof manifest.families !== "object") {
+    throw new Error("studio-bank.json missing families object");
+  }
+  for (const req of STUDIO_REQUIRED_FAMILIES) {
+    if (!Array.isArray(manifest.families[req]) || manifest.families[req].length === 0) {
+      throw new Error(`studio-bank.json missing required family: ${req}`);
+    }
+  }
+
+  let totalBytes = verifyStudioImpulseResponse(manifest.impulseResponse);
+  let zoneCount = 0;
+  for (const family of STUDIO_ALL_FAMILIES) {
+    const spec = STUDIO_FAMILY_SPECS[family];
+    const entries = manifest.families[family];
+    if (!Array.isArray(entries) || entries.length !== spec.zones.length) {
+      throw new Error(`studio-bank.json family ${family} expected ${spec.zones.length} zones`);
+    }
+    for (let i = 1; i < entries.length; i++) {
+      if (entries[i].zoneId <= entries[i - 1].zoneId) {
+        throw new Error(`studio-bank.json family ${family} zones must be strictly ascending`);
+      }
+    }
+    for (const expected of spec.zones) {
+      const entry = entries.find((z) => z.zoneId === expected.zoneId);
+      totalBytes += verifyStudioZone(family, spec, expected, entry);
+      zoneCount += 1;
+    }
+  }
+
+  if (totalBytes !== manifest.totalBytes) {
+    throw new Error(`studio-bank.json totalBytes mismatch (actual=${totalBytes}, manifest=${manifest.totalBytes})`);
+  }
+  if (totalBytes > STUDIO_MAX_BUDGET_BYTES) {
+    throw new Error(`Studio bank ${totalBytes} B exceeds ${STUDIO_MAX_BUDGET_BYTES} B`);
+  }
+  console.log(
+    `Verified studio-bank.json v1.0 (${zoneCount} mono zone WAVs + 1 stereo IR), CC0-1.0, ?v=<sha256> URLs: total=${totalBytes} B (<= ${STUDIO_MAX_BUDGET_BYTES} B).`
+  );
 }
 
 function buildAudioPack(opts) {
@@ -457,6 +1001,7 @@ function buildAudioPack(opts) {
     console.log(
       `Built 18 audio assets (14 Piano MP3 + 4 Vocal WAV) in ${path.relative(REPO_ROOT, AUDIO_DIR)}: total=${totalBytes} B (<= ${MAX_BUDGET_BYTES} B), vocal=${vocalBytes} B (<= ${MAX_VOCAL_BUDGET_BYTES} B).`
     );
+    buildStudioBank();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -545,6 +1090,7 @@ function verifyAudioPack() {
   console.log(
     `Verified 18 audio assets (14 Piano MP3 + 4 Vocal WAV), SHA-256 manifest v2.0, LICENSE.txt, and < ${MAX_LOOP_DISCONTINUITY} loop continuity: total=${totalBytes} B (<= ${MAX_BUDGET_BYTES} B), vocal=${vocalBytes} B (<= ${MAX_VOCAL_BUDGET_BYTES} B).`
   );
+  verifyStudioBank(licenseText);
 }
 
 function main() {

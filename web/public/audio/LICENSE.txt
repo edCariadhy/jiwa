@@ -3,6 +3,13 @@ jiwa Local SATB + Piano Audio Pack License
 License: CC0-1.0 (Public Domain Dedication)
 Origin: Deterministically synthesized in-repo via scripts/build-audio-pack.mjs
         (zero third-party runtime CDN requests; 100% offline local static assets).
-Format:
+Fast-Boot Pack (manifest.json v2.0):
   - 14 Piano zones (Gb2, C3..C6): mono 44.1 kHz, 96 kbps CBR MP3
   - 4 Vocal excitation zones (E2, C3, C4, C5): 16-bit mono 22.05 kHz PCM WAV
+
+Studio Sample Bank & Concert-Hall Impulse Response (studio-bank.json v1.0):
+  - License: CC0-1.0 (Public Domain Dedication)
+  - 26 Instrument zones across choir, strings, brass, woodwinds, piano, organ,
+    and percussion under web/public/audio/studio/*.wav (16-bit mono 22.05 kHz PCM WAV)
+  - 1 Stereo Concert-Hall IR: web/public/audio/studio/ir-concert-hall.wav
+    (16-bit stereo 22.05 kHz PCM WAV, 1.1s deterministic early reflections + tail)
