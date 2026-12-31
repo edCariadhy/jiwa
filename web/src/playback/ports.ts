@@ -222,3 +222,32 @@ export interface PlaybackQualityPort {
   setQualityMode(mode: PlaybackQualityMode): void;
   onQualityModeChange(cb: (mode: PlaybackQualityMode) => void): () => void;
 }
+
+export interface OfflineStudioZonePcm {
+  readonly family: StudioBankFamily;
+  readonly zoneId: number;
+  readonly sampleRate: number;
+  readonly samples: Float32Array;
+  readonly loop: boolean;
+  readonly loopStartSample: number;
+  readonly loopEndSample: number;
+}
+
+export interface OfflineStudioZoneResolution {
+  readonly zone: OfflineStudioZonePcm;
+  readonly playbackRate: number;
+}
+
+export interface OfflineStereoIrPcm {
+  readonly sampleRate: number;
+  readonly left: Float32Array;
+  readonly right: Float32Array;
+}
+
+export interface OfflineStudioAssetResolverPort {
+  resolveZonePcm(
+    instrument: InstrumentKind | StudioBankFamily,
+    midiPitch: number
+  ): OfflineStudioZoneResolution | undefined;
+  getImpulseResponsePcm(): OfflineStereoIrPcm | null;
+}
