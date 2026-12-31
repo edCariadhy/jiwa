@@ -731,4 +731,54 @@ describe("EditorShell Integration (EUI-8)", () => {
 
     shell.dispose();
   });
+
+  it("Wave 2: mounts 4-zone Arrange shell, docks Timbre inside Right Inspector, and enforces Rehearse airgap with ac27 floating Timbre", async () => {
+    const root = document.createElement("div");
+    const { shell } = createShell({ initialPreset: "satb-choir" });
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    const main = root.querySelector("main.jiwa-main") as HTMLElement;
+    const app = root.querySelector(".jiwa-app") as HTMLElement;
+    expect(Array.from(main.children).map((el) => el.getAttribute("data-testid") ?? el.className)).toEqual([
+      "arrange-left-dock",
+      "jiwa-workspace",
+      "arrange-right-inspector",
+    ]);
+
+    const leftDock = root.querySelector('[data-testid="arrange-left-dock"]') as HTMLElement;
+    const inspector = root.querySelector('[data-testid="arrange-right-inspector"]') as HTMLElement;
+    const linterRail = root.querySelector(".jiwa-linter-rail") as HTMLElement;
+    const timbrePanel = root.querySelector('[data-testid="timbre-panel"]') as HTMLElement;
+
+    // Arrange default: left dock & inspector visible, Rules tab active, Timbre docked inside inspector
+    expect(leftDock.hidden).toBe(false);
+    expect(inspector.hidden).toBe(false);
+    expect(inspector.contains(timbrePanel)).toBe(true);
+    expect(timbrePanel.classList.contains("jiwa-timbre-panel--docked")).toBe(true);
+
+    // Header timbre-trigger switches inspector to Sound & Timbre in-flow
+    (root.querySelector('[data-testid="timbre-trigger"]') as HTMLButtonElement).click();
+    expect(inspector.querySelector('[data-testid="inspector-tab-sound"]')?.getAttribute("aria-selected")).toBe("true");
+    expect(timbrePanel.hidden).toBe(false);
+    expect(timbrePanel.classList.contains("jiwa-timbre-panel--docked")).toBe(true);
+
+    // Rehearse with Timbre still open (ac27): left dock empty, linter attached & empty, Timbre floats in .jiwa-app
+    shell.dispatch({ type: "SetPosture", posture: "rehearse" });
+    expect(leftDock.hidden).toBe(true);
+    expect(leftDock.children.length).toBe(0);
+    expect(inspector.hidden).toBe(true);
+    expect(inspector.contains(linterRail)).toBe(true);
+    expect(linterRail.hidden).toBe(true);
+    expect(linterRail.children.length).toBe(0);
+    expect(timbrePanel.parentElement).toBe(app);
+    expect(timbrePanel.classList.contains("jiwa-timbre-panel--docked")).toBe(false);
+    expect(timbrePanel.hidden).toBe(false);
+
+    // Closing Timbre in Rehearse hides it cleanly inside .jiwa-app
+    shell.dispatch({ type: "CloseTimbrePanel" });
+    expect(timbrePanel.hidden).toBe(true);
+
+    shell.dispose();
+  });
 });

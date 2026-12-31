@@ -37,6 +37,8 @@ import type {
 } from "../domain/ports";
 import { RequiresDirtyDiscardConfirmSpec } from "../domain/specifications";
 import { AgentBridgeModalView } from "./agentBridgeModalView";
+import { ArrangeLeftDockView } from "./arrangeLeftDockView";
+import { ArrangeRightInspectorView } from "./arrangeRightInspectorView";
 import { BarReviewOverlayView } from "./barReviewOverlayView";
 import { ChoralLinterRailView } from "./choralLinterRailView";
 import { ChromeHeaderView } from "./chromeHeaderView";
@@ -223,6 +225,8 @@ export class EditorShell {
   private tokenView!: import("./onCanvasTokenView").OnCanvasTokenView;
   private emptyView!: EmptyPresetView;
   private viewport!: SheetViewport;
+  private leftDock!: ArrangeLeftDockView;
+  private rightInspector!: ArrangeRightInspectorView;
   private linterRail!: ChoralLinterRailView;
   private microHud!: CursorMicroHudView;
   private dslStrip!: MiniDslStripView;
@@ -294,6 +298,7 @@ export class EditorShell {
     this.warningBanner = new ImportWarningBannerView(dispatch);
     this.tokenView = new OnCanvasTokenView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
     this.emptyView = new EmptyPresetView(dispatch, this.createHeroAuditionController());
+    this.leftDock = new ArrangeLeftDockView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
     this.linterRail = new ChoralLinterRailView({ dispatch });
     this.microHud = new CursorMicroHudView();
     this.dslStrip = new MiniDslStripView({ dispatch });
@@ -315,16 +320,24 @@ export class EditorShell {
     });
     this.ghostDiffBar = new GhostDiffBarView({ dispatch });
 
+    const app = document.createElement("div");
+    app.className = "jiwa-app";
+    this.rightInspector = new ArrangeRightInspectorView({
+      dispatch,
+      focusCanvas: () => this.ui.focusCanvas(),
+      linterRail: this.linterRail,
+      timbrePanel: this.timbrePanel,
+      floatingHost: app,
+    });
+
     const workspace = document.createElement("div");
     workspace.className = "jiwa-workspace";
     workspace.append(this.tokenView.root, this.emptyView.root, this.viewport.root);
 
     const main = document.createElement("main");
     main.className = "jiwa-main";
-    main.append(workspace, this.linterRail.root);
+    main.append(this.leftDock.root, workspace, this.rightInspector.root);
 
-    const app = document.createElement("div");
-    app.className = "jiwa-app";
     app.append(
       this.header.root,
       this.banner.root,
@@ -1131,11 +1144,11 @@ export class EditorShell {
     this.viewport.renderScoreHeader(snap);
     this.viewport.renderBarReviews(snap);
     this.emptyView.render(snap);
-    this.linterRail.render(snap);
+    this.leftDock.render(snap);
+    this.rightInspector.render(snap);
     this.microHud.render(snap);
     this.dslStrip.render(snap);
     this.rehearseDock.render(snap);
-    this.timbrePanel.render(snap);
     this.shareSheet.render(snap);
     this.palette.render(snap);
     this.shortcutModal.render(snap);

@@ -776,4 +776,56 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(agentBtn.hidden).toBe(true);
     expect(palette.root.textContent).not.toContain("Open BYO-Agent Bridge");
   });
+
+  it("Wave 2 (AC-10/M-10.1–M-10.5): groups File Menu, Command Palette, and Shortcut Modal while keeping header & token bar intact", () => {
+    const dispatch = vi.fn();
+    const header = new ChromeHeaderView({ dispatch, focusCanvas: vi.fn() });
+    const palette = new CommandPaletteView(dispatch);
+    const shortcuts = new ShortcutModalView(dispatch);
+    const tokenView = new OnCanvasTokenView({ dispatch, focusCanvas: vi.fn() });
+
+    // M-10.1: exact 6 header control groups
+    expect(header.root.querySelectorAll(".jiwa-header-control")).toHaveLength(6);
+
+    // M-10.2: 4 non-button section labels in File Menu
+    const fileLabels = Array.from(header.root.querySelectorAll(".jiwa-dropdown-menu .jiwa-dropdown-section-label"));
+    expect(fileLabels.map((el) => el.textContent)).toEqual([
+      "New Score",
+      "Open & Import",
+      "Export",
+      "View & History",
+    ]);
+    expect(fileLabels.every((el) => el.tagName !== "BUTTON" && el.getAttribute("role") === "presentation")).toBe(true);
+
+    // M-10.3: Command Palette renders 6 categories, hides empty headings on query, and Enter clicks first button
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: makeScore(), history: HIST, diagnostics: [] });
+    palette.render(session.snapshot());
+    palette.focus();
+    expect(palette.root.querySelectorAll(".jiwa-palette-group-heading").length).toBe(6);
+
+    const input = palette.root.querySelector("input") as HTMLInputElement;
+    input.value = "fermata";
+    input.dispatchEvent(new Event("input"));
+    const headings = Array.from(palette.root.querySelectorAll(".jiwa-palette-group-heading")).map((h) => h.textContent);
+    expect(headings).toEqual(["Expression & Rhythm"]);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(dispatch).toHaveBeenCalledWith({ type: "ToggleFermata" });
+
+    // M-10.4: Shortcut modal groups all 25 rows under 4 headings
+    const sections = Array.from(shortcuts.root.querySelectorAll("section.jiwa-shortcut-section"));
+    expect(sections).toHaveLength(4);
+    expect(sections.map((s) => s.querySelector(".jiwa-shortcut-section-title")?.textContent)).toEqual([
+      "Notes & Rhythm",
+      "Voices, Chords & Voicing",
+      "Expression, Lyrics & Bars",
+      "Navigation, Rehearse & Transport",
+    ]);
+    const totalRows = sections.reduce((sum, s) => sum + s.querySelectorAll("code").length, 0);
+    expect(totalRows).toBe(25);
+
+    // M-10.5: token bar untouched at 6 buttons and 3 selects
+    expect(tokenView.root.querySelectorAll("button.jiwa-token-chip")).toHaveLength(6);
+    expect(tokenView.root.querySelectorAll("select.jiwa-token-chip")).toHaveLength(3);
+  });
 });
