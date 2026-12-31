@@ -61,36 +61,63 @@ export class ChromeHeaderView {
     this.fileMenu = document.createElement("div");
     this.fileMenu.className = "jiwa-dropdown-menu";
     this.fileMenu.hidden = true;
-    const menuItems: readonly [string, EditorAction][] = [
-      ["New: SATB Choir", { type: "SelectPreset", preset: "satb-choir" }],
-      ["New: SSAATTBB Divisi (8-Part)", { type: "SelectPreset", preset: "ssaattbb-choir" }],
-      ["New: SATB + Piano", { type: "SelectPreset", preset: "satb-piano" }],
-      ["New: Single Melody", { type: "SelectPreset", preset: "single-melody" }],
-      ["New: String Quartet", { type: "SelectPreset", preset: "string-quartet" }],
-      ["New: Clarinet + Piano", { type: "SelectPreset", preset: "clarinet-piano" }],
-      ["Load Demo: Abide With Me", { type: "LoadDemoRequested" }],
-      ["Open .jiwa.json…", { type: "OpenJsonRequested" }],
-      ["Save .jiwa.json", { type: "SaveJsonRequested" }],
-      ["Import .musicxml / .mxl…", { type: "ImportMusicXmlRequested" }],
-      ["Export .musicxml", { type: "ExportMusicXmlRequested" }],
-      ["Print / Paginated View", { type: "SetLayoutMode", layoutMode: "paginated" }],
-      ["Continuous Flow View", { type: "SetLayoutMode", layoutMode: "continuous" }],
-      ["Undo (Cmd+Z)", { type: "Undo" }],
-      ["Redo (Cmd+Shift+Z)", { type: "Redo" }],
+    const fileMenuSections: readonly { readonly label: string; readonly items: readonly [string, EditorAction][] }[] = [
+      {
+        label: "New Score",
+        items: [
+          ["New: SATB Choir", { type: "SelectPreset", preset: "satb-choir" }],
+          ["New: SSAATTBB Divisi (8-Part)", { type: "SelectPreset", preset: "ssaattbb-choir" }],
+          ["New: SATB + Piano", { type: "SelectPreset", preset: "satb-piano" }],
+          ["New: Single Melody", { type: "SelectPreset", preset: "single-melody" }],
+          ["New: String Quartet", { type: "SelectPreset", preset: "string-quartet" }],
+          ["New: Clarinet + Piano", { type: "SelectPreset", preset: "clarinet-piano" }],
+        ],
+      },
+      {
+        label: "Open & Import",
+        items: [
+          ["Load Demo: Abide With Me", { type: "LoadDemoRequested" }],
+          ["Open .jiwa.json…", { type: "OpenJsonRequested" }],
+          ["Import .musicxml / .mxl…", { type: "ImportMusicXmlRequested" }],
+        ],
+      },
+      {
+        label: "Export",
+        items: [
+          ["Save .jiwa.json", { type: "SaveJsonRequested" }],
+          ["Export .musicxml", { type: "ExportMusicXmlRequested" }],
+        ],
+      },
+      {
+        label: "View & History",
+        items: [
+          ["Print / Paginated View", { type: "SetLayoutMode", layoutMode: "paginated" }],
+          ["Continuous Flow View", { type: "SetLayoutMode", layoutMode: "continuous" }],
+          ["Undo (Cmd+Z)", { type: "Undo" }],
+          ["Redo (Cmd+Shift+Z)", { type: "Redo" }],
+        ],
+      },
     ];
-    for (const [label, act] of menuItems) {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.textContent = label;
-      if (act.type === "SaveJsonRequested") item.dataset.testid = "save-btn";
-      if (act.type === "OpenJsonRequested") item.dataset.testid = "open-btn";
-      if (act.type === "ImportMusicXmlRequested") item.dataset.testid = "import-musicxml-btn";
-      item.addEventListener("click", () => {
-        this.fileMenu.hidden = true;
-        this.cb.dispatch(act);
-        this.cb.focusCanvas();
-      });
-      this.fileMenu.appendChild(item);
+    for (const section of fileMenuSections) {
+      const heading = document.createElement("div");
+      heading.className = "jiwa-dropdown-section-label";
+      heading.setAttribute("role", "presentation");
+      heading.textContent = section.label;
+      this.fileMenu.appendChild(heading);
+      for (const [label, act] of section.items) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.textContent = label;
+        if (act.type === "SaveJsonRequested") item.dataset.testid = "save-btn";
+        if (act.type === "OpenJsonRequested") item.dataset.testid = "open-btn";
+        if (act.type === "ImportMusicXmlRequested") item.dataset.testid = "import-musicxml-btn";
+        item.addEventListener("click", () => {
+          this.fileMenu.hidden = true;
+          this.cb.dispatch(act);
+          this.cb.focusCanvas();
+        });
+        this.fileMenu.appendChild(item);
+      }
     }
     fileGroup.append(this.fileBtn, this.dirtyDot, this.fileMenu);
 
