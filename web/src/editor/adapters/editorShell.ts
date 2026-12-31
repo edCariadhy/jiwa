@@ -317,6 +317,7 @@ export class EditorShell {
       dispatch,
       onByokSend: (config) => dispatch({ type: "RequestByokCompose", config }),
       onCopyError: (copyableText) => this.copyTextSafely(copyableText, "Validation error copied."),
+      onCopyText: (text, label) => this.copyTextSafely(text, `${label} copied.`),
     });
     this.ghostDiffBar = new GhostDiffBarView({ dispatch });
 
@@ -801,8 +802,7 @@ export class EditorShell {
           else if (eff.scope === "AgentModal") this.agentModal.focus();
           break;
         case "CopyAgentPrompt":
-          this.agentModal.showCopyOutcome(true, eff.packet.text);
-          void this.copyPromptWithFallback(eff.packet.text);
+          this.copyTextSafely(eff.packet.text, "Prompt copied.");
           break;
         case "ValidateAgentReply": {
           if (!this.deps.agentBridge) {
@@ -948,19 +948,6 @@ export class EditorShell {
     if (this.byokAbort) {
       this.byokAbort.abort();
       this.byokAbort = null;
-    }
-  }
-
-  private async copyPromptWithFallback(text: string): Promise<void> {
-    try {
-      const ok = await Promise.resolve(this.deps.files.copyToClipboard(text));
-      if (this.disposed) return;
-      this.agentModal.showCopyOutcome(ok, text);
-      this.header.announce(ok ? "Prompt copied." : "Clipboard unavailable; copy manually.", "polite");
-    } catch {
-      if (this.disposed) return;
-      this.agentModal.showCopyOutcome(false, text);
-      this.header.announce("Clipboard unavailable; copy manually.", "polite");
     }
   }
 

@@ -11,7 +11,7 @@ import type {
 } from "../../../contracts";
 import { EditorSessionFactory } from "../../domain/editorSession";
 import { OverlayProjector } from "../../domain/overlayProjector";
-import { AgentBridgeModalView, ByokKeyVault } from "../agentBridgeModalView";
+import { AgentBridgeModalView, BYOK_PROVIDER_PRESETS, ByokKeyVault, McpOnboardingGuide } from "../agentBridgeModalView";
 import { BarReviewOverlayView } from "../barReviewOverlayView";
 import { BrowserAgentBridgeAdapter } from "../browserAgentBridgeAdapter";
 import { BrowserBarReviewStore } from "../browserBarReviewStore";
@@ -308,10 +308,24 @@ describe("BYO-Agent UI Adapters (UI6)", () => {
     if (!aborted.ok) expect(aborted.error.code).toBe("ErrByokAborted");
   });
 
-  it("ByokKeyVault defaults to memory and clearKey wipes memory and opted-in storage", () => {
+  it("ByokKeyVault defaults to Gemini/memory, applies presets preserving key, and clearKey wipes all storage", () => {
     const vault = new ByokKeyVault();
-    expect(vault.readConfig().storageMode).toBe("memory");
-    vault.updateConfig({ apiKey: "mem-key-1234", endpointUrl: "https://provider.example", model: "m" });
+    const initial = vault.readConfig();
+    expect(initial.storageMode).toBe("memory");
+    expect(initial.protocol).toBe("gemini");
+    expect(initial.endpointUrl).toBe(BYOK_PROVIDER_PRESETS.gemini.endpointUrl);
+    expect(initial.model).toBe("gemini-2.5-flash");
+    expect(vault.resolvePresetId()).toBe("gemini");
+
+    vault.updateConfig({ apiKey: "mem-key-1234" });
+    vault.applyPreset("openai");
+    expect(vault.readConfig().protocol).toBe("openai-compatible");
+    expect(vault.readConfig().model).toBe("gpt-4o-mini");
+    expect(vault.readConfig().apiKey).toBe("mem-key-1234");
+    expect(vault.resolvePresetId()).toBe("openai");
+
+    vault.updateConfig({ endpointUrl: "https://provider.example", model: "m" });
+    expect(vault.resolvePresetId()).toBe("custom");
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
     expect(JSON.stringify(vault.toSanitizedSummary())).not.toContain("mem-key-1234");
@@ -349,33 +363,228 @@ describe("BYO-Agent UI Adapters (UI6)", () => {
     expect(bridge.compileProposedPlayback(score).ok).toBe(true);
   });
 
-  it("AgentBridgeModalView updates preview on clipboard failure, preserves draft, and exposes Copy Error", () => {
+  it("AgentBridgeModalView renders 2-tab Studio with zero legacy copy-paste UI, starter chips, and Copy Error", () => {
+    const dispatch = vi.fn();
+    const onByokSend = vi.fn();
     const onCopyError = vi.fn();
-    const modal = new AgentBridgeModalView({ dispatch: vi.fn(), onByokSend: vi.fn(), onCopyError });
+    const onCopyText = vi.fn();
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    const modal = new AgentBridgeModalView({ dispatch, onByokSend, onCopyError, onCopyText });
     document.body.appendChild(modal.root);
+
+    // Zero legacy copy-paste controls
+    for (const legacyId of ["agent-copy-prompt-btn", "agent-prompt-preview", "agent-reply-input", "agent-apply-btn"]) {
+      expect(modal.root.querySelector(`[data-testid="${legacyId}"]`)).toBeNull();
+    }
 
     const session = EditorSessionFactory.createBooting();
     session.applyAction({ type: "BootSucceeded", score: makeScore(), history: HIST, diagnostics: [] });
     session.applyAction({ type: "OpenAgentBridge" });
-    session.applyAction({ type: "UpdateAgentReplyDraft", draft: "{broken" });
     session.applyAction({ type: "SubmitAgentReply", rawText: "{broken" });
     modal.render(session.snapshot());
 
-    const reply = modal.root.querySelector('[data-testid="agent-reply-input"]') as HTMLTextAreaElement;
-    expect(reply.value).toBe("{broken");
+    expect(modal.root.hidden).toBe(false);
+    expect(modal.root.getAttribute("aria-label")).toBe("Agent Studio");
+    expect((modal.root.querySelector('[data-testid="agent-tab-byok"]') as HTMLElement).getAttribute("aria-selected")).toBe("true");
+    expect((modal.root.querySelector('[data-testid="agent-tab-mcp"]') as HTMLElement).getAttribute("aria-selected")).toBe("false");
+    expect((modal.root.querySelector('[data-testid="agent-panel-byok"]') as HTMLElement).hidden).toBe(false);
+    expect((modal.root.querySelector('[data-testid="agent-panel-mcp"]') as HTMLElement).hidden).toBe(true);
+
+    // Starter chips populate instruction, dispatch UpdateAgentInstruction, and focus input
+    const instructionInput = modal.root.querySelector('[data-testid="agent-instruction-input"]') as HTMLInputElement;
+    const chips: readonly [string, string][] = [
+      ["agent-starter-chip-divisi", "Split Soprano into S1/S2 divisi"],
+      ["agent-starter-chip-lint", "Fix choral lint warnings"],
+      ["agent-starter-chip-transpose", "Transpose down a major second"],
+    ];
+    for (const [testId, expectedText] of chips) {
+      const btn = modal.root.querySelector(`[data-testid="${testId}"]`) as HTMLButtonElement;
+      expect(btn.textContent).toBe(expectedText);
+      btn.click();
+      expect(instructionInput.value).toBe(expectedText);
+      expect(document.activeElement).toBe(instructionInput);
+      expect(dispatch).toHaveBeenCalledWith({ type: "UpdateAgentInstruction", instruction: expectedText });
+    }
+
+    // Structured error box and Copy Error callback
     const errBox = modal.root.querySelector('[data-testid="agent-validation-error"]') as HTMLElement;
     expect(errBox.hidden).toBe(false);
     expect(errBox.getAttribute("role")).toBe("alert");
-
     (modal.root.querySelector('[data-testid="agent-copy-error-btn"]') as HTMLButtonElement).click();
     expect(onCopyError).toHaveBeenCalledTimes(1);
 
-    modal.showCopyOutcome(false, "=== INSTRUCTION ===");
-    expect((modal.root.querySelector('[data-testid="agent-prompt-preview"]') as HTMLTextAreaElement).value).toBe(
-      "=== INSTRUCTION ===",
-    );
-    expect((modal.root.querySelector("details.jiwa-agent-preview-details") as HTMLDetailsElement).open).toBe(true);
+    // Send button invokes onByokSend with vault config
+    const sendBtn = modal.root.querySelector('[data-testid="agent-byok-send-btn"]') as HTMLButtonElement;
+    expect(sendBtn.textContent).toBe("Compose & Preview Diff");
+    sendBtn.click();
+    expect(onByokSend).toHaveBeenCalledWith(modal.vault.readConfig());
 
+    // Busy state disables primary send button
+    modal.render({ ...session.snapshot(), agentBusy: true });
+    expect(sendBtn.disabled).toBe(true);
+
+    expect(fetchSpy).toHaveBeenCalledTimes(0);
+    fetchSpy.mockRestore();
+    modal.root.remove();
+  });
+
+  it("AgentBridgeModalView applies all 4 BYOK presets and keeps Gemini compatible with ByokWireCodec", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const modal = new AgentBridgeModalView({
+      dispatch: vi.fn(),
+      onByokSend: vi.fn(),
+      onCopyError: vi.fn(),
+      onCopyText: vi.fn(),
+    });
+    document.body.appendChild(modal.root);
+
+    const presetSel = modal.root.querySelector('[data-testid="agent-byok-preset"]') as HTMLSelectElement;
+    const protocolSel = modal.root.querySelector('[data-testid="agent-byok-protocol"]') as HTMLSelectElement;
+    const endpointInp = modal.root.querySelector('[data-testid="agent-byok-endpoint"]') as HTMLInputElement;
+    const modelInp = modal.root.querySelector('[data-testid="agent-byok-model"]') as HTMLInputElement;
+
+    for (const id of ["gemini", "openai", "anthropic", "custom"] as const) {
+      presetSel.value = id;
+      presetSel.dispatchEvent(new Event("change"));
+      const preset = BYOK_PROVIDER_PRESETS[id];
+      expect(protocolSel.value).toBe(preset.protocol);
+      expect(endpointInp.value).toBe(preset.endpointUrl);
+      expect(modelInp.value).toBe(preset.model);
+      expect(modal.vault.readConfig()).toMatchObject({
+        protocol: preset.protocol,
+        endpointUrl: preset.endpointUrl,
+        model: preset.model,
+      });
+    }
+
+    // Switch back to Gemini and verify ByokWireCodec header-only framing
+    presetSel.value = "gemini";
+    presetSel.dispatchEvent(new Event("change"));
+    const built = ByokWireCodec.buildRequest("test prompt", { ...modal.vault.readConfig(), apiKey: "gem-test-key" });
+    expect(built.ok).toBe(true);
+    if (built.ok) {
+      expect(built.request.url).toBe(BYOK_PROVIDER_PRESETS.gemini.endpointUrl);
+      expect(built.request.url).not.toContain("key=");
+      expect(built.request.headers["x-goog-api-key"]).toBe("gem-test-key");
+    }
+
+    // Editing endpoint manually resolves preset select to custom
+    endpointInp.value = "http://localhost:11434/v1/chat/completions";
+    endpointInp.dispatchEvent(new Event("input"));
+    expect(presetSel.value).toBe("custom");
+
+    expect(fetchSpy).toHaveBeenCalledTimes(0);
+    fetchSpy.mockRestore();
+    modal.root.remove();
+  });
+
+  it("AgentBridgeModalView MCP onboarding tab cycles 3 clients, copies snippets, runs XSS-safe live self-test, and degrades cleanly", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const onCopyText = vi.fn();
+    const modal = new AgentBridgeModalView({
+      dispatch: vi.fn(),
+      onByokSend: vi.fn(),
+      onCopyError: vi.fn(),
+      onCopyText,
+    });
+    document.body.appendChild(modal.root);
+
+    const mcpTab = modal.root.querySelector('[data-testid="agent-tab-mcp"]') as HTMLButtonElement;
+    mcpTab.click();
+    expect(mcpTab.getAttribute("aria-selected")).toBe("true");
+    expect((modal.root.querySelector('[data-testid="agent-panel-mcp"]') as HTMLElement).hidden).toBe(false);
+    expect((modal.root.querySelector('[data-testid="agent-panel-byok"]') as HTMLElement).hidden).toBe(true);
+
+    // Focus lands on active client tab when on MCP tab
+    modal.focus();
+    expect(document.activeElement).toBe(modal.root.querySelector('[data-testid="agent-mcp-client-antigravity"]'));
+
+    const cmdEl = modal.root.querySelector('[data-testid="agent-mcp-install-cmd"]') as HTMLElement;
+    const cfgPathEl = modal.root.querySelector('[data-testid="agent-mcp-config-path"]') as HTMLElement;
+    const cfgJsonEl = modal.root.querySelector('[data-testid="agent-mcp-config-json"]') as HTMLElement;
+    const starterEl = modal.root.querySelector('[data-testid="agent-mcp-starter-prompt"]') as HTMLElement;
+
+    const clients: readonly [string, string][] = [
+      ["antigravity", "~/.gemini/config/mcp_config.json"],
+      ["claude", "claude_desktop_config.json"],
+      ["cursor", "~/.cursor/mcp.json"],
+    ];
+    for (const [client, pathFragment] of clients) {
+      const btn = modal.root.querySelector(`[data-testid="agent-mcp-client-${client}"]`) as HTMLButtonElement;
+      btn.click();
+      expect(btn.getAttribute("aria-selected")).toBe("true");
+      expect(cmdEl.textContent).toContain("install-jiwa-cli.sh");
+      expect(cmdEl.textContent).toContain(`--configure-mcp ${client}`);
+      expect(cfgPathEl.textContent).toContain(pathFragment);
+    }
+
+    const parsedJson = JSON.parse(cfgJsonEl.textContent ?? "{}");
+    expect(parsedJson).toEqual({ mcpServers: { jiwa: { command: "~/.local/bin/jiwa-cli", args: ["mcp"] } } });
+    expect(starterEl.textContent).toContain("#s=1...");
+
+    (modal.root.querySelector('[data-testid="agent-mcp-copy-install-btn"]') as HTMLButtonElement).click();
+    (modal.root.querySelector('[data-testid="agent-mcp-copy-config-btn"]') as HTMLButtonElement).click();
+    (modal.root.querySelector('[data-testid="agent-mcp-copy-starter-btn"]') as HTMLButtonElement).click();
+    expect(onCopyText).toHaveBeenNthCalledWith(1, cmdEl.textContent, "Install command");
+    expect(onCopyText).toHaveBeenNthCalledWith(2, cfgJsonEl.textContent, "MCP JSON config");
+    expect(onCopyText).toHaveBeenNthCalledWith(3, starterEl.textContent, "Starter prompt");
+
+    const selfTestBtn = modal.root.querySelector('[data-testid="agent-mcp-selftest-btn"]') as HTMLButtonElement;
+    const selfTestStatus = modal.root.querySelector('[data-testid="agent-mcp-selftest-status"]') as HTMLElement;
+    const toolsList = modal.root.querySelector('[data-testid="agent-mcp-selftest-tools"]') as HTMLElement;
+
+    const g = globalThis as Record<string, unknown>;
+    const prevMcp = g["__jiwaMcp"];
+    try {
+      // 1. Live 7 canonical tools + XSS payload rendered strictly via textContent
+      const canonicalTools = [
+        "validate_score",
+        "lint_score",
+        "dispatch_commands",
+        "compile_playback",
+        "encode_rehearsal_link",
+        "import_musicxml",
+        "export_musicxml",
+      ];
+      g["__jiwaMcp"] = {
+        handleMcpRequest: () =>
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { tools: [...canonicalTools, "<img src=x onerror=1>"].map((name) => ({ name })) },
+          }),
+      };
+      selfTestBtn.click();
+      expect(selfTestStatus.textContent).toContain("8 tools ready");
+      for (const tool of canonicalTools) {
+        expect(toolsList.textContent).toContain(tool);
+      }
+      expect(toolsList.textContent).toContain("<img src=x onerror=1>");
+      expect(toolsList.querySelectorAll("img")).toHaveLength(0);
+
+      // 2. Missing global degrades gracefully
+      delete g["__jiwaMcp"];
+      selfTestBtn.click();
+      expect(selfTestStatus.textContent).toContain("not loaded");
+      expect(toolsList.children).toHaveLength(0);
+
+      // 3. Synchronous throw degrades gracefully
+      g["__jiwaMcp"] = { handleMcpRequest: () => { throw new Error("boom"); } };
+      expect(McpOnboardingGuide.runBrowserSelfTest().ok).toBe(false);
+
+      // 4. Malformed JSON and JSON-RPC error degrade gracefully
+      g["__jiwaMcp"] = { handleMcpRequest: () => "{not-json" };
+      expect(McpOnboardingGuide.runBrowserSelfTest().ok).toBe(false);
+      g["__jiwaMcp"] = { handleMcpRequest: () => JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32603, message: "internal" } }) };
+      expect(McpOnboardingGuide.runBrowserSelfTest()).toEqual({ ok: false, message: "internal" });
+    } finally {
+      if (prevMcp === undefined) delete g["__jiwaMcp"];
+      else g["__jiwaMcp"] = prevMcp;
+    }
+
+    expect(fetchSpy).toHaveBeenCalledTimes(0);
+    fetchSpy.mockRestore();
     modal.root.remove();
   });
 
