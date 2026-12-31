@@ -1,0 +1,356 @@
+{
+  "schemaVersion": "1.0",
+  "license": "CC0-1.0",
+  "totalBytes": 775162,
+  "maxBudgetBytes": 1572864,
+  "encoding": {
+    "format": "wav",
+    "sampleRate": 22050,
+    "bitDepth": 16,
+    "maxLoopDiscontinuity": 0.005
+  },
+  "impulseResponse": {
+    "id": "concert-hall",
+    "file": "studio/ir-concert-hall.wav",
+    "url": "studio/ir-concert-hall.wav?v=a3efb6c5359d531a9a6e09fb13ef781d01dc0bf19a34c5e51bccf9607f5eaed4",
+    "channels": 2,
+    "sampleRate": 22050,
+    "bitDepth": 16,
+    "durationSec": 1.1,
+    "bytes": 97064,
+    "sha256": "a3efb6c5359d531a9a6e09fb13ef781d01dc0bf19a34c5e51bccf9607f5eaed4"
+  },
+  "families": {
+    "choir": [
+      {
+        "zoneId": 40,
+        "note": "E2",
+        "file": "studio/choir-40-e2.wav",
+        "url": "studio/choir-40-e2.wav?v=d97e5ec3f74286917d37bf401dd88b3d86bbd83124f75beb91aa490273f81475",
+        "bytes": 24300,
+        "sha256": "d97e5ec3f74286917d37bf401dd88b3d86bbd83124f75beb91aa490273f81475",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 48,
+        "note": "C3",
+        "file": "studio/choir-48-c3.wav",
+        "url": "studio/choir-48-c3.wav?v=86a073fa660a2b87370ff5bce521549af4a287e84d66e57e22b49f1208bbfc30",
+        "bytes": 24300,
+        "sha256": "86a073fa660a2b87370ff5bce521549af4a287e84d66e57e22b49f1208bbfc30",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 60,
+        "note": "C4",
+        "file": "studio/choir-60-c4.wav",
+        "url": "studio/choir-60-c4.wav?v=63e7107b8f071b27b9bdd4f4f38181d938641e3720cf092ffca96f9bea78cb8c",
+        "bytes": 24300,
+        "sha256": "63e7107b8f071b27b9bdd4f4f38181d938641e3720cf092ffca96f9bea78cb8c",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 72,
+        "note": "C5",
+        "file": "studio/choir-72-c5.wav",
+        "url": "studio/choir-72-c5.wav?v=67be0aed6fdd2b65080e9f322d1fb302be2ca59495d5a2c1b9258afacf5f4624",
+        "bytes": 24300,
+        "sha256": "67be0aed6fdd2b65080e9f322d1fb302be2ca59495d5a2c1b9258afacf5f4624",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      }
+    ],
+    "strings": [
+      {
+        "zoneId": 36,
+        "note": "C2",
+        "file": "studio/strings-36-c2.wav",
+        "url": "studio/strings-36-c2.wav?v=2eea7db8777e4189c20686118486b992f3c3daade5ad58f81e2fa4c52713bca9",
+        "bytes": 24300,
+        "sha256": "2eea7db8777e4189c20686118486b992f3c3daade5ad58f81e2fa4c52713bca9",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 55,
+        "note": "G3",
+        "file": "studio/strings-55-g3.wav",
+        "url": "studio/strings-55-g3.wav?v=118c242295f93ee8dad4f4b8bdaf887d0eddec66cc6088558e7b8d63f1adcd56",
+        "bytes": 24300,
+        "sha256": "118c242295f93ee8dad4f4b8bdaf887d0eddec66cc6088558e7b8d63f1adcd56",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 62,
+        "note": "D4",
+        "file": "studio/strings-62-d4.wav",
+        "url": "studio/strings-62-d4.wav?v=5775bbd068d30fdba93516000a85ca7691b248de293dc3c66a786aa84e0fb71e",
+        "bytes": 24300,
+        "sha256": "5775bbd068d30fdba93516000a85ca7691b248de293dc3c66a786aa84e0fb71e",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 81,
+        "note": "A5",
+        "file": "studio/strings-81-a5.wav",
+        "url": "studio/strings-81-a5.wav?v=f626ae15375c2dca07cdf073449305f1840391d93555d3c3c9fa59cb04dc6bf5",
+        "bytes": 24300,
+        "sha256": "f626ae15375c2dca07cdf073449305f1840391d93555d3c3c9fa59cb04dc6bf5",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      }
+    ],
+    "brass": [
+      {
+        "zoneId": 41,
+        "note": "F2",
+        "file": "studio/brass-41-f2.wav",
+        "url": "studio/brass-41-f2.wav?v=d1ec1186e4c262ef3414daa3dd2e1de0e6cf3654c8dd20efc21d1ffab11ca09f",
+        "bytes": 24300,
+        "sha256": "d1ec1186e4c262ef3414daa3dd2e1de0e6cf3654c8dd20efc21d1ffab11ca09f",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 48,
+        "note": "C3",
+        "file": "studio/brass-48-c3.wav",
+        "url": "studio/brass-48-c3.wav?v=3826acd3c7b8ecc0fe97174d35c6a5a222693496a6547a4ce24328c3c32b86e5",
+        "bytes": 24300,
+        "sha256": "3826acd3c7b8ecc0fe97174d35c6a5a222693496a6547a4ce24328c3c32b86e5",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 67,
+        "note": "G4",
+        "file": "studio/brass-67-g4.wav",
+        "url": "studio/brass-67-g4.wav?v=dc2cc66cfd17a0bb5694d040355fc3111ff559f6cc2ffe8bddc4057ed6315444",
+        "bytes": 24300,
+        "sha256": "dc2cc66cfd17a0bb5694d040355fc3111ff559f6cc2ffe8bddc4057ed6315444",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 72,
+        "note": "C5",
+        "file": "studio/brass-72-c5.wav",
+        "url": "studio/brass-72-c5.wav?v=7720816f2fa18e7051a6b3d6bdc9e25105f4b14effaf2153596bd88d09f133ee",
+        "bytes": 24300,
+        "sha256": "7720816f2fa18e7051a6b3d6bdc9e25105f4b14effaf2153596bd88d09f133ee",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      }
+    ],
+    "woodwinds": [
+      {
+        "zoneId": 48,
+        "note": "C3",
+        "file": "studio/woodwinds-48-c3.wav",
+        "url": "studio/woodwinds-48-c3.wav?v=cb7a8279d0aea2ab67c40b5be332aaecda54f84c7f8782a24bf7b4778683744f",
+        "bytes": 24300,
+        "sha256": "cb7a8279d0aea2ab67c40b5be332aaecda54f84c7f8782a24bf7b4778683744f",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 67,
+        "note": "G4",
+        "file": "studio/woodwinds-67-g4.wav",
+        "url": "studio/woodwinds-67-g4.wav?v=b3a50d4558abe1ef541f5f51dae671ea129fa1a20d8dc2937d514e0cfa53795d",
+        "bytes": 24300,
+        "sha256": "b3a50d4558abe1ef541f5f51dae671ea129fa1a20d8dc2937d514e0cfa53795d",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 72,
+        "note": "C5",
+        "file": "studio/woodwinds-72-c5.wav",
+        "url": "studio/woodwinds-72-c5.wav?v=12bb2eeb6a75c2784301c83de2f47fa03056704f1d60eb0b2f54ed7643f6aba0",
+        "bytes": 24300,
+        "sha256": "12bb2eeb6a75c2784301c83de2f47fa03056704f1d60eb0b2f54ed7643f6aba0",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 79,
+        "note": "G5",
+        "file": "studio/woodwinds-79-g5.wav",
+        "url": "studio/woodwinds-79-g5.wav?v=13ae47850c20e1288f83c4d05fab3f60496c53414a97d892948eae77c5a407ae",
+        "bytes": 24300,
+        "sha256": "13ae47850c20e1288f83c4d05fab3f60496c53414a97d892948eae77c5a407ae",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      }
+    ],
+    "piano": [
+      {
+        "zoneId": 36,
+        "note": "C2",
+        "file": "studio/piano-36-c2.wav",
+        "url": "studio/piano-36-c2.wav?v=1e2f31866bdcc7cdc49e52a540ba14d347ee9e36deae0f43f7ac5a59653fbf73",
+        "bytes": 30914,
+        "sha256": "1e2f31866bdcc7cdc49e52a540ba14d347ee9e36deae0f43f7ac5a59653fbf73",
+        "sampleRate": 22050,
+        "loop": false
+      },
+      {
+        "zoneId": 48,
+        "note": "C3",
+        "file": "studio/piano-48-c3.wav",
+        "url": "studio/piano-48-c3.wav?v=51db77ffe695a40dfc1589c4d2f77f0062e0b656ccbd65e61314aad07fb4003a",
+        "bytes": 30914,
+        "sha256": "51db77ffe695a40dfc1589c4d2f77f0062e0b656ccbd65e61314aad07fb4003a",
+        "sampleRate": 22050,
+        "loop": false
+      },
+      {
+        "zoneId": 60,
+        "note": "C4",
+        "file": "studio/piano-60-c4.wav",
+        "url": "studio/piano-60-c4.wav?v=0459f7fe97a146c4359661cbca683780ddc0fe521bbb769bcd66d5b771200503",
+        "bytes": 30914,
+        "sha256": "0459f7fe97a146c4359661cbca683780ddc0fe521bbb769bcd66d5b771200503",
+        "sampleRate": 22050,
+        "loop": false
+      },
+      {
+        "zoneId": 72,
+        "note": "C5",
+        "file": "studio/piano-72-c5.wav",
+        "url": "studio/piano-72-c5.wav?v=f6a9d5025a13a833c074dba8490dafb7dfaa0a28db53e9d0deeaa5af0d90e967",
+        "bytes": 30914,
+        "sha256": "f6a9d5025a13a833c074dba8490dafb7dfaa0a28db53e9d0deeaa5af0d90e967",
+        "sampleRate": 22050,
+        "loop": false
+      }
+    ],
+    "organ": [
+      {
+        "zoneId": 36,
+        "note": "C2",
+        "file": "studio/organ-36-c2.wav",
+        "url": "studio/organ-36-c2.wav?v=6d9da40bf74bce2e8618f4c06bfba72c2bd204f04f20646347777ddd978e5aac",
+        "bytes": 24300,
+        "sha256": "6d9da40bf74bce2e8618f4c06bfba72c2bd204f04f20646347777ddd978e5aac",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 60,
+        "note": "C4",
+        "file": "studio/organ-60-c4.wav",
+        "url": "studio/organ-60-c4.wav?v=c07d308841859afd8354a4e4397eba58f681be9d85a53ba3464de810450a0791",
+        "bytes": 24300,
+        "sha256": "c07d308841859afd8354a4e4397eba58f681be9d85a53ba3464de810450a0791",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      },
+      {
+        "zoneId": 84,
+        "note": "C6",
+        "file": "studio/organ-84-c6.wav",
+        "url": "studio/organ-84-c6.wav?v=c8d35f3d4e0323f45b485147ff1f86fc59d9324d622b6f6aee1799e3f4baf994",
+        "bytes": 24300,
+        "sha256": "c8d35f3d4e0323f45b485147ff1f86fc59d9324d622b6f6aee1799e3f4baf994",
+        "sampleRate": 22050,
+        "loop": true,
+        "loopStartSample": 0,
+        "loopEndSample": 12128,
+        "loopDelta": 0
+      }
+    ],
+    "percussion": [
+      {
+        "zoneId": 36,
+        "note": "C2",
+        "file": "studio/percussion-36-c2.wav",
+        "url": "studio/percussion-36-c2.wav?v=b9c5f08dfcf144993df8b119d77a24f2e64c70f84444038cee6aa8804d407cda",
+        "bytes": 30914,
+        "sha256": "b9c5f08dfcf144993df8b119d77a24f2e64c70f84444038cee6aa8804d407cda",
+        "sampleRate": 22050,
+        "loop": false
+      },
+      {
+        "zoneId": 43,
+        "note": "G2",
+        "file": "studio/percussion-43-g2.wav",
+        "url": "studio/percussion-43-g2.wav?v=033143074113bf85fe016abd2b4b7440b7c96587aa31110fd645b570d16e3fd3",
+        "bytes": 30914,
+        "sha256": "033143074113bf85fe016abd2b4b7440b7c96587aa31110fd645b570d16e3fd3",
+        "sampleRate": 22050,
+        "loop": false
+      },
+      {
+        "zoneId": 60,
+        "note": "C4",
+        "file": "studio/percussion-60-c4.wav",
+        "url": "studio/percussion-60-c4.wav?v=86405f3cec777b0b86f5eb0cd51bdd2c6bfc3105fc6838ea1831a8137a011b53",
+        "bytes": 30914,
+        "sha256": "86405f3cec777b0b86f5eb0cd51bdd2c6bfc3105fc6838ea1831a8137a011b53",
+        "sampleRate": 22050,
+        "loop": false
+      }
+    ]
+  }
+}

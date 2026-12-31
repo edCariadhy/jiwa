@@ -20,6 +20,21 @@ export {
   type AudioZoneMapping,
   type RequiredAudioZones,
 } from "./core/audioCatalog";
+export {
+  ALL_STUDIO_FAMILIES,
+  CORE_STUDIO_FAMILIES,
+  StudioBankCatalog,
+  StudioBankZone,
+  StudioImpulseResponse,
+  instrumentToStudioFamily,
+  isValidRelativeCacheBustedUrl,
+  parseStudioBankManifest,
+  type StudioBankFamily,
+  type StudioBankManifestRaw,
+  type StudioBankZoneRaw,
+  type StudioImpulseResponseRaw,
+  type StudioZoneMapping,
+} from "./core/studioBankCatalog";
 export { PlaybackDomainError, type PlaybackErrorCode } from "./core/errors";
 export { StagePositionVO, isVocalRole, type PartProfile } from "./core/mixAndStage";
 export { LoopWindow, TempoTrainerState } from "./core/tempoAndLoop";
