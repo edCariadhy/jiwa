@@ -312,4 +312,48 @@ describe("Share slugs, per-part link overrides & theme URL builder (AC-4)", () =
       "http://127.0.0.1:4173/?theme=lilac#s=1.abc",
     );
   });
+
+  it("withReconciledParts preserves dragged positions, seeds divisi defaults for new parts, and purges removed IDs", () => {
+    const draggedPos = { x: 0.11, y: 0.44 };
+    const initial = RehearsalState.createDefault(FIXTURE_1B_SATB)
+      .withStagePosition("p_1", draggedPos)
+      .withSpotlight("p_2")
+      .withToggleArrangeMute("p_2")
+      .withToggleArrangeMute("p_4")
+      .withLoopBracket({ startMeasureIndex: 0, endMeasureIndex: 0 })
+      .withTempoRate(8500);
+
+    // Add Soprano 2 (S2) -> dragged p_1 stays intact, p_5 gets DIVISI_ARC_DEFAULTS.s2
+    const withS2 = makeScoreFromRoster([
+      { partId: "p_1", shortName: "S", role: "soprano" },
+      { partId: "p_5", shortName: "S2", role: "soprano" },
+      { partId: "p_2", shortName: "A", role: "alto" },
+      { partId: "p_3", shortName: "T", role: "tenor" },
+      { partId: "p_4", shortName: "B", role: "bass" },
+    ]);
+    const afterAdd = initial.withReconciledParts(withS2);
+    expect(afterAdd.stagePositions.get("p_1")).toEqual(draggedPos);
+    expect(afterAdd.stagePositions.get("p_5")).toEqual(DIVISI_ARC_DEFAULTS.s2);
+    expect(afterAdd.stagePositions.size).toBe(5);
+    expect(afterAdd.mixState.focusedPartId).toBe("p_2");
+    expect(afterAdd.mixState.mutedPartIds).toEqual(["p_2", "p_4"]);
+    expect(afterAdd.loopBracket).toEqual({ startMeasureIndex: 0, endMeasureIndex: 0 });
+    expect(afterAdd.tempoTrainer.rateBps).toBe(8500);
+
+    // Remove focused+muted part p_2 -> resets mode to full, focusedPartId null, prunes p_2 from stage & mutes
+    const withoutAlto = makeScoreFromRoster([
+      { partId: "p_1", shortName: "S", role: "soprano" },
+      { partId: "p_5", shortName: "S2", role: "soprano" },
+      { partId: "p_3", shortName: "T", role: "tenor" },
+      { partId: "p_4", shortName: "B", role: "bass" },
+    ]);
+    const afterRemove = afterAdd.withReconciledParts(withoutAlto);
+    expect(afterRemove.stagePositions.has("p_2")).toBe(false);
+    expect(afterRemove.stagePositions.get("p_1")).toEqual(draggedPos);
+    expect(afterRemove.mixState).toEqual({
+      mode: "full",
+      focusedPartId: null,
+      mutedPartIds: ["p_4"],
+    });
+  });
 });

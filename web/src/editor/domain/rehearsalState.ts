@@ -407,6 +407,26 @@ export class RehearsalState {
     return new RehearsalState({ ...this, readOnlyHashLock: false });
   }
 
+  public withReconciledParts(score: ScoreDTO): RehearsalState {
+    const validIds = new Set(score.parts.map((p) => p.partId));
+    const defaults = RehearsalState.createDefault(score, this.readOnlyHashLock);
+    const stagePositions = new Map<string, StagePosition>();
+    for (const part of score.parts) {
+      const existing = this.stagePositions.get(part.partId);
+      const fallback = defaults.stagePositions.get(part.partId);
+      if (existing) stagePositions.set(part.partId, existing);
+      else if (fallback) stagePositions.set(part.partId, fallback);
+    }
+    const focusedAlive =
+      this.mixState.focusedPartId !== null && validIds.has(this.mixState.focusedPartId);
+    const mixState: MixState = {
+      mode: this.mixState.mode !== "full" && !focusedAlive ? "full" : this.mixState.mode,
+      focusedPartId: focusedAlive ? this.mixState.focusedPartId : null,
+      mutedPartIds: this.mixState.mutedPartIds.filter((id) => validIds.has(id)),
+    };
+    return new RehearsalState({ ...this, mixState, stagePositions });
+  }
+
   public resolveSpotlightStaffN(
     score: ScoreDTO,
     staffNByStaffId: ReadonlyMap<string, number>,

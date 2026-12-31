@@ -19,6 +19,7 @@ import { RehearsalState } from "./rehearsalState";
 import { RulePackPolicy } from "./rulePackPolicy";
 import { Selection2D } from "./selection2d";
 import { ShadowRhythmPolicy } from "./shadowRhythm";
+import { SOLE_PART_REMOVAL_MESSAGE, StaffArrangePolicy } from "./staffArrangePolicy";
 import { TimbrePolicy } from "./timbrePolicy";
 import {
   CanApplyVoicingTransformSpec,
@@ -113,6 +114,7 @@ export class EditorSession {
       case "ForkToArrange": return this.commit({ ...next, posture: "arrange", substate: "Navigate", activePopover: "none", rehearsal: next.rehearsal.withUnlockedHash() }, [{ type: "ClearLocationHash" }, { type: "SyncSpotlightCssAttr", staffN: null }, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
       case "PointerHoverEvent": return next.hoveredEventId === action.eventId ? this.commit(next, effects) : this.commit({ ...next, hoveredEventId: action.eventId }, [{ type: "RenderOverlay" }]);
       case "SetLayoutMode": return this.commit({ ...next, layoutMode: action.layoutMode }, next.score ? [{ type: "CoalescedRenderScore", layoutMode: action.layoutMode }] : []);
+      case "FocusPart": { const res = StaffArrangePolicy.applyFocusPart(action.partId, next); return this.commit(res.state, res.effects); }
       case "DispatchSucceeded": return this.handleDispatchSucceeded(action, next, effects);
       case "DispatchFailed": return this.handleDispatchFailed(action, next, effects);
       case "SetSpotlight": case "SetSpotlightByIndex": case "SetHardSolo": case "SetHardSoloByIndex": case "ToggleMissingOne": case "SetFullMix":
@@ -262,9 +264,7 @@ export class EditorSession {
         next = this.stopIfPaused(next, effects);
         return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "ApplyVoicingTransform", kind: action.kind, measureId: info.measureId, offset: info.offset, pedalLock: next.pedalLock } }]);
       }
-      case "TransposeSelection":
-      case "DeleteSelection":
-      case "AddDynamic": {
+      case "TransposeSelection": case "DeleteSelection": case "AddDynamic": {
         const sel = next.selection;
         if (!score) return this.commit(next, effects);
         if (sel) {
@@ -274,9 +274,15 @@ export class EditorSession {
             : action.type === "DeleteSelection" ? sel.buildDeleteBatch(score) : sel.buildDynamicBatch(score, action.level);
           return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: cmd }]);
         }
+        if (action.type === "AddDynamic") {
+          const dynCmd = StaffArrangePolicy.buildFallbackDynamicCommand(score, next.cursor, next.lastEnteredEventId, action.level);
+          if (!dynCmd) return this.commit(next, effects);
+          next = this.stopIfPaused(next, effects);
+          return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: dynCmd }]);
+        }
         const fallbackLoc = (next.lastEnteredEventId ? CursorPosition.findEventById(score, next.lastEnteredEventId) : null)
           ?? CursorPosition.previousEventBeforeSlot(score, next.cursor.staffId, next.cursor.voiceSlot, next.cursor.measureId, next.cursor.offset);
-        if (!fallbackLoc || action.type === "AddDynamic") return this.commit(next, effects);
+        if (!fallbackLoc) return this.commit(next, effects);
         next = this.stopIfPaused(next, effects);
         const singleCmd: Command = action.type === "TransposeSelection"
           ? { type: "TransposeEvent", measureId: fallbackLoc.measureId, voiceId: fallbackLoc.voiceId, eventId: fallbackLoc.event.eventId, diatonicSteps: action.diatonicSteps, octaves: action.octaves }
@@ -355,8 +361,10 @@ export class EditorSession {
         next = this.stopIfPaused(next, effects);
         return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: cmd }]);
       }
+      case "AddPart": { const addCmd: Command = action; next = this.stopIfPaused(next, effects); return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: addCmd }]); }
+      case "RemovePart": { if (!StaffArrangePolicy.canRemovePart(score)) return this.commit(next, [{ type: "AnnouncePolite", message: SOLE_PART_REMOVAL_MESSAGE }]); const remCmd: Command = action; next = this.stopIfPaused(next, effects); return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: remCmd }]); }
       case "SetMetadata": case "SetTimeSignature": case "SetPickupDuration": case "SetKeySignature":
-      case "SetTempo": case "SetStaffClef": case "AddPart": case "RemovePart": case "DispatchCommandDirect":
+      case "SetTempo": case "SetStaffClef": case "DispatchCommandDirect":
         next = this.stopIfPaused(next, effects);
         return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: action.type === "DispatchCommandDirect" ? action.command : (action as unknown as Command) }]);
     }
@@ -437,6 +445,9 @@ export class EditorSession {
     let selection = next.selection, lastEnteredEventId = action.createdEventId ?? next.lastEnteredEventId;
     if (action.origin === "grace-tuplet") {
       const rec = GraceTupletPolicy.reconcileAfterDispatch(action.score, next.cursor, next.selection, action.createdEventId, next.lastEnteredEventId);
+      cursor = rec.cursor; selection = rec.selection; lastEnteredEventId = rec.lastEnteredEventId;
+    } else if (action.origin === "edit") {
+      const rec = StaffArrangePolicy.reconcileAfterPartEdit({ prevScore: next.score, nextScore: action.score, prevCursor: next.cursor, nextCursor: cursor, prevSelection: next.selection, prevLastEnteredEventId: next.lastEnteredEventId, createdEventId: action.createdEventId });
       cursor = rec.cursor; selection = rec.selection; lastEnteredEventId = rec.lastEnteredEventId;
     } else if (action.origin === "chord-stack" && next.chordStack && next.chordStack.currentIndex === 0) {
       cursor = cursor.advanceAfterInsert(action.score, next.chordStack.measureId, next.chordStack.offset, next.duration.resolveFraction(getTimeSignatureAt(action.score, 0)));

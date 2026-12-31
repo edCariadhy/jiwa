@@ -410,7 +410,7 @@ export class TimbrePolicy {
       if (!snap.score) return { state: snap, effects: [] };
       const open = action.open ?? !snap.timbrePanelOpen;
       if (!open) return { state: { ...snap, timbrePanelOpen: false }, effects: [{ type: "FocusCanvas" }] };
-      return { state: { ...snap, timbrePanelOpen: true, timbreTargetPartId: TimbrePolicy.resolveTargetPartId(snap.score, snap.timbreTargetPartId, snap.cursor) }, effects: [] };
+      return { state: { ...snap, timbrePanelOpen: true, timbreTargetPartId: TimbrePolicy.resolveTargetPartId(snap.score, action.partId ?? snap.timbreTargetPartId, snap.cursor) }, effects: [] };
     }
     if (action.type === "CloseTimbrePanel") {
       return snap.timbrePanelOpen ? { state: { ...snap, timbrePanelOpen: false }, effects: [{ type: "FocusCanvas" }] } : { state: snap, effects: [] };

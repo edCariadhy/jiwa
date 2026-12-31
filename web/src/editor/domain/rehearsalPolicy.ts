@@ -129,6 +129,22 @@ function applyMixMutation(
   }
 }
 
+function hasPartSetOrPositionDrift(
+  prevScore: ScoreDTO | null,
+  nextScore: ScoreDTO,
+  rehearsal: RehearsalState,
+): boolean {
+  if (nextScore.parts.some((p) => !rehearsal.stagePositions.has(p.partId))) return true;
+  if (!prevScore || prevScore.parts.length !== nextScore.parts.length) return true;
+  return prevScore.parts.some((p, idx) => p.partId !== nextScore.parts[idx]?.partId);
+}
+
+function didMixStateChange(a: RehearsalState["mixState"], b: RehearsalState["mixState"]): boolean {
+  if (a.mode !== b.mode || a.focusedPartId !== b.focusedPartId) return true;
+  if (a.mutedPartIds.length !== b.mutedPartIds.length) return true;
+  return a.mutedPartIds.some((id, idx) => id !== b.mutedPartIds[idx]);
+}
+
 /**
  * Pure domain policy owning rehearsal actions, loop-wrap counting,
  * modeless popover mutual exclusion, and score load reconciliation.
@@ -148,6 +164,24 @@ export class RehearsalPolicy {
     prevSnap: EditorSnapshot,
     nextScore: ScoreDTO,
   ): RehearsalLoadSync {
+    if (origin === "edit") {
+      if (!hasPartSetOrPositionDrift(prevSnap.score, nextScore, prevSnap.rehearsal)) {
+        return {
+          rehearsal: prevSnap.rehearsal, loopRepCount: prevSnap.loopRepCount,
+          activePopover: prevSnap.activePopover, lastShareLink: prevSnap.lastShareLink,
+          activePlayheadFrame: prevSnap.activePlayheadFrame, pausedSec: prevSnap.pausedSec, effects: [],
+        };
+      }
+      const rehearsal = prevSnap.rehearsal.withReconciledParts(nextScore);
+      const effects: EditorEffect[] = didMixStateChange(prevSnap.rehearsal.mixState, rehearsal.mixState)
+        ? [{ type: "SyncMixState", mixState: rehearsal.mixState }]
+        : [];
+      return {
+        rehearsal, loopRepCount: prevSnap.loopRepCount,
+        activePopover: prevSnap.activePopover, lastShareLink: prevSnap.lastShareLink,
+        activePlayheadFrame: prevSnap.activePlayheadFrame, pausedSec: prevSnap.pausedSec, effects,
+      };
+    }
     if (origin !== "load" && origin !== "preset") {
       return {
         rehearsal: prevSnap.rehearsal,

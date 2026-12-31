@@ -25,6 +25,7 @@ import type {
   MusicXMLWarning,
   OrnamentKind,
   PartRole,
+  PartTimbre,
   PartTranspositionDTO,
   PitchStep,
   PlayheadFrame,
@@ -187,8 +188,18 @@ export type EditorAction =
   | { readonly type: "SetKeySignature"; readonly fifths: number; readonly mode: "major" | "minor" }
   | { readonly type: "SetTempo"; readonly bpm: number }
   | { readonly type: "SetStaffClef"; readonly staffId: string; readonly clef: ClefKind }
-  | { readonly type: "AddPart"; readonly role: PartRole; readonly name: string; readonly shortName: string; readonly clefs: readonly ClefKind[]; readonly transpose?: PartTranspositionDTO }
+  | {
+      readonly type: "AddPart";
+      readonly role: PartRole;
+      readonly name: string;
+      readonly shortName: string;
+      readonly clefs: readonly ClefKind[];
+      readonly transpose?: PartTranspositionDTO;
+      readonly timbre?: PartTimbre;
+      readonly insertAfterPartId?: string;
+    }
   | { readonly type: "RemovePart"; readonly partId: string }
+  | { readonly type: "FocusPart"; readonly partId: string }
   | {
       readonly type: "SetPartInstrument";
       readonly partId?: string;
@@ -236,7 +247,7 @@ export type EditorAction =
   | { readonly type: "StopRequested" }
   | { readonly type: "RateChanged"; readonly rateBps: number }
   | { readonly type: "HydrateStoredCustomTimbres"; readonly presets: readonly CustomTimbrePreset[] }
-  | { readonly type: "ToggleTimbrePanel"; readonly open?: boolean }
+  | { readonly type: "ToggleTimbrePanel"; readonly open?: boolean; readonly partId?: string }
   | { readonly type: "CloseTimbrePanel" }
   | { readonly type: "SelectTimbrePart"; readonly partId: string }
   | { readonly type: "SetPartTimbrePreset"; readonly partId?: string; readonly presetId: TimbrePresetID }
