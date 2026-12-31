@@ -8,6 +8,7 @@ import type {
   PlayheadFrame,
   StagePosition,
   TempoTrainerConfig,
+  TimedEvent,
   TransportState,
 } from "../contracts/playback";
 import type { PartRole } from "../contracts/score";
@@ -16,16 +17,26 @@ import type { PlaybackEffect } from "./core/effects";
 import { PlaybackDomainError } from "./core/errors";
 import { DEFAULT_BACKEND_SELECTION_POLICY } from "./core/policies";
 import { PlaybackSession } from "./core/session";
+import {
+  StudioExpressionProfile,
+  type StudioQualityEffect,
+  StudioQualityMachine,
+} from "./core/studioExpression";
 import type {
   AudioSessionPort,
   AuditionVoicePort,
   ClockKind,
   ClockPort,
   FrameSchedulerPort,
+  HallReverbBusPort,
   PartMixBusPort,
   PianoZoneId,
+  PlaybackQualityMode,
+  PlaybackQualityPort,
   SampleDecodeResult,
   SampleLoaderPort,
+  ScheduledNoteCommand,
+  StudioSampleLoaderPort,
   TimbreFormantBusPort,
   VocalZoneId,
   VoiceRendererPort,
@@ -37,7 +48,9 @@ export interface WebAudioPlayerDeps {
   readonly audioContextClock: ClockPort;
   readonly performanceClock: ClockPort;
   readonly sampleLoader: SampleLoaderPort;
-  readonly mixBus: PartMixBusPort & Partial<TimbreFormantBusPort>;
+  readonly studioSampleLoader?: StudioSampleLoaderPort;
+  readonly mixBus: PartMixBusPort & Partial<TimbreFormantBusPort> & Partial<HallReverbBusPort>;
+  readonly studioVoice?: VoiceRendererPort;
   readonly hybridVoice: VoiceRendererPort;
   readonly synthVoice: VoiceRendererPort;
   readonly auditionVoice: AuditionVoicePort;
@@ -45,28 +58,33 @@ export interface WebAudioPlayerDeps {
 }
 
 /**
- * Thin effect-interpreter facade implementing the frozen Epic 2 PlaybackPort contract.
- * All state transitions, hot-swap diffing, loop-wraps, and invariants live in PlaybackSession.
+ * Thin effect-interpreter facade implementing PlaybackPort & PlaybackQualityPort.
+ * All state transitions, hot-swap diffing, loop-wraps, and quality fencing live in pure core.
  */
-export class WebAudioPlayer implements PlaybackPort {
+export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
   private readonly config: PlaybackConfig;
   private readonly audioSession: AudioSessionPort;
   private readonly audioContextClock: ClockPort;
   private readonly performanceClock: ClockPort;
   private readonly sampleLoader: SampleLoaderPort;
-  private readonly mixBus: PartMixBusPort & Partial<TimbreFormantBusPort>;
+  private readonly studioSampleLoader?: StudioSampleLoaderPort;
+  private readonly mixBus: PartMixBusPort & Partial<TimbreFormantBusPort> & Partial<HallReverbBusPort>;
+  private readonly studioVoice?: VoiceRendererPort;
   private readonly hybridVoice: VoiceRendererPort;
   private readonly synthVoice: VoiceRendererPort;
   private readonly auditionVoice: AuditionVoicePort;
   private readonly scheduler: FrameSchedulerPort;
   private readonly session: PlaybackSession;
+  private readonly qualityMachine: StudioQualityMachine;
 
   private readonly playheadListeners = new Set<(frame: PlayheadFrame) => void>();
   private readonly rateChangeListeners = new Set<(rateBps: number) => void>();
   private readonly endedListeners = new Set<() => void>();
   private readonly backendListeners = new Set<(mode: AudioBackendMode) => void>();
+  private readonly qualityModeListeners = new Set<(mode: PlaybackQualityMode) => void>();
 
   private activeClockKind: ClockKind = "performance";
+  private lastLoadedPlan: PlaybackPlan | null = null;
   private idlePrefetchTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(deps: WebAudioPlayerDeps) {
@@ -75,7 +93,9 @@ export class WebAudioPlayer implements PlaybackPort {
     this.audioContextClock = deps.audioContextClock;
     this.performanceClock = deps.performanceClock;
     this.sampleLoader = deps.sampleLoader;
+    this.studioSampleLoader = deps.studioSampleLoader;
     this.mixBus = deps.mixBus;
+    this.studioVoice = deps.studioVoice;
     this.hybridVoice = deps.hybridVoice;
     this.synthVoice = deps.synthVoice;
     this.auditionVoice = deps.auditionVoice;
@@ -88,6 +108,11 @@ export class WebAudioPlayer implements PlaybackPort {
       minSwapLeadSec: deps.config.minSwapLeadSec,
       releaseFadeSec: deps.config.releaseFadeSec,
     });
+    this.qualityMachine = new StudioQualityMachine(
+      deps.config.qualityMode,
+      deps.config.forceSynth,
+      deps.config.reverbWetGain
+    );
   }
 
   unlock(): void {
@@ -99,6 +124,8 @@ export class WebAudioPlayer implements PlaybackPort {
     try {
       const res = this.session.dispatch({ type: "LoadPlan", plan });
       this.interpretEffects(res.effects);
+      this.lastLoadedPlan = plan;
+      this.interpretQualityEffects(this.qualityMachine.dispatch({ type: "PlanChanged", hasPlan: true }));
     } catch (err) {
       if (err instanceof PlaybackDomainError && err.code === "ErrInvalidPlaybackPlan") {
         this.logEvent("warn", "playback.plan_rejected", { message: err.message });
@@ -115,6 +142,8 @@ export class WebAudioPlayer implements PlaybackPort {
         clockNowSec: this.getActiveClock().nowSec(),
       });
       this.interpretEffects(res.effects);
+      this.lastLoadedPlan = plan;
+      this.interpretQualityEffects(this.qualityMachine.dispatch({ type: "PlanChanged", hasPlan: true }));
       this.logEvent("info", "playback.hot_swap_committed", {
         revision: plan.scoreRevision,
       });
@@ -141,6 +170,10 @@ export class WebAudioPlayer implements PlaybackPort {
 
     if (prepareEffect) {
       await this.prepareBackendAndClock(prepareEffect);
+    } else {
+      this.interpretQualityEffects(
+        this.qualityMachine.dispatch({ type: "PlayRequested", hasPlan: this.lastLoadedPlan !== null })
+      );
     }
   }
 
@@ -195,6 +228,32 @@ export class WebAudioPlayer implements PlaybackPort {
     return this.session.transportState;
   }
 
+  getQualityMode(): PlaybackQualityMode {
+    return this.qualityMachine.mode();
+  }
+
+  setQualityMode(mode: PlaybackQualityMode): void {
+    const effects = this.qualityMachine.dispatch({
+      type: "SetQualityMode",
+      mode,
+      hasPlan: this.lastLoadedPlan !== null,
+    });
+    this.interpretQualityEffects(effects);
+    if (effects.length > 0) {
+      this.logEvent("info", "playback.quality_mode_changed", { mode: this.qualityMachine.mode() });
+    }
+  }
+
+  onQualityModeChange(cb: (mode: PlaybackQualityMode) => void): () => void {
+    if (this.session.internalTransportState === "disposed" || this.qualityMachine.isDisposed()) {
+      return () => {};
+    }
+    this.qualityModeListeners.add(cb);
+    return () => {
+      this.qualityModeListeners.delete(cb);
+    };
+  }
+
   onPlayhead(cb: (frame: PlayheadFrame) => void): () => void {
     if (this.session.internalTransportState === "disposed") return () => {};
     this.playheadListeners.add(cb);
@@ -232,6 +291,8 @@ export class WebAudioPlayer implements PlaybackPort {
       clearTimeout(this.idlePrefetchTimer);
       this.idlePrefetchTimer = null;
     }
+    this.lastLoadedPlan = null;
+    this.interpretQualityEffects(this.qualityMachine.dispatch({ type: "Dispose" }));
     const res = this.session.dispatch({ type: "Dispose" });
     this.interpretEffects(res.effects);
   }
@@ -241,7 +302,8 @@ export class WebAudioPlayer implements PlaybackPort {
       this.playheadListeners.size +
       this.rateChangeListeners.size +
       this.endedListeners.size +
-      this.backendListeners.size
+      this.backendListeners.size +
+      this.qualityModeListeners.size
     );
   }
 
@@ -249,6 +311,10 @@ export class WebAudioPlayer implements PlaybackPort {
     effect: Extract<PlaybackEffect, { type: "PrepareBackendAndClock" }>
   ): Promise<void> {
     const unlockStatus = this.audioSession.unlockSync();
+    // Fire studio prefetch without awaiting so play() resolves with zero network blocking.
+    this.interpretQualityEffects(
+      this.qualityMachine.dispatch({ type: "PlayRequested", hasPlan: this.lastLoadedPlan !== null })
+    );
     const bypassFetch = DEFAULT_BACKEND_SELECTION_POLICY.shouldBypassSampleFetch(
       effect.forceSynth,
       unlockStatus
@@ -380,17 +446,20 @@ export class WebAudioPlayer implements PlaybackPort {
         this.scheduler.stopPlayheadLoop();
         break;
       case "ScheduleVoice":
-        this.getActiveVoice().scheduleNote(effect.command);
+        this.selectVoiceForCommand(effect.command).scheduleNote(effect.command);
         break;
       case "CancelVoicesFrom":
+        this.studioVoice?.cancelVoicesFrom(effect.audioStartSec);
         this.hybridVoice.cancelVoicesFrom(effect.audioStartSec);
         this.synthVoice.cancelVoicesFrom(effect.audioStartSec);
         break;
       case "FadeOutVoice":
+        this.studioVoice?.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
         this.hybridVoice.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
         this.synthVoice.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
         break;
       case "SilenceVoices":
+        this.studioVoice?.stopAll(effect.fadeOutSec);
         this.hybridVoice.stopAll(effect.fadeOutSec);
         this.synthVoice.stopAll(effect.fadeOutSec);
         break;
@@ -420,6 +489,7 @@ export class WebAudioPlayer implements PlaybackPort {
         this.rateChangeListeners.clear();
         this.endedListeners.clear();
         this.backendListeners.clear();
+        this.qualityModeListeners.clear();
         break;
       case "DisposePartBuses":
         this.mixBus.dispose();
@@ -467,6 +537,97 @@ export class WebAudioPlayer implements PlaybackPort {
 
   private getActiveVoice(): VoiceRendererPort {
     return this.session.backendMode === "hybrid-samples" ? this.hybridVoice : this.synthVoice;
+  }
+
+  private selectVoiceForCommand(cmd: ScheduledNoteCommand): VoiceRendererPort {
+    if (this.qualityMachine.isStudioActive() && this.studioVoice) {
+      if (this.session.backendMode === "hybrid-samples") return this.studioVoice;
+      const effectiveInstrument = cmd.timbre?.instrument ?? cmd.instrument;
+      if (this.studioSampleLoader?.resolveZoneAsset(effectiveInstrument, cmd.midiPitch)) {
+        return this.studioVoice;
+      }
+    }
+    return this.getActiveVoice();
+  }
+
+  private interpretQualityEffects(effects: readonly StudioQualityEffect[]): void {
+    for (const effect of effects) {
+      switch (effect.type) {
+        case "NotifyQualityMode":
+          for (const cb of Array.from(this.qualityModeListeners)) cb(effect.mode);
+          break;
+        case "SetReverbWetGain":
+          this.mixBus.setReverbWetGain?.(effect.wetGain, effect.rampSec);
+          break;
+        case "SyncPartReverbSends":
+          this.syncPartReverbSends(effect.rampSec);
+          break;
+        case "PrefetchStudioBank":
+          this.triggerStudioPrefetch(effect.generation);
+          break;
+        case "ApplyDecodedImpulseResponse":
+          this.mixBus.setReverbImpulseResponse?.(
+            this.studioSampleLoader?.getImpulseResponse() ?? null
+          );
+          break;
+        case "ClearQualityListeners":
+          this.qualityModeListeners.clear();
+          break;
+        case "DisposeStudioLoader":
+          this.studioSampleLoader?.dispose();
+          break;
+      }
+    }
+  }
+
+  private triggerStudioPrefetch(generation: number): void {
+    if (!this.studioSampleLoader) return;
+    const events = this.getEffectivePlanEvents();
+    void this.studioSampleLoader
+      .prefetchForEvents(events, this.config.studioDecodeTimeoutMs)
+      .then((result) => {
+        if (!result.ok) {
+          this.logEvent("warn", "playback.studio_prefetch_degraded", {
+            reason: result.reason,
+            generation,
+          });
+        }
+        const hasIr = this.studioSampleLoader?.getImpulseResponse() !== null;
+        this.interpretQualityEffects(
+          this.qualityMachine.dispatch({
+            type: "PrefetchCompleted",
+            generation,
+            hasImpulseResponse: hasIr,
+          })
+        );
+      })
+      .catch(() => {});
+  }
+
+  private getEffectivePlanEvents(): readonly TimedEvent[] {
+    const plan = this.lastLoadedPlan;
+    if (!plan) return [];
+    const timbres = plan.partTimbres;
+    if (!timbres || timbres.length === 0) return plan.events;
+    const timbreByPart = new Map(timbres.map((t) => [t.partId, t.instrument]));
+    return plan.events.map((ev) => {
+      const override = timbreByPart.get(ev.partId);
+      return override && override !== ev.instrument ? { ...ev, instrument: override } : ev;
+    });
+  }
+
+  private syncPartReverbSends(rampSec: number): void {
+    const plan = this.lastLoadedPlan;
+    if (!plan || !this.mixBus.setPartReverbSend) return;
+    const timbreByPart = new Map((plan.partTimbres ?? []).map((t) => [t.partId, t.instrument]));
+    const seen = new Set<string>();
+    for (const ev of plan.events) {
+      if (seen.has(ev.partId)) continue;
+      seen.add(ev.partId);
+      const effectiveInstrument = timbreByPart.get(ev.partId) ?? ev.instrument;
+      const sendGain = StudioExpressionProfile.forInstrument(effectiveInstrument).reverbSendGain;
+      this.mixBus.setPartReverbSend(ev.partId, sendGain, rampSec);
+    }
   }
 
   private logEvent(

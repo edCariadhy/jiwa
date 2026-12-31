@@ -1,7 +1,13 @@
 import type { PartTimbrePlan } from "../../contracts/playback";
 import { StagePositionVO, getFormantBankSpec, isVocalRole } from "../core/mixAndStage";
+import {
+  STUDIO_FAMILY_REVERB_SENDS,
+  synthesizeFallbackHallIrSamples,
+} from "../core/studioExpression";
 import { interpolateVowelFormants } from "../core/timbrePresets";
 import type {
+  HallReverbBusPort,
+  HallReverbTelemetry,
   PartMixBusPort,
   PartMixTarget,
   PlaybackPartRole,
@@ -42,6 +48,16 @@ interface PartBusNodes {
   readonly depthLpf: BiquadFilterNode;
   readonly depthGain: GainNode;
   readonly panner: StereoPannerNode | null;
+  reverbSendGain: GainNode | null;
+}
+
+export interface WebAudioPartMixBusOptions {
+  readonly initialReverbWetGain?: number;
+}
+
+function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(1, value));
 }
 
 function rampParam(param: AudioParam, target: number, now: number, rampSec: number): void {
@@ -55,15 +71,25 @@ function rampParam(param: AudioParam, target: number, now: number, rampSec: numb
  * Web Audio per-part mixing, 3-band parallel vocal formant bank, 2D Choir Stage spatializer,
  * and master DynamicsCompressorNode bus. Degrades cleanly in headless environments.
  */
-export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantBusPort {
+export class WebAudioPartMixBusAdapter
+  implements PartMixBusPort, TimbreFormantBusPort, HallReverbBusPort
+{
   private readonly session: WebAudioSessionAdapter;
   private readonly buses = new Map<string, PartBusNodes>();
   private readonly telemetry = new Map<string, PartBusTelemetry>();
+  private readonly partReverbSends = new Map<string, number>();
   private masterOut: AudioNode | null = null;
   private masterCtx: AudioContext | null = null;
+  private convolver: ConvolverNode | null = null;
+  private reverbReturnGain: GainNode | null = null;
+  private reverbWetGain: number;
+  private decodedIrBuffer: AudioBuffer | null = null;
+  private fallbackIrBuffer: AudioBuffer | null = null;
+  private fallbackIrCtx: AudioContext | null = null;
 
-  constructor(session: WebAudioSessionAdapter) {
+  constructor(session: WebAudioSessionAdapter, options?: WebAudioPartMixBusOptions) {
     this.session = session;
+    this.reverbWetGain = clampUnit(options?.initialReverbWetGain ?? 0);
   }
 
   ensurePartBus(partId: string, role: PlaybackPartRole): void {
@@ -149,6 +175,7 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantB
     pianoInput.connect(partMixGain);
     partMixGain.connect(depthLpf);
     depthLpf.connect(depthGain);
+    const stageOut: AudioNode = panner ?? depthGain;
     if (panner) {
       depthGain.connect(panner);
       panner.connect(master);
@@ -156,7 +183,7 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantB
       depthGain.connect(master);
     }
 
-    this.buses.set(partId, {
+    const nodes: PartBusNodes = {
       role,
       pianoInput,
       vocalInput,
@@ -165,7 +192,17 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantB
       depthLpf,
       depthGain,
       panner,
-    });
+      reverbSendGain: null,
+    };
+    this.buses.set(partId, nodes);
+
+    if (this.reverbWetGain > 0 && typeof ctx.createConvolver === "function") {
+      const convolver = this.ensureReverbChain(ctx);
+      if (convolver) {
+        this.attachPartReverbSend(ctx, partId, nodes, stageOut, convolver);
+      }
+    }
+
     const curTel = this.telemetry.get(partId)!;
     this.telemetry.set(partId, { ...curTel, activeFormantCount: formantBands.length });
   }
@@ -312,6 +349,81 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantB
     return this.ensureMasterBus(ctx);
   }
 
+  setReverbWetGain(wetGain: number, rampSec: number): void {
+    const safeWet = clampUnit(wetGain);
+    this.reverbWetGain = safeWet;
+    const ctx = this.session.getAudioContext();
+    if (!ctx || ctx.state === "closed") return;
+
+    if (safeWet === 0) {
+      if (this.reverbReturnGain && this.masterCtx === ctx) {
+        rampParam(this.reverbReturnGain.gain, 0, ctx.currentTime, rampSec);
+      }
+      return;
+    }
+
+    const convolver = this.ensureReverbChain(ctx, false);
+    if (!convolver || !this.reverbReturnGain) return;
+    rampParam(this.reverbReturnGain.gain, safeWet, ctx.currentTime, rampSec);
+  }
+
+  setPartReverbSend(partId: string, sendGain: number, rampSec: number): void {
+    const safeSend = clampUnit(sendGain);
+    this.partReverbSends.set(partId, safeSend);
+    const ctx = this.session.getAudioContext();
+    const nodes = this.buses.get(partId);
+    if (nodes?.reverbSendGain && ctx && ctx.state !== "closed") {
+      rampParam(nodes.reverbSendGain.gain, safeSend, ctx.currentTime, rampSec);
+    }
+  }
+
+  setReverbImpulseResponse(buffer: AudioBuffer | null): void {
+    if (buffer !== null && (buffer.numberOfChannels < 1 || buffer.length < 2)) {
+      return;
+    }
+    this.decodedIrBuffer = buffer;
+    const ctx = this.session.getAudioContext();
+    if (!this.convolver || !this.reverbReturnGain || !ctx || ctx.state === "closed") return;
+    if (this.masterCtx !== ctx) return;
+
+    const targetBuffer = buffer ?? this.getOrCreateFallbackIr(ctx);
+    this.convolver.normalize = true;
+    if (targetBuffer) {
+      this.convolver.buffer = targetBuffer;
+    }
+    if (this.reverbWetGain > 0) {
+      const now = ctx.currentTime;
+      this.reverbReturnGain.gain.cancelScheduledValues(now);
+      this.reverbReturnGain.gain.setValueAtTime(0.0001, now);
+      this.reverbReturnGain.gain.linearRampToValueAtTime(this.reverbWetGain, now + 0.015);
+    }
+  }
+
+  getReverbTelemetry(): HallReverbTelemetry {
+    const ctx = this.session.getAudioContext();
+    const supported = Boolean(
+      ctx && ctx.state !== "closed" && typeof ctx.createConvolver === "function"
+    );
+    let partSendCount = 0;
+    for (const nodes of this.buses.values()) {
+      if (nodes.reverbSendGain) partSendCount += 1;
+    }
+    const irSource: HallReverbTelemetry["irSource"] = !this.convolver
+      ? "none"
+      : this.decodedIrBuffer
+        ? "decoded-studio"
+        : this.fallbackIrBuffer
+          ? "synthetic-fallback"
+          : "none";
+    return {
+      supported,
+      active: Boolean(supported && this.convolver && this.reverbWetGain > 0),
+      wetGain: this.reverbWetGain,
+      irSource,
+      partSendCount,
+    };
+  }
+
   private disconnectBusNodes(nodes: PartBusNodes): void {
     try {
       nodes.pianoInput.disconnect();
@@ -324,6 +436,8 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantB
       nodes.depthLpf.disconnect();
       nodes.depthGain.disconnect();
       nodes.panner?.disconnect();
+      nodes.reverbSendGain?.disconnect();
+      nodes.reverbSendGain = null;
     } catch {
       // Ignore teardown disconnect errors.
     }
@@ -334,6 +448,28 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantB
       this.disconnectBusNodes(nodes);
     }
     this.buses.clear();
+    if (this.convolver) {
+      try {
+        this.convolver.buffer = null;
+      } catch {
+        // Ignore teardown errors.
+      }
+      try {
+        this.convolver.disconnect();
+      } catch {
+        // Ignore teardown errors.
+      }
+      this.convolver = null;
+    }
+    try {
+      this.reverbReturnGain?.disconnect();
+    } catch {
+      // Ignore teardown errors.
+    }
+    this.reverbReturnGain = null;
+    this.fallbackIrBuffer = null;
+    this.fallbackIrCtx = null;
+    this.decodedIrBuffer = null;
     try {
       this.masterOut?.disconnect();
     } catch {
@@ -341,6 +477,73 @@ export class WebAudioPartMixBusAdapter implements PartMixBusPort, TimbreFormantB
     }
     this.masterOut = null;
     this.masterCtx = null;
+  }
+
+  private ensureReverbChain(ctx: AudioContext, autoRamp = true): ConvolverNode | null {
+    if (typeof ctx.createConvolver !== "function") return null;
+    if (this.convolver && this.reverbReturnGain && this.masterCtx === ctx) {
+      return this.convolver;
+    }
+
+    const master = this.ensureMasterBus(ctx);
+    const convolver = ctx.createConvolver();
+    const returnGain = ctx.createGain();
+    returnGain.gain.setValueAtTime(0, ctx.currentTime);
+
+    const irBuffer = this.decodedIrBuffer ?? this.getOrCreateFallbackIr(ctx);
+    convolver.normalize = true;
+    if (irBuffer) {
+      convolver.buffer = irBuffer;
+    }
+
+    convolver.connect(returnGain);
+    returnGain.connect(master);
+
+    this.convolver = convolver;
+    this.reverbReturnGain = returnGain;
+
+    if (autoRamp && this.reverbWetGain > 0) {
+      rampParam(returnGain.gain, this.reverbWetGain, ctx.currentTime, 0.03);
+    }
+
+    for (const [partId, nodes] of this.buses.entries()) {
+      if (!nodes.reverbSendGain) {
+        this.attachPartReverbSend(ctx, partId, nodes, nodes.panner ?? nodes.depthGain, convolver);
+      }
+    }
+    return convolver;
+  }
+
+  private attachPartReverbSend(
+    ctx: AudioContext,
+    partId: string,
+    nodes: PartBusNodes,
+    stageOut: AudioNode,
+    convolver: ConvolverNode
+  ): void {
+    const defaultSend = isVocalRole(nodes.role)
+      ? STUDIO_FAMILY_REVERB_SENDS.choir
+      : STUDIO_FAMILY_REVERB_SENDS.piano;
+    const sendTarget = this.partReverbSends.get(partId) ?? defaultSend;
+    const sendGain = ctx.createGain();
+    sendGain.gain.setValueAtTime(sendTarget, ctx.currentTime);
+    stageOut.connect(sendGain);
+    sendGain.connect(convolver);
+    nodes.reverbSendGain = sendGain;
+  }
+
+  private getOrCreateFallbackIr(ctx: AudioContext): AudioBuffer | null {
+    if (this.fallbackIrBuffer && this.fallbackIrCtx === ctx) {
+      return this.fallbackIrBuffer;
+    }
+    if (typeof ctx.createBuffer !== "function") return null;
+    const pcm = synthesizeFallbackHallIrSamples(ctx.sampleRate ?? 44100);
+    const buffer = ctx.createBuffer(2, pcm.length, pcm.sampleRate);
+    buffer.getChannelData(0).set(pcm.left);
+    buffer.getChannelData(1).set(pcm.right);
+    this.fallbackIrBuffer = buffer;
+    this.fallbackIrCtx = ctx;
+    return buffer;
   }
 
   private ensureMasterBus(ctx: AudioContext): AudioNode {

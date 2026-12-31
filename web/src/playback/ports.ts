@@ -1,5 +1,6 @@
-import type { InstrumentKind, PartTimbrePlan } from "../contracts/playback";
+import type { InstrumentKind, PartTimbrePlan, TimedEvent } from "../contracts/playback";
 import type { PartRole, VoiceSlot } from "../contracts/score";
+import type { StudioBankCatalog, StudioBankFamily } from "./core/studioBankCatalog";
 
 export type AudioUnlockStatus = "running" | "resuming" | "unavailable";
 
@@ -150,4 +151,74 @@ export interface PlaybackLogEvent {
 export interface PlaybackLoggerPort {
   log(entry: PlaybackLogEvent): void;
   isEnabled(): boolean;
+}
+
+export type PlaybackQualityMode = "fast-offline" | "studio-samples";
+
+export interface DecodedStudioZoneAsset {
+  readonly family: StudioBankFamily;
+  readonly zoneId: number;
+  readonly sampleRate: number;
+  readonly durationSec: number;
+  readonly loop: boolean;
+  readonly loopStartSec: number;
+  readonly loopEndSec: number;
+  readonly audioBuffer: AudioBuffer;
+}
+
+export type StudioAssetLoadResult =
+  | {
+      readonly ok: true;
+      readonly decodedZones: number;
+      readonly hasImpulseResponse: boolean;
+      readonly elapsedMs: number;
+    }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "invalid-url"
+        | "timeout"
+        | "fetch-error"
+        | "decode-error"
+        | "no-context"
+        | "loop-discontinuity"
+        | "disposed";
+      readonly detail: string;
+    };
+
+export interface StudioSampleLoaderPort {
+  prefetchForEvents(events: readonly TimedEvent[], timeoutMs: number): Promise<StudioAssetLoadResult>;
+  resolveZoneAsset(
+    instrument: InstrumentKind | StudioBankFamily,
+    midiPitch: number
+  ):
+    | {
+        readonly asset: DecodedStudioZoneAsset;
+        readonly playbackRate: number;
+        readonly catalog: StudioBankCatalog;
+      }
+    | undefined;
+  getImpulseResponse(): AudioBuffer | null;
+  dispose(): void;
+}
+
+export interface HallReverbTelemetry {
+  readonly supported: boolean;
+  readonly active: boolean;
+  readonly wetGain: number;
+  readonly irSource: "none" | "synthetic-fallback" | "decoded-studio";
+  readonly partSendCount: number;
+}
+
+export interface HallReverbBusPort {
+  setReverbWetGain(wetGain: number, rampSec: number): void;
+  setPartReverbSend(partId: string, sendGain: number, rampSec: number): void;
+  setReverbImpulseResponse(buffer: AudioBuffer | null): void;
+  getReverbTelemetry(): HallReverbTelemetry;
+}
+
+export interface PlaybackQualityPort {
+  getQualityMode(): PlaybackQualityMode;
+  setQualityMode(mode: PlaybackQualityMode): void;
+  onQualityModeChange(cb: (mode: PlaybackQualityMode) => void): () => void;
 }

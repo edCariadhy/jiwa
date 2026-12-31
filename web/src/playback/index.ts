@@ -5,12 +5,32 @@ import { BrowserFrameSchedulerAdapter } from "./adapters/frameScheduler";
 import { HybridSampleVoiceAdapter } from "./adapters/hybridVoiceRenderer";
 import { WebAudioPartMixBusAdapter } from "./adapters/partMixBus";
 import { FetchWebAudioSampleLoader } from "./adapters/sampleLoader";
+import { StudioSampleLoader } from "./adapters/studioSampleLoader";
+import { StudioSampleVoiceAdapter } from "./adapters/studioSampleVoice";
 import { SynthFallbackVoiceAdapter } from "./adapters/synthFallbackVoice";
 import { WebAudioSessionAdapter } from "./adapters/webAudioSession";
 import { type PlaybackConfig, resolvePlaybackConfig } from "./config";
+import type { PlaybackQualityPort } from "./ports";
 import { WebAudioPlayer } from "./webAudioPlayer";
 
 export { resolvePlaybackConfig, type PlaybackConfig } from "./config";
+export {
+  StudioSampleLoader,
+  type StudioSampleLoaderOptions,
+} from "./adapters/studioSampleLoader";
+export {
+  StudioSampleVoiceAdapter,
+  type StudioSampleVoiceOptions,
+} from "./adapters/studioSampleVoice";
+export type {
+  DecodedStudioZoneAsset,
+  HallReverbBusPort,
+  HallReverbTelemetry,
+  PlaybackQualityMode,
+  PlaybackQualityPort,
+  StudioAssetLoadResult,
+  StudioSampleLoaderPort,
+} from "./ports";
 export {
   AudioZone,
   AudioZoneCatalog,
@@ -35,6 +55,24 @@ export {
   type StudioImpulseResponseRaw,
   type StudioZoneMapping,
 } from "./core/studioBankCatalog";
+export {
+  DEFAULT_HALL_REVERB_WET_GAIN,
+  LegatoCrossfadePlan,
+  STUDIO_FAMILY_ENVELOPES,
+  STUDIO_FAMILY_REVERB_SENDS,
+  StudioExpressionProfile,
+  StudioQualityMachine,
+  computeLegatoCrossfade,
+  computeVelocityLpfHz,
+  synthesizeFallbackHallIrSamples,
+  type FallbackHallIrSamples,
+  type LegatoPreviousVoice,
+  type StudioFamilyEnvelope,
+  type StudioQualityCommand,
+  type StudioQualityEffect,
+  type StudioQualityPhase,
+  type StudioQualitySnapshot,
+} from "./core/studioExpression";
 export { PlaybackDomainError, type PlaybackErrorCode } from "./core/errors";
 export { StagePositionVO, isVocalRole, type PartProfile } from "./core/mixAndStage";
 export { LoopWindow, TempoTrainerState } from "./core/tempoAndLoop";
@@ -76,7 +114,9 @@ export { WebAudioPlayer, type WebAudioPlayerDeps } from "./webAudioPlayer";
  * 2D Choir Stage spatializer, two-phase Hot-Swap, Loop/Tempo Trainer,
  * and automatic SynthFallback + PerformanceClock parity.
  */
-export function createWebAudioPlayer(overrides?: Partial<PlaybackConfig>): PlaybackPort {
+export function createWebAudioPlayer(
+  overrides?: Partial<PlaybackConfig>
+): PlaybackPort & PlaybackQualityPort {
   const config = resolvePlaybackConfig(overrides);
   const audioSession = new WebAudioSessionAdapter();
   const audioContextClock = new AudioContextClockAdapter(audioSession);
@@ -87,17 +127,34 @@ export function createWebAudioPlayer(overrides?: Partial<PlaybackConfig>): Playb
     maxLeadingTrimMs: config.maxLeadingTrimMs,
     maxLoopDiscontinuity: config.maxLoopDiscontinuity,
   });
+  const studioSampleLoader = new StudioSampleLoader(audioSession, {
+    audioBaseUrl: config.audioBaseUrl,
+    studioManifestFile: config.studioManifestFile,
+    maxLoopDiscontinuity: config.maxLoopDiscontinuity,
+  });
   const mixBus = new WebAudioPartMixBusAdapter(audioSession);
-  const hybridVoice = new HybridSampleVoiceAdapter(
-    audioSession,
-    sampleLoader,
-    mixBus,
-    config.releaseFadeSec
-  );
   const synthVoice = new SynthFallbackVoiceAdapter(
     audioSession,
     mixBus,
     config.releaseFadeSec
+  );
+  const hybridVoice = new HybridSampleVoiceAdapter(
+    audioSession,
+    sampleLoader,
+    mixBus,
+    config.releaseFadeSec,
+    synthVoice
+  );
+  let playerRef: WebAudioPlayer | null = null;
+  const studioVoice = new StudioSampleVoiceAdapter(
+    audioSession,
+    studioSampleLoader,
+    mixBus,
+    hybridVoice,
+    {
+      releaseFadeSec: config.releaseFadeSec,
+      isEnabled: () => playerRef?.getQualityMode() === "studio-samples",
+    }
   );
   const auditionVoice = new HybridAuditionVoiceAdapter(
     audioSession,
@@ -107,16 +164,19 @@ export function createWebAudioPlayer(overrides?: Partial<PlaybackConfig>): Playb
   );
   const scheduler = new BrowserFrameSchedulerAdapter();
 
-  return new WebAudioPlayer({
+  playerRef = new WebAudioPlayer({
     config,
     audioSession,
     audioContextClock,
     performanceClock,
     sampleLoader,
+    studioSampleLoader,
     mixBus,
+    studioVoice,
     hybridVoice,
     synthVoice,
     auditionVoice,
     scheduler,
   });
+  return playerRef;
 }
