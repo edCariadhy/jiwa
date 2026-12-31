@@ -43,7 +43,7 @@ interface BandpassBiquad {
   readonly gain: number; z1: number; z2: number;
 }
 
-interface SlicedRenderNote {
+export interface SlicedRenderNote {
   readonly partId: string;
   readonly instrument: InstrumentKind;
   readonly midiPitch: number;
@@ -380,7 +380,7 @@ export class StemRenderSpec {
   }
 }
 
-function synthesizeNoteIntoBuffer(buffer: StereoPcmBuffer, note: SlicedRenderNote): void {
+export function synthesizeNoteIntoBuffer(buffer: StereoPcmBuffer, note: SlicedRenderNote): void {
   const sr = buffer.sampleRate;
   const startFrame = Math.floor(note.onsetSec * sr);
   const sampleCount = Math.ceil((note.durSec + note.releaseSec) * sr);

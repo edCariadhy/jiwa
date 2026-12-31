@@ -1,4 +1,4 @@
-import type { PlaybackPort } from "../contracts/playback";
+import type { InstrumentKind, PlaybackPort } from "../contracts/playback";
 import { HybridAuditionVoiceAdapter } from "./adapters/auditionVoice";
 import { AudioContextClockAdapter, PerformanceClockAdapter } from "./adapters/clocks";
 import { BrowserFrameSchedulerAdapter } from "./adapters/frameScheduler";
@@ -10,7 +10,14 @@ import { StudioSampleVoiceAdapter } from "./adapters/studioSampleVoice";
 import { SynthFallbackVoiceAdapter } from "./adapters/synthFallbackVoice";
 import { WebAudioSessionAdapter } from "./adapters/webAudioSession";
 import { type PlaybackConfig, resolvePlaybackConfig } from "./config";
-import type { PlaybackQualityPort } from "./ports";
+import type { StudioBankFamily } from "./core/studioBankCatalog";
+import type {
+  OfflineStereoIrPcm,
+  OfflineStudioAssetResolverPort,
+  OfflineStudioZoneResolution,
+  PlaybackQualityPort,
+  StudioSampleLoaderPort,
+} from "./ports";
 import { WebAudioPlayer } from "./webAudioPlayer";
 
 export { resolvePlaybackConfig, type PlaybackConfig } from "./config";
@@ -26,6 +33,10 @@ export type {
   DecodedStudioZoneAsset,
   HallReverbBusPort,
   HallReverbTelemetry,
+  OfflineStereoIrPcm,
+  OfflineStudioAssetResolverPort,
+  OfflineStudioZonePcm,
+  OfflineStudioZoneResolution,
   PlaybackQualityMode,
   PlaybackQualityPort,
   StudioAssetLoadResult,
@@ -106,7 +117,65 @@ export {
   type StemExportRequest,
   type StemExportResult,
 } from "./core/stemExporter";
+export {
+  DEFAULT_MAX_REVERB_TAIL_SEC,
+  InMemoryStudioPcmResolver,
+  NaturalStudioStemExporter,
+  createInMemoryStudioPcmResolver,
+  createNaturalStemExporter,
+  decodeStereoIrWav16,
+  decodeWav16Pcm,
+  renderNaturalStemWav,
+  type DecodedWav16Pcm,
+  type NaturalStemExporterOptions,
+} from "./core/naturalStemRenderer";
 export { WebAudioPlayer, type WebAudioPlayerDeps } from "./webAudioPlayer";
+
+/**
+ * Bridges a live StudioSampleLoaderPort to the pure OfflineStudioAssetResolverPort
+ * without leaking Web Audio buffer types into playback/core.
+ */
+export function createStudioLoaderOfflineResolver(
+  loader: StudioSampleLoaderPort
+): OfflineStudioAssetResolverPort {
+  return {
+    resolveZonePcm(
+      instrument: InstrumentKind | StudioBankFamily,
+      midiPitch: number
+    ): OfflineStudioZoneResolution | undefined {
+      const resolved = loader.resolveZoneAsset(instrument, midiPitch);
+      if (!resolved) return undefined;
+      const { asset, playbackRate } = resolved;
+      const samples = asset.audioBuffer.getChannelData(0);
+      const maxStart = Math.max(0, samples.length - 1);
+      const loopStartSample = asset.loop
+        ? Math.min(maxStart, Math.max(0, Math.round(asset.loopStartSec * asset.sampleRate)))
+        : 0;
+      const loopEndSample = asset.loop
+        ? Math.min(samples.length, Math.max(loopStartSample + 1, Math.round(asset.loopEndSec * asset.sampleRate)))
+        : samples.length;
+      return {
+        zone: {
+          family: asset.family,
+          zoneId: asset.zoneId,
+          sampleRate: asset.sampleRate,
+          samples,
+          loop: asset.loop && loopEndSample > loopStartSample,
+          loopStartSample,
+          loopEndSample,
+        },
+        playbackRate,
+      };
+    },
+    getImpulseResponsePcm(): OfflineStereoIrPcm | null {
+      const ir = loader.getImpulseResponse();
+      if (!ir) return null;
+      const left = ir.getChannelData(0);
+      const right = ir.numberOfChannels >= 2 ? ir.getChannelData(1) : left;
+      return { sampleRate: ir.sampleRate, left, right };
+    },
+  };
+}
 
 /**
  * Composition root constructing a fully wired PlaybackPort backed by
