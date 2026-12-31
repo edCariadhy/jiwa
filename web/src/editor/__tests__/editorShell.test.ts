@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { EditorShell } from "../adapters/editorShell";
+import type { EditorPlaybackQualityMode, EditorPlaybackQualityPort } from "../adapters/timbrePanelView";
 import { ImportFileRejectedError, MUSICXML_FILE_ACCEPT } from "../domain/importFilePolicy";
 import {
   FakeAgentBridge,
@@ -791,5 +792,73 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(timbrePanel.hidden).toBe(true);
 
     shell.dispose();
+  });
+
+  it("NPU-02: syncs initial pbQuality mode, forwards UI changes, reacts to external updates, and unsubscribes on dispose", async () => {
+    let mode: EditorPlaybackQualityMode = "studio-samples";
+    const listeners = new Set<(m: EditorPlaybackQualityMode) => void>();
+    const unsubSpy = vi.fn();
+    const setQualityMode = vi.fn((next: EditorPlaybackQualityMode) => {
+      mode = next;
+      for (const cb of listeners) cb(mode);
+    });
+    const pbQuality: EditorPlaybackQualityPort = {
+      getQualityMode: () => mode,
+      setQualityMode,
+      onQualityModeChange: (cb) => {
+        listeners.add(cb);
+        return () => {
+          listeners.delete(cb);
+          unsubSpy();
+        };
+      },
+    };
+
+    const core = new FakeScoreCore();
+    const engraver = new FakeEngraver();
+    const playback = new FakePlayback();
+    const files = new FakeFiles();
+    const ui = new FakeUi();
+    const shell = new EditorShell({
+      coreLife: core,
+      coreCmd: core,
+      coreQuery: core,
+      corePersist: core,
+      coreInterop: core,
+      engraver,
+      pbCtrl: playback,
+      pbPlan: playback,
+      pbRehearse: playback,
+      pbAudition: playback,
+      pbObs: playback,
+      pbQuality,
+      files,
+      ui,
+      config: { initialPreset: "satb-choir" },
+    });
+
+    const root = document.createElement("div");
+    await shell.mount(root);
+    shell.flushPendingRender();
+
+    const select = root.querySelector('[data-testid="playback-quality-select"]') as HTMLSelectElement;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe("studio-samples");
+
+    // UI change -> pbQuality.setQualityMode
+    select.value = "fast-offline";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(setQualityMode).toHaveBeenCalledWith("fast-offline");
+    expect(mode).toBe("fast-offline");
+
+    // External notification -> DOM sync
+    mode = "studio-samples";
+    for (const cb of listeners) cb("studio-samples");
+    expect(select.value).toBe("studio-samples");
+
+    // Dispose cleans up listener
+    shell.dispose();
+    expect(unsubSpy).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
   });
 });

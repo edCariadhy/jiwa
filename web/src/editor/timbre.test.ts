@@ -816,3 +816,69 @@ describe("TU4-04: EditorShell timbre hydration, persistence, audition & keyboard
     container.remove();
   });
 });
+
+describe("NPU-02: TimbrePanelView Playback Quality selector", () => {
+  it("omits playback-quality-select when quality callbacks are omitted", () => {
+    const view = new TimbrePanelView({ dispatch: vi.fn() });
+    expect(view.root.querySelector('[data-testid="playback-quality-select"]')).toBeNull();
+  });
+
+  it("renders Fast Offline / Studio Samples, notifies changes, snaps back when locked, syncs externally, and stays enabled on read-only #s= links", () => {
+    const dispatch = vi.fn();
+    let mode: "fast-offline" | "studio-samples" = "fast-offline";
+    let locked = false;
+    const onSelectQualityMode = vi.fn((next: "fast-offline" | "studio-samples") => {
+      if (!locked) mode = next;
+    });
+
+    const view = new TimbrePanelView({
+      dispatch,
+      getQualityMode: () => mode,
+      onSelectQualityMode,
+    });
+    document.body.appendChild(view.root);
+
+    const session = makeBootedSession();
+    session.applyAction({ type: "ToggleTimbrePanel", open: true });
+    view.render(session.snapshot());
+
+    const select = view.root.querySelector('[data-testid="playback-quality-select"]') as HTMLSelectElement;
+    expect(select).not.toBeNull();
+    expect(select.disabled).toBe(false);
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["fast-offline", "Fast Offline"],
+      ["studio-samples", "Studio Samples"],
+    ]);
+    expect(select.value).toBe("fast-offline");
+
+    // Switching to studio-samples updates mode
+    select.value = "studio-samples";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(onSelectQualityMode).toHaveBeenCalledWith("studio-samples");
+    expect(select.value).toBe("studio-samples");
+
+    // External syncQualityMode updates DOM
+    view.syncQualityMode("fast-offline");
+    expect(select.value).toBe("fast-offline");
+
+    // Locked (?audio=synth) snaps DOM back immediately to fast-offline
+    mode = "fast-offline";
+    locked = true;
+    view.syncQualityMode("fast-offline");
+    onSelectQualityMode.mockClear();
+    select.value = "studio-samples";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(onSelectQualityMode).toHaveBeenCalledWith("studio-samples");
+    expect(select.value).toBe("fast-offline");
+
+    // Read-only #s= link keeps quality selector enabled while preset select stays disabled
+    locked = false;
+    const lockedSession = makeBootedSession(makeScoreWithCustom(), true);
+    lockedSession.applyAction({ type: "ToggleTimbrePanel", open: true });
+    view.render(lockedSession.snapshot());
+    expect(select.disabled).toBe(false);
+    expect((view.root.querySelector('[data-testid="timbre-preset-select"]') as HTMLSelectElement).disabled).toBe(true);
+
+    view.root.remove();
+  });
+});
