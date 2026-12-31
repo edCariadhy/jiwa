@@ -189,14 +189,66 @@ describe("Wave 2 Arrange Studio Ergonomics Views", () => {
     expect(picker.hidden).toBe(true);
     expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "AddPart", role: "piano", clefs: ["treble", "bass"] }));
 
-    // Collapse toggle
+    // Direct row interactions: FocusPart, SetStaffClef, SetPartInstrument, SetPartTransposition, RemovePart
+    dispatch.mockClear();
+    focusCanvas.mockClear();
+    (rows[1]?.querySelector('[data-testid="part-select-btn"]') as HTMLButtonElement).click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "FocusPart", partId: "p_cl" });
+
+    const pnoBassClef = rows[2]?.querySelectorAll('[data-testid="part-row-clef"]')[1] as HTMLSelectElement;
+    pnoBassClef.value = "tenor";
+    pnoBassClef.dispatchEvent(new Event("change"));
+    expect(dispatch).toHaveBeenCalledWith({ type: "SetStaffClef", staffId: "s_pno_l", clef: "tenor" });
+
+    const instSelect = rows[1]?.querySelector('[data-testid="part-row-instrument"]') as HTMLSelectElement;
+    instSelect.value = "violin";
+    instSelect.dispatchEvent(new Event("change"));
+    expect(dispatch).toHaveBeenCalledWith({ type: "SetPartInstrument", partId: "p_cl", role: "violin" });
+
+    clTranspose.value = "bb";
+    clTranspose.dispatchEvent(new Event("change"));
+    expect(dispatch).toHaveBeenCalledWith({
+      type: "SetPartTransposition",
+      partId: "p_cl",
+      transpose: { diatonic: -1, chromatic: -2, octaveChange: 0 },
+    });
+
+    (rows[1]?.querySelector('[data-testid="part-remove-btn"]') as HTMLButtonElement).click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "RemovePart", partId: "p_cl" });
+    expect(focusCanvas).toHaveBeenCalledTimes(5);
+
+    // Rejected command reconciliation: non-focused stale <select> values snap back to snapshot
+    dock.render(session.snapshot());
+    expect(pnoBassClef.value).toBe("bass");
+    expect(instSelect.value).toBe("clarinet");
+    expect(clTranspose.value).toBe("custom:-3:-5:0");
+
+    // Tab switching: Parts & Staves <-> Notation
+    const partsTab = dock.root.querySelector('[data-testid="dock-tab-parts"]') as HTMLButtonElement;
+    const notationTab = dock.root.querySelector('[data-testid="dock-tab-notation"]') as HTMLButtonElement;
+    expect(partsTab.getAttribute("aria-selected")).toBe("true");
+    notationTab.click();
+    expect(notationTab.getAttribute("aria-selected")).toBe("true");
+    expect(partsTab.getAttribute("aria-selected")).toBe("false");
+    expect(dock.root.querySelector('[data-testid="notation-palette"]')).not.toBeNull();
+    partsTab.click();
+    expect(partsTab.getAttribute("aria-selected")).toBe("true");
+
+    // Collapse toggle hides dock title so 36px collapsed rail never clips the expand button, then re-expands cleanly
     focusCanvas.mockClear();
     const toggle = dock.root.querySelector('[data-testid="arrange-left-dock-toggle"]') as HTMLButtonElement;
+    const titleEl = dock.root.querySelector(".jiwa-dock-title") as HTMLElement;
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(titleEl.hidden).toBe(false);
     toggle.click();
     expect(dock.root.classList.contains("is-collapsed")).toBe(true);
+    expect(titleEl.hidden).toBe(true);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(focusCanvas).toHaveBeenCalledTimes(1);
+    toggle.click();
+    expect(dock.root.classList.contains("is-collapsed")).toBe(false);
+    expect(titleEl.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
 
     // Solo score disables part-remove-btn (M-6.3) and hides Split Divisi on non-vocal melody
     session.applyAction({ type: "BootSucceeded", score: makeSoloScore(), history: HIST, diagnostics: [] });

@@ -1,12 +1,6 @@
 import type { ClefKind, PartDTO, PartRole, ScoreDTO } from "../../contracts";
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
-import {
-  CANONICAL_PART_ROLES,
-  EnsemblePartPolicy,
-  PART_ROLE_LABELS,
-  TRANSPOSITION_PRESETS,
-  TranspositionSelectModel,
-} from "../domain/ensemblePartPolicy";
+import { CANONICAL_PART_ROLES, EnsemblePartPolicy, PART_ROLE_LABELS, TRANSPOSITION_PRESETS, TranspositionSelectModel } from "../domain/ensemblePartPolicy";
 import { STAFF_ADD_CATALOG, StaffArrangePolicy } from "../domain/staffArrangePolicy";
 import { ArrangeNotationPaletteView } from "./arrangeNotationPaletteView";
 
@@ -22,10 +16,31 @@ const CLEF_OPTIONS: readonly { readonly value: ClefKind; readonly label: string 
   { value: "tenor", label: "Tenor" },
   { value: "bass", label: "Bass" },
 ];
+const ROLE_OPTIONS = CANONICAL_PART_ROLES.map((r) => ({ value: r, label: PART_ROLE_LABELS[r] }));
+const TRANSPOSE_OPTIONS = TRANSPOSITION_PRESETS.map((p) => ({ value: p.id, label: p.label }));
 
-/**
- * Pure zero-DOM Value Object projecting EditorSnapshot into Arrange Left Dock state.
- */
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function appendOptions(sel: HTMLSelectElement, items: readonly { readonly value: string; readonly label: string }[]): void {
+  for (const item of items) {
+    const opt = document.createElement("option");
+    opt.value = item.value;
+    opt.textContent = item.label;
+    sel.appendChild(opt);
+  }
+}
+
+function syncSelectValue(sel: HTMLSelectElement, expected: string): void {
+  if (typeof document !== "undefined" && document.activeElement === sel) return;
+  if (sel.value !== expected) sel.value = expected;
+}
+
+/** Pure zero-DOM Value Object projecting EditorSnapshot into Arrange Left Dock state. */
 export class ArrangeLeftDockViewModel {
   public readonly visible: boolean;
   public readonly score: ScoreDTO | null;
@@ -38,9 +53,7 @@ export class ArrangeLeftDockViewModel {
     this.score = snap.score;
     this.visible = snap.posture === "arrange" && snap.score !== null;
     this.parts = snap.score?.parts ?? [];
-    this.activePartId = snap.score
-      ? EnsemblePartPolicy.resolveActivePart(snap.score, snap.cursor, snap.selection)?.partId ?? null
-      : null;
+    this.activePartId = snap.score ? EnsemblePartPolicy.resolveActivePart(snap.score, snap.cursor, snap.selection)?.partId ?? null : null;
     this.readOnly = snap.rehearsal.readOnlyHashLock;
     this.canRemovePart = StaffArrangePolicy.canRemovePart(snap.score) && !this.readOnly;
   }
@@ -53,26 +66,16 @@ export class ArrangeLeftDockViewModel {
     const partSig = this.parts
       .map((p) => {
         const staves = p.staves.map((s) => `${s.staffId}:${s.clef}`).join(",");
-        const tr = p.transpose
-          ? `${p.transpose.diatonic ?? 0}:${p.transpose.chromatic ?? 0}:${p.transpose.octaveChange ?? 0}`
-          : "0:0:0";
+        const tr = p.transpose ? `${p.transpose.diatonic ?? 0}:${p.transpose.chromatic ?? 0}:${p.transpose.octaveChange ?? 0}` : "0:0:0";
         return `${p.partId}|${p.name}|${p.shortName}|${p.role}|${staves}|${tr}`;
       })
       .join(";");
     return `${this.parts.length}:${this.readOnly ? "1" : "0"}::${partSig}`;
   }
 
-  public isActivePart(partId: string): boolean {
-    return this.activePartId === partId;
-  }
-
-  public isVocalDivisiEligible(part: PartDTO): boolean {
-    return StaffArrangePolicy.isVocalDivisiEligible(part.role);
-  }
-
-  public transpositionModelFor(part: PartDTO): TranspositionSelectModel {
-    return TranspositionSelectModel.fromPart(part);
-  }
+  public isActivePart(partId: string): boolean { return this.activePartId === partId; }
+  public isVocalDivisiEligible(part: PartDTO): boolean { return StaffArrangePolicy.isVocalDivisiEligible(part.role); }
+  public transpositionModelFor(part: PartDTO): TranspositionSelectModel { return TranspositionSelectModel.fromPart(part); }
 }
 
 interface PartRowRef {
@@ -93,6 +96,7 @@ export class ArrangeLeftDockView {
   public readonly root: HTMLElement;
   private readonly cb: ArrangeLeftDockCallbacks;
   private readonly headerEl: HTMLDivElement;
+  private readonly titleEl: HTMLSpanElement;
   private readonly toggleBtn: HTMLButtonElement;
   private readonly tabsEl: HTMLDivElement;
   private readonly partsTabBtn: HTMLButtonElement;
@@ -104,7 +108,6 @@ export class ArrangeLeftDockView {
   private readonly addPicker: HTMLDivElement;
   private readonly notationPanel: HTMLDivElement;
   private readonly notationPalette: ArrangeNotationPaletteView;
-
   private readonly rowRefs = new Map<string, PartRowRef>();
   private collapsed = false;
   private activeTab: "parts" | "notation" = "parts";
@@ -115,79 +118,48 @@ export class ArrangeLeftDockView {
 
   public constructor(cb: ArrangeLeftDockCallbacks) {
     this.cb = cb;
-
-    this.root = document.createElement("aside");
-    this.root.className = "jiwa-left-dock";
+    this.root = el("aside", "jiwa-left-dock");
     this.root.dataset.testid = "arrange-left-dock";
     this.root.setAttribute("aria-label", "Arrange Studio Dock");
     this.root.hidden = true;
 
-    this.headerEl = document.createElement("div");
-    this.headerEl.className = "jiwa-dock-header";
-    const title = document.createElement("span");
-    title.className = "jiwa-dock-title";
-    title.textContent = "Studio";
-    this.toggleBtn = document.createElement("button");
-    this.toggleBtn.type = "button";
-    this.toggleBtn.className = "jiwa-btn";
-    this.toggleBtn.dataset.testid = "arrange-left-dock-toggle";
-    this.toggleBtn.setAttribute("aria-expanded", "true");
-    this.toggleBtn.setAttribute("aria-label", "Toggle Arrange Studio Dock");
-    this.toggleBtn.textContent = "«";
-    this.toggleBtn.addEventListener("click", () => {
+    this.headerEl = el("div", "jiwa-dock-header");
+    this.titleEl = el("span", "jiwa-dock-title", "Studio");
+    this.toggleBtn = this.buildButton("jiwa-btn", "«", "arrange-left-dock-toggle", () => {
       this.collapsed = !this.collapsed;
       this.syncCollapseAndTabs();
       this.cb.focusCanvas();
     });
-    this.headerEl.append(title, this.toggleBtn);
+    this.toggleBtn.setAttribute("aria-expanded", "true");
+    this.toggleBtn.setAttribute("aria-label", "Toggle Arrange Studio Dock");
+    this.headerEl.append(this.titleEl, this.toggleBtn);
 
-    this.tabsEl = document.createElement("div");
-    this.tabsEl.className = "jiwa-dock-tabs";
+    this.tabsEl = el("div", "jiwa-dock-tabs");
     this.tabsEl.setAttribute("role", "tablist");
-    this.partsTabBtn = this.buildTab("dock-tab-parts", "Parts & Staves", () => {
-      this.activeTab = "parts";
-      this.syncCollapseAndTabs();
-    });
-    this.notationTabBtn = this.buildTab("dock-tab-notation", "Notation", () => {
-      this.activeTab = "notation";
-      this.syncCollapseAndTabs();
-    });
+    this.partsTabBtn = this.buildTab("dock-tab-parts", "Parts & Staves", () => { this.activeTab = "parts"; this.syncCollapseAndTabs(); });
+    this.notationTabBtn = this.buildTab("dock-tab-notation", "Notation", () => { this.activeTab = "notation"; this.syncCollapseAndTabs(); });
     this.tabsEl.append(this.partsTabBtn, this.notationTabBtn);
 
-    this.bodyEl = document.createElement("div");
-    this.bodyEl.className = "jiwa-dock-body";
-
-    this.partsPanel = document.createElement("div");
+    this.bodyEl = el("div", "jiwa-dock-body");
+    this.partsPanel = el("div", "");
     this.partsPanel.setAttribute("role", "tabpanel");
-    this.partsList = document.createElement("div");
-    this.partsList.className = "jiwa-part-row-controls";
-
-    this.addToggleBtn = document.createElement("button");
-    this.addToggleBtn.type = "button";
-    this.addToggleBtn.className = "jiwa-btn";
-    this.addToggleBtn.textContent = "+ Add Staff";
+    this.partsList = el("div", "jiwa-part-row-controls");
+    this.addToggleBtn = this.buildButton("jiwa-btn", "+ Add Staff", "", () => { this.addPickerOpen = !this.addPickerOpen; this.syncAddPicker(); });
     this.addToggleBtn.setAttribute("aria-expanded", "false");
-    this.addToggleBtn.addEventListener("click", () => {
-      this.addPickerOpen = !this.addPickerOpen;
-      this.syncAddPicker();
-    });
-
     this.addPicker = this.buildAddPartPicker();
     this.partsPanel.append(this.partsList, this.addToggleBtn, this.addPicker);
 
-    this.notationPanel = document.createElement("div");
+    this.notationPanel = el("div", "");
     this.notationPanel.setAttribute("role", "tabpanel");
     this.notationPanel.hidden = true;
     this.notationPalette = new ArrangeNotationPaletteView(cb);
     this.notationPanel.appendChild(this.notationPalette.root);
-
     this.bodyEl.append(this.partsPanel, this.notationPanel);
   }
 
   public render(snap: EditorSnapshot): void {
     const vm = ArrangeLeftDockViewModel.fromSnapshot(snap);
     this.currentScore = vm.score;
-
     if (!vm.visible) {
       this.root.hidden = true;
       this.root.replaceChildren();
@@ -197,20 +169,17 @@ export class ArrangeLeftDockView {
       this.rowRefs.clear();
       return;
     }
-
     if (!this.mountedInArrange) {
       this.root.hidden = false;
       this.root.append(this.headerEl, this.tabsEl, this.bodyEl);
       this.mountedInArrange = true;
     }
-
     const sig = vm.structuralSignature();
     if (sig !== this.lastStructSig) {
       this.rebuildPartRows(vm);
       this.lastStructSig = sig;
     }
     this.patchPartRows(vm);
-
     this.addToggleBtn.disabled = vm.readOnly;
     if (vm.readOnly) this.addPickerOpen = false;
     this.syncAddPicker();
@@ -238,44 +207,36 @@ export class ArrangeLeftDockView {
       else ref.selectBtn.removeAttribute("aria-current");
       ref.removeBtn.disabled = !vm.canRemovePart;
       if (ref.splitBtn) ref.splitBtn.disabled = vm.readOnly;
-      for (const cs of ref.clefSelects) cs.disabled = vm.readOnly;
+      part.staves.forEach((staff, idx) => {
+        const cs = ref.clefSelects[idx];
+        if (!cs) return;
+        cs.disabled = vm.readOnly;
+        syncSelectValue(cs, staff.clef);
+      });
       ref.instrumentSelect.disabled = vm.readOnly;
+      syncSelectValue(ref.instrumentSelect, part.role);
       ref.transposeSelect.disabled = vm.readOnly;
+      syncSelectValue(ref.transposeSelect, vm.transpositionModelFor(part).selectedValue);
     }
   }
 
   private buildPartRow(part: PartDTO, vm: ArrangeLeftDockViewModel): PartRowRef {
-    const row = document.createElement("div");
-    row.className = "jiwa-part-row";
+    const row = el("div", "jiwa-part-row");
     row.dataset.testid = "part-row";
     row.dataset.partId = part.partId;
-
-    const header = document.createElement("div");
-    header.className = "jiwa-part-row-header";
-    const selectBtn = document.createElement("button");
-    selectBtn.type = "button";
-    selectBtn.className = "jiwa-btn";
-    selectBtn.dataset.testid = "part-select-btn";
-    selectBtn.textContent = part.name;
-    selectBtn.addEventListener("click", () => {
+    const header = el("div", "jiwa-part-row-header");
+    const selectBtn = this.buildButton("jiwa-btn", part.name, "part-select-btn", () => {
       this.cb.dispatch({ type: "FocusPart", partId: part.partId });
       this.cb.focusCanvas();
     });
-
-    const removeBtn = document.createElement("button");
-    removeBtn.type = "button";
-    removeBtn.className = "jiwa-btn";
-    removeBtn.dataset.testid = "part-remove-btn";
-    removeBtn.textContent = "Remove";
-    removeBtn.disabled = !vm.canRemovePart;
-    removeBtn.addEventListener("click", () => {
+    const removeBtn = this.buildButton("jiwa-btn", "Remove", "part-remove-btn", () => {
       this.cb.dispatch({ type: "RemovePart", partId: part.partId });
       this.cb.focusCanvas();
     });
+    removeBtn.disabled = !vm.canRemovePart;
     header.append(selectBtn, removeBtn);
 
-    const controls = document.createElement("div");
-    controls.className = "jiwa-part-row-controls";
+    const controls = el("div", "jiwa-part-row-controls");
     const clefSelects = part.staves.map((staff) => {
       const sel = this.buildClefSelect(staff.staffId, staff.clef, vm.readOnly);
       controls.appendChild(sel);
@@ -285,46 +246,28 @@ export class ArrangeLeftDockView {
     const transposeSelect = this.buildTranspositionSelect(part, vm);
     controls.append(instrumentSelect, transposeSelect);
 
-    let splitBtn: HTMLButtonElement | null = null;
-    if (vm.isVocalDivisiEligible(part)) {
-      const actions = document.createElement("div");
-      actions.className = "jiwa-part-row-actions";
-      splitBtn = document.createElement("button");
-      splitBtn.type = "button";
-      splitBtn.className = "jiwa-btn";
-      splitBtn.dataset.testid = "part-split-divisi-btn";
-      splitBtn.textContent = "Split Divisi";
-      splitBtn.disabled = vm.readOnly;
-      splitBtn.addEventListener("click", () => {
-        if (!this.currentScore) return;
-        const action = StaffArrangePolicy.buildSplitDivisiAction(this.currentScore, part.partId);
-        if (!action) return;
-        this.cb.dispatch(action);
-        this.cb.focusCanvas();
-      });
-      actions.appendChild(splitBtn);
-      row.append(header, controls, actions);
-    } else {
-      row.append(header, controls);
-    }
+    const split = vm.isVocalDivisiEligible(part) ? this.buildSplitDivisiActions(part.partId, vm.readOnly) : null;
+    if (split) row.append(header, controls, split.actions);
+    else row.append(header, controls);
+    return { row, selectBtn, splitBtn: split?.btn ?? null, removeBtn, clefSelects, instrumentSelect, transposeSelect };
+  }
 
-    return { row, selectBtn, splitBtn, removeBtn, clefSelects, instrumentSelect, transposeSelect };
+  private buildSplitDivisiActions(partId: string, readOnly: boolean): { actions: HTMLDivElement; btn: HTMLButtonElement } {
+    const actions = el("div", "jiwa-part-row-actions");
+    const btn = this.buildButton("jiwa-btn", "Split Divisi", "part-split-divisi-btn", () => {
+      const action = this.currentScore ? StaffArrangePolicy.buildSplitDivisiAction(this.currentScore, partId) : null;
+      if (!action) return;
+      this.cb.dispatch(action);
+      this.cb.focusCanvas();
+    });
+    btn.disabled = readOnly;
+    actions.appendChild(btn);
+    return { actions, btn };
   }
 
   private buildClefSelect(staffId: string, clef: ClefKind, readOnly: boolean): HTMLSelectElement {
-    const sel = document.createElement("select");
-    sel.className = "jiwa-token-chip";
-    sel.dataset.testid = "part-row-clef";
+    const sel = this.createSelect("part-row-clef", `Clef for staff ${staffId}`, readOnly, CLEF_OPTIONS, clef);
     sel.dataset.staffId = staffId;
-    sel.setAttribute("aria-label", `Clef for staff ${staffId}`);
-    sel.disabled = readOnly;
-    for (const opt of CLEF_OPTIONS) {
-      const el = document.createElement("option");
-      el.value = opt.value;
-      el.textContent = opt.label;
-      sel.appendChild(el);
-    }
-    sel.value = clef;
     sel.addEventListener("change", () => {
       this.cb.dispatch({ type: "SetStaffClef", staffId, clef: sel.value as ClefKind });
       this.cb.focusCanvas();
@@ -333,18 +276,7 @@ export class ArrangeLeftDockView {
   }
 
   private buildInstrumentSelect(partId: string, role: PartRole, readOnly: boolean): HTMLSelectElement {
-    const sel = document.createElement("select");
-    sel.className = "jiwa-token-chip";
-    sel.dataset.testid = "part-row-instrument";
-    sel.setAttribute("aria-label", `Instrument for part ${partId}`);
-    sel.disabled = readOnly;
-    for (const r of CANONICAL_PART_ROLES) {
-      const opt = document.createElement("option");
-      opt.value = r;
-      opt.textContent = PART_ROLE_LABELS[r];
-      sel.appendChild(opt);
-    }
-    sel.value = role;
+    const sel = this.createSelect("part-row-instrument", `Instrument for part ${partId}`, readOnly, ROLE_OPTIONS, role);
     sel.addEventListener("change", () => {
       this.cb.dispatch({ type: "SetPartInstrument", partId, role: sel.value as PartRole });
       this.cb.focusCanvas();
@@ -353,18 +285,8 @@ export class ArrangeLeftDockView {
   }
 
   private buildTranspositionSelect(part: PartDTO, vm: ArrangeLeftDockViewModel): HTMLSelectElement {
-    const sel = document.createElement("select");
-    sel.className = "jiwa-token-chip";
-    sel.dataset.testid = "part-row-transposition";
-    sel.setAttribute("aria-label", `Transposition for part ${part.partId}`);
-    sel.disabled = vm.readOnly;
-    for (const preset of TRANSPOSITION_PRESETS) {
-      const opt = document.createElement("option");
-      opt.value = preset.id;
-      opt.textContent = preset.label;
-      sel.appendChild(opt);
-    }
     const model = vm.transpositionModelFor(part);
+    const sel = this.createSelect("part-row-transposition", `Transposition for part ${part.partId}`, vm.readOnly, TRANSPOSE_OPTIONS, model.selectedValue);
     const custom = model.customOption();
     if (custom) {
       const opt = document.createElement("option");
@@ -372,8 +294,8 @@ export class ArrangeLeftDockView {
       opt.textContent = custom.label;
       opt.dataset.custom = "true";
       sel.appendChild(opt);
+      sel.value = custom.value;
     }
-    sel.value = model.selectedValue;
     sel.addEventListener("change", () => {
       const parsed = TranspositionSelectModel.parseOptionValue(sel.value);
       if (!parsed.ok) return;
@@ -384,34 +306,22 @@ export class ArrangeLeftDockView {
   }
 
   private buildAddPartPicker(): HTMLDivElement {
-    const picker = document.createElement("div");
-    picker.className = "jiwa-add-part-picker";
+    const picker = el("div", "jiwa-add-part-picker");
     picker.dataset.testid = "add-part-picker";
     picker.hidden = true;
-
     for (const group of STAFF_ADD_CATALOG) {
-      const wrap = document.createElement("div");
-      wrap.className = "jiwa-add-part-group";
-      const heading = document.createElement("div");
-      heading.className = "jiwa-add-part-group-title";
-      heading.textContent = group.label;
-      wrap.appendChild(heading);
-
+      const wrap = el("div", "jiwa-add-part-group");
+      wrap.appendChild(el("div", "jiwa-add-part-group-title", group.label));
       for (const item of group.items) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "jiwa-btn";
-        btn.dataset.templateId = item.id;
-        btn.textContent = item.label;
-        btn.addEventListener("click", () => {
-          if (!this.currentScore) return;
-          const action = StaffArrangePolicy.buildCatalogAddPartAction(this.currentScore, item.id);
+        const btn = this.buildButton("jiwa-btn", item.label, "", () => {
+          const action = this.currentScore ? StaffArrangePolicy.buildCatalogAddPartAction(this.currentScore, item.id) : null;
           if (!action) return;
           this.addPickerOpen = false;
           this.syncAddPicker();
           this.cb.dispatch(action);
           this.cb.focusCanvas();
         });
+        btn.dataset.templateId = item.id;
         wrap.appendChild(btn);
       }
       picker.appendChild(wrap);
@@ -426,11 +336,11 @@ export class ArrangeLeftDockView {
 
   private syncCollapseAndTabs(): void {
     this.root.classList.toggle("is-collapsed", this.collapsed);
+    this.titleEl.hidden = this.collapsed;
     this.toggleBtn.setAttribute("aria-expanded", String(!this.collapsed));
     this.toggleBtn.textContent = this.collapsed ? "»" : "«";
     this.tabsEl.hidden = this.collapsed;
     this.bodyEl.hidden = this.collapsed;
-
     const partsActive = this.activeTab === "parts";
     this.partsTabBtn.setAttribute("aria-selected", String(partsActive));
     this.partsTabBtn.classList.toggle("is-active", partsActive);
@@ -440,15 +350,28 @@ export class ArrangeLeftDockView {
     this.notationPanel.hidden = partsActive;
   }
 
-  private buildTab(testId: string, label: string, onClick: () => void): HTMLButtonElement {
-    const btn = document.createElement("button");
+  private createSelect(testId: string, ariaLabel: string, disabled: boolean, options: readonly { readonly value: string; readonly label: string }[], value: string): HTMLSelectElement {
+    const sel = el("select", "jiwa-token-chip");
+    sel.dataset.testid = testId;
+    sel.setAttribute("aria-label", ariaLabel);
+    sel.disabled = disabled;
+    appendOptions(sel, options);
+    sel.value = value;
+    return sel;
+  }
+
+  private buildButton(className: string, label: string, testId: string, onClick: () => void): HTMLButtonElement {
+    const btn = el("button", className, label);
     btn.type = "button";
-    btn.className = "jiwa-dock-tab";
-    btn.dataset.testid = testId;
+    if (testId) btn.dataset.testid = testId;
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  private buildTab(testId: string, label: string, onClick: () => void): HTMLButtonElement {
+    const btn = this.buildButton("jiwa-dock-tab", label, testId, onClick);
     btn.setAttribute("role", "tab");
     btn.setAttribute("aria-selected", "false");
-    btn.textContent = label;
-    btn.addEventListener("click", onClick);
     return btn;
   }
 }
