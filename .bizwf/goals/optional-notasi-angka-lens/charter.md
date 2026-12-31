@@ -34,9 +34,10 @@ Deliver Indonesian numbered musical notation (*notasi angka*) strictly as an **o
 3. `check:notasi-angka-bbox-hitmap-contract` — `web/src/engraver/__tests__/notasiAngkaLens.test.ts` proves every AST `eventId` in `Abide With Me` SATB resolves to a valid non-zero bounding box and validates key/octave/overbar projection.
 4. `check:web-typecheck-and-unit-tests` — `npm --prefix web run typecheck` and `npm --prefix web run test` pass cleanly.
 5. `check:zero-default-toolbar-footprint` — Playwright `web/e2e/notasi-angka-lens.spec.ts` asserts `0` visible *notasi angka* controls in `.jiwa-header` by default (`height <= 40px`, `.jiwa-header-control <= 6`).
-6. `check:e2e-notasi-angka-lens-rehearsal-parity` — Same Playwright E2E activates the optional lens via Command Palette/menu, renders `Abide With Me` numbered notation SVG, clicks a note to move the playhead, and runs Spotlight/Rehearse with zero console errors.
+6. `check:e2e-notasi-angka-lens-rehearsal-parity` — Same Playwright E2E activates the optional lens via Command Palette/menu on BOTH Desktop (`1440×900`) and Mobile (`390×844`, verifying zero horizontal overflow `scrollWidth <= innerWidth`), renders the demo score in numbered notation SVG, clicks a note to move the playhead, and runs Spotlight/Rehearse with zero console errors.
 
 ## Locked Contracts
 
 - **Notation-Agnostic AST:** `pkg/core/**` is strictly forbidden in this goal; all movable-do projection happens purely in `web/src/engraver` from existing `KeySignature` + `Pitch` + rational durations.
-- **Offline-First:** Use clean offline-safe monospace/serif SVG typography with zero external webfont CDN URLs.
+- **Offline-First & Lazy-Loaded:** Use clean offline-safe monospace/serif SVG typography with zero external webfont CDN URLs, and load the optional lens chunk via dynamic `import()` so initial boot stays fast.
+- **Dual-Viewport E2E:** Every E2E check verifies both Desktop (`1440×900`) and Mobile (`390×844`) with zero horizontal overflow.
