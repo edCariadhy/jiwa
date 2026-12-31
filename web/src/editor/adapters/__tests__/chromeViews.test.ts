@@ -6,7 +6,7 @@ import { ChoralLinterRailView } from "../choralLinterRailView";
 import { ChromeHeaderView } from "../chromeHeaderView";
 import { CommandPaletteView } from "../commandPaletteView";
 import { CursorMicroHudView } from "../cursorMicroHudView";
-import { EmptyPresetView } from "../emptyPresetView";
+import { EmptyPresetView, HeroAuditionCadence } from "../emptyPresetView";
 import { ImportErrorBannerView } from "../importErrorBannerView";
 import { ImportWarningBannerView } from "../importWarningBannerView";
 import { MiniDslStripView } from "../miniDslStripView";
@@ -614,7 +614,28 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(hero.root.classList.contains("jiwa-empty-picker")).toBe(true);
     expect(hero.root.querySelector('[data-testid="hero-preview-card"]')).not.toBeNull();
     expect(hero.root.querySelector('[data-testid="hero-waveform"]')).not.toBeNull();
-    expect(hero.root.querySelector('[data-testid="hero-open-score-btn"]')?.textContent).toBe("Abide With Me (Demo)");
+    expect(hero.root.querySelector('[data-testid="hero-open-score-btn"]')?.textContent).toBe("Ode to Joy (Demo)");
+    expect(hero.root.querySelector(".jiwa-hero-preview-title")?.textContent).toBe("Ode to Joy");
+    expect(hero.root.querySelector(".jiwa-hero-preview-meta")?.textContent).toBe("SATB · D Major");
+    expect(hero.root.textContent).not.toMatch(/Abide With Me/i);
+    expect(header.root.textContent).toContain("Load Demo: Ode to Joy");
+    expect(header.root.textContent).not.toMatch(/Abide With Me/i);
+
+    const checkPalette = new CommandPaletteView(dispatch);
+    checkPalette.focus();
+    expect(checkPalette.root.textContent).toContain("Load Demo: Ode to Joy (SATB)");
+    expect(checkPalette.root.textContent).not.toMatch(/Abide With Me/i);
+
+    expect(HeroAuditionCadence.voicePreview("soprano")).toEqual([66]);
+    expect(HeroAuditionCadence.voicePreview("alto")).toEqual([62]);
+    expect(HeroAuditionCadence.voicePreview("tenor")).toEqual([57]);
+    expect(HeroAuditionCadence.voicePreview("bass")).toEqual([50]);
+    expect(HeroAuditionCadence.steps().map((step) => step.pitches)).toEqual([
+      [50, 57, 62, 66],
+      [49, 57, 64, 67],
+      [47, 54, 62, 66],
+      [45, 57, 61, 64],
+    ]);
 
     const heroPlay = hero.root.querySelector('[data-testid="hero-play-btn"]') as HTMLButtonElement;
     heroPlay.click();
