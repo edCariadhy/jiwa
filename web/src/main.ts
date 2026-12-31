@@ -9,7 +9,7 @@ import { EditorShell, type EditorConfig } from "./editor/adapters/editorShell";
 import { StudioMoodAdapter } from "./editor/adapters/studioMoodAdapter";
 import { TimbreStorageAdapter } from "./editor/adapters/timbreStorageAdapter";
 import { createVerovioEngraver } from "./engraver";
-import { createPureStemExporter, createWebAudioPlayer } from "./playback";
+import { createWebAudioPlaybackRuntime } from "./playback";
 
 interface AppBootstrapConfig extends EditorConfig {
   readonly forceSynth: boolean;
@@ -58,8 +58,9 @@ async function bootstrap(): Promise<void> {
     enumerable: true,
   });
   const engraver = createVerovioEngraver();
-  const playback = createWebAudioPlayer({ forceSynth: config.forceSynth });
-  const stemExporter = createPureStemExporter();
+  const { player: playback, stemExporter } = createWebAudioPlaybackRuntime({
+    forceSynth: config.forceSynth,
+  });
 
   const shell = new EditorShell({
     coreLife: core,
@@ -74,6 +75,7 @@ async function bootstrap(): Promise<void> {
     pbRehearse: playback,
     pbAudition: playback,
     pbObs: playback,
+    pbQuality: playback,
     pbDispose: playback,
     files: new BrowserFileAdapter(),
     stemExporter,

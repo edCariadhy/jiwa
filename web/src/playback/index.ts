@@ -10,11 +10,19 @@ import { StudioSampleVoiceAdapter } from "./adapters/studioSampleVoice";
 import { SynthFallbackVoiceAdapter } from "./adapters/synthFallbackVoice";
 import { WebAudioSessionAdapter } from "./adapters/webAudioSession";
 import { type PlaybackConfig, resolvePlaybackConfig } from "./config";
+import { createNaturalStemExporter } from "./core/naturalStemRenderer";
+import {
+  createPureStemExporter,
+  type StemExportPort,
+  type StemExportRequest,
+  type StemExportResult,
+} from "./core/stemExporter";
 import type { StudioBankFamily } from "./core/studioBankCatalog";
 import type {
   OfflineStereoIrPcm,
   OfflineStudioAssetResolverPort,
   OfflineStudioZoneResolution,
+  PlaybackQualityMode,
   PlaybackQualityPort,
   StudioSampleLoaderPort,
 } from "./ports";
@@ -177,15 +185,52 @@ export function createStudioLoaderOfflineResolver(
   };
 }
 
+export interface QualityAwareStemExporterDeps {
+  readonly getQualityMode: () => PlaybackQualityMode;
+  readonly naturalExporter: StemExportPort;
+  readonly fastExporter?: StemExportPort;
+}
+
 /**
- * Composition root constructing a fully wired PlaybackPort backed by
- * 14 Piano MP3 + 4 Vocal WAV local assets with 3-band formant bank,
- * 2D Choir Stage spatializer, two-phase Hot-Swap, Loop/Tempo Trainer,
- * and automatic SynthFallback + PerformanceClock parity.
+ * Strategy delegate routing offline WAV stem renders between NaturalStudioStemExporter
+ * and PureStemExporter based on the live PlaybackQualityMode.
  */
-export function createWebAudioPlayer(
+export class QualityAwareStemExporter implements StemExportPort {
+  private readonly getQualityMode: () => PlaybackQualityMode;
+  private readonly naturalExporter: StemExportPort;
+  private readonly fastExporter: StemExportPort;
+
+  constructor(deps: QualityAwareStemExporterDeps) {
+    this.getQualityMode = deps.getQualityMode;
+    this.naturalExporter = deps.naturalExporter;
+    this.fastExporter = deps.fastExporter ?? createPureStemExporter();
+  }
+
+  renderStem(request: StemExportRequest): StemExportResult {
+    return this.getQualityMode() === "studio-samples"
+      ? this.naturalExporter.renderStem(request)
+      : this.fastExporter.renderStem(request);
+  }
+}
+
+export function createQualityAwareStemExporter(
+  deps: QualityAwareStemExporterDeps
+): StemExportPort {
+  return new QualityAwareStemExporter(deps);
+}
+
+export interface WebAudioPlaybackRuntime {
+  readonly player: PlaybackPort & PlaybackQualityPort;
+  readonly stemExporter: StemExportPort;
+}
+
+/**
+ * Composition root constructing a shared-loader live player and quality-aware offline
+ * stem exporter with zero fetch() calls and zero AudioContext creation on cold boot.
+ */
+export function createWebAudioPlaybackRuntime(
   overrides?: Partial<PlaybackConfig>
-): PlaybackPort & PlaybackQualityPort {
+): WebAudioPlaybackRuntime {
   const config = resolvePlaybackConfig(overrides);
   const audioSession = new WebAudioSessionAdapter();
   const audioContextClock = new AudioContextClockAdapter(audioSession);
@@ -247,5 +292,28 @@ export function createWebAudioPlayer(
     auditionVoice,
     scheduler,
   });
-  return playerRef;
+
+  const stemExporter = createQualityAwareStemExporter({
+    getQualityMode: () => playerRef.getQualityMode(),
+    fastExporter: createPureStemExporter(),
+    naturalExporter: createNaturalStemExporter({
+      resolver: createStudioLoaderOfflineResolver(studioSampleLoader),
+      qualityMode: "studio-samples",
+      reverbWetGain: config.reverbWetGain,
+    }),
+  });
+
+  return { player: playerRef, stemExporter };
+}
+
+/**
+ * Composition root constructing a fully wired PlaybackPort backed by
+ * 14 Piano MP3 + 4 Vocal WAV local assets with 3-band formant bank,
+ * 2D Choir Stage spatializer, two-phase Hot-Swap, Loop/Tempo Trainer,
+ * and automatic SynthFallback + PerformanceClock parity.
+ */
+export function createWebAudioPlayer(
+  overrides?: Partial<PlaybackConfig>
+): PlaybackPort & PlaybackQualityPort {
+  return createWebAudioPlaybackRuntime(overrides).player;
 }

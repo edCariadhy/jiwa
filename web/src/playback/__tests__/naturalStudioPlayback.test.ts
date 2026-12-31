@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   InstrumentKind,
   MeasureSpan,
@@ -15,16 +15,22 @@ import {
   InMemoryStudioPcmResolver,
   NaturalStudioStemExporter,
   PlaybackDomainError,
+  QualityAwareStemExporter,
   StudioBankCatalog,
   createInMemoryStudioPcmResolver,
   createNaturalStemExporter,
+  createPureStemExporter,
+  createQualityAwareStemExporter,
   createStudioLoaderOfflineResolver,
+  createWebAudioPlaybackRuntime,
+  createWebAudioPlayer,
   decodeStereoIrWav16,
   decodeWav16Pcm,
   encodeWav16,
   renderNaturalStemWav,
   renderStemWav,
   type OfflineStudioAssetResolverPort,
+  type PlaybackQualityMode,
   type StudioSampleLoaderPort,
 } from "../index";
 
@@ -596,5 +602,87 @@ describe("natural offline WAV stem rendering (real Studio Sample Bank)", () => {
     // Ensure encodeWav16 import smoke check stays valid
     const tiny = encodeWav16(new Float32Array([0, 0.1]), new Float32Array([0, -0.1]), 22050);
     expect(decodeWav16Pcm(tiny).frameCount).toBe(2);
+  });
+});
+
+describe("NPU-01: QualityAwareStemExporter & shared-loader playback runtime", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("delegates dynamically between fastExporter and naturalExporter on every renderStem call", () => {
+    let mode: PlaybackQualityMode = "fast-offline";
+    const request = {
+      plan: buildShortNotePlan(),
+      mix: { mode: "full", focusedPartId: null, mutedPartIds: [] } as MixState,
+      sampleRate: 22050,
+    };
+    const fastExporter = createPureStemExporter();
+    const naturalExporter = createNaturalStemExporter({
+      resolver: STUDIO.resolver,
+      qualityMode: "studio-samples",
+      reverbWetGain: 0.3,
+    });
+    const exporter = createQualityAwareStemExporter({
+      getQualityMode: () => mode,
+      fastExporter,
+      naturalExporter,
+    });
+    expect(exporter).toBeInstanceOf(QualityAwareStemExporter);
+
+    const fastExpected = renderStemWav(request);
+    const fastActual = exporter.renderStem(request);
+    expect(fastActual.wavBytes).toEqual(fastExpected.wavBytes);
+    expect(fastActual.frameCount).toBe(fastExpected.frameCount);
+
+    mode = "studio-samples";
+    const naturalActual = exporter.renderStem(request);
+    expect(naturalActual.frameCount).toBeGreaterThan(fastActual.frameCount);
+    expect(naturalActual.wavBytes).not.toEqual(fastActual.wavBytes);
+
+    mode = "fast-offline";
+    const reverted = exporter.renderStem(request);
+    expect(reverted.wavBytes).toEqual(fastExpected.wavBytes);
+  });
+
+  it("constructs shared-loader runtime with zero cold-boot fetches, honors forceSynth lock & studio mode, and keeps createWebAudioPlayer compatible", () => {
+    const fetchSpy = vi.fn(() => Promise.reject(new Error("unexpected cold-boot fetch")));
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const request = {
+      plan: buildShortNotePlan(),
+      mix: { mode: "full", focusedPartId: null, mutedPartIds: [] } as MixState,
+      sampleRate: 22050,
+    };
+    const fastExpected = renderStemWav(request);
+
+    // forceSynth locks qualityMode to fast-offline even if setQualityMode("studio-samples") is called
+    const synthRuntime = createWebAudioPlaybackRuntime({ forceSynth: true });
+    expect(synthRuntime.player.getQualityMode()).toBe("fast-offline");
+    synthRuntime.player.setQualityMode("studio-samples");
+    expect(synthRuntime.player.getQualityMode()).toBe("fast-offline");
+    expect(synthRuntime.stemExporter.renderStem(request).wavBytes).toEqual(fastExpected.wavBytes);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    (synthRuntime.player as { dispose?: () => void }).dispose?.();
+
+    // studio-samples mode produces natural hall-reverb tail even before live prefetch
+    const studioRuntime = createWebAudioPlaybackRuntime({ qualityMode: "studio-samples" });
+    expect(studioRuntime.player.getQualityMode()).toBe("studio-samples");
+    const studioRender = studioRuntime.stemExporter.renderStem(request);
+    expect(studioRender.frameCount).toBeGreaterThan(fastExpected.frameCount);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Toggling player quality flips stemExporter dynamically back to fast-offline parity
+    studioRuntime.player.setQualityMode("fast-offline");
+    expect(studioRuntime.stemExporter.renderStem(request).wavBytes).toEqual(fastExpected.wavBytes);
+    (studioRuntime.player as { dispose?: () => void }).dispose?.();
+
+    // createWebAudioPlayer stays 100% backwards-compatible
+    const player = createWebAudioPlayer({ forceSynth: true });
+    expect(player.getQualityMode()).toBe("fast-offline");
+    expect(player.getTransportState()).toBe("stopped");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    (player as { dispose?: () => void }).dispose?.();
   });
 });

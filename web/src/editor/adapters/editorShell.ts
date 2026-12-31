@@ -60,7 +60,7 @@ import {
 import { SheetViewport } from "./sheetViewport";
 import { ShortcutModalView } from "./shortcutModalView";
 import { StudioMoodAdapter, type StudioMoodController } from "./studioMoodAdapter";
-import { TimbrePanelView } from "./timbrePanelView";
+import { type EditorPlaybackQualityPort, TimbrePanelView } from "./timbrePanelView";
 import { buildRehearsalShareUrl } from "../domain/rehearsalState";
 
 export interface EditorConfig {
@@ -95,6 +95,7 @@ export interface EditorShellDeps {
   readonly pbRehearse: PlaybackRehearsePort;
   readonly pbAudition: PlaybackAuditionPort;
   readonly pbObs: PlaybackObserverPort;
+  readonly pbQuality?: EditorPlaybackQualityPort;
   readonly pbDispose?: { dispose(): void };
   readonly files: BrowserFilePort;
   readonly stemExporter?: StemExportPort;
@@ -306,7 +307,20 @@ export class EditorShell {
       dispatch,
       onUnlockAudio: () => this.deps.pbCtrl.unlock(),
     });
-    this.timbrePanel = new TimbrePanelView({ dispatch });
+    const pbQuality = this.deps.pbQuality;
+    this.timbrePanel = new TimbrePanelView(
+      pbQuality
+        ? {
+            dispatch,
+            getQualityMode: () => pbQuality.getQualityMode(),
+            onSelectQualityMode: (mode) => pbQuality.setQualityMode(mode),
+          }
+        : { dispatch },
+    );
+    if (pbQuality) {
+      this.timbrePanel.syncQualityMode(pbQuality.getQualityMode());
+      this.unsubs.push(pbQuality.onQualityModeChange((mode) => this.timbrePanel.syncQualityMode(mode)));
+    }
     this.shareSheet = new ShareSheetView({
       dispatch,
       getStemExportSlot: () => this.resolveStemExportSlot(),

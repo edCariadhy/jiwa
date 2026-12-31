@@ -7,8 +7,18 @@ import {
   TimbrePolicy,
 } from "../domain/timbrePolicy";
 
+export type EditorPlaybackQualityMode = "fast-offline" | "studio-samples";
+
+export interface EditorPlaybackQualityPort {
+  getQualityMode(): EditorPlaybackQualityMode;
+  setQualityMode(mode: EditorPlaybackQualityMode): void;
+  onQualityModeChange(cb: (mode: EditorPlaybackQualityMode) => void): () => void;
+}
+
 export interface TimbrePanelCallbacks {
   readonly dispatch: (action: EditorAction) => void;
+  readonly getQualityMode?: () => EditorPlaybackQualityMode;
+  readonly onSelectQualityMode?: (mode: EditorPlaybackQualityMode) => void;
 }
 
 type SliderFieldKey =
@@ -135,6 +145,7 @@ export class TimbrePanelView {
   public readonly root: HTMLElement;
   private readonly cb: TimbrePanelCallbacks;
   private readonly readOnlyBanner: HTMLParagraphElement;
+  private readonly qualitySelect: HTMLSelectElement | null;
   private readonly partSelect: HTMLSelectElement;
   private readonly presetSelect: HTMLSelectElement;
   private readonly sliders: readonly SliderControl[];
@@ -189,6 +200,10 @@ export class TimbrePanelView {
     this.readOnlyBanner.className = "jiwa-timbre-readonly";
     this.readOnlyBanner.textContent = "Read-only rehearsal link — timbre editing is disabled.";
     this.readOnlyBanner.hidden = true;
+    this.qualitySelect =
+      cb.getQualityMode && cb.onSelectQualityMode
+        ? this.buildQualitySelect(cb.getQualityMode, cb.onSelectQualityMode)
+        : null;
 
     this.partSelect = document.createElement("select");
     this.partSelect.className = "jiwa-timbre-select";
@@ -320,9 +335,11 @@ export class TimbrePanelView {
     this.feedback.setAttribute("role", "status");
     this.feedback.setAttribute("aria-live", "polite");
 
+    this.root.append(header, this.readOnlyBanner);
+    if (this.qualitySelect) {
+      this.root.appendChild(this.buildField("Playback Quality", this.qualitySelect));
+    }
     this.root.append(
-      header,
-      this.readOnlyBanner,
       this.buildField("Part", this.partSelect),
       this.buildField("Preset", this.presetSelect),
       slidersWrap,
@@ -331,6 +348,12 @@ export class TimbrePanelView {
       this.feedback,
     );
     this.rebuildPresetOptions([]);
+  }
+
+  public syncQualityMode(mode: EditorPlaybackQualityMode): void {
+    if (this.qualitySelect && this.qualitySelect.value !== mode) {
+      this.qualitySelect.value = mode;
+    }
   }
 
   public render(snap: EditorSnapshot): void {
@@ -359,6 +382,10 @@ export class TimbrePanelView {
 
     const disabled = !vm.canMutate;
     this.readOnlyBanner.hidden = !vm.readOnly;
+    if (this.qualitySelect) {
+      this.qualitySelect.disabled = false;
+      if (this.cb.getQualityMode) this.syncQualityMode(this.cb.getQualityMode());
+    }
     this.presetSelect.disabled = disabled;
     this.resetBtn.disabled = disabled;
     this.customNameInput.disabled = disabled;
@@ -372,6 +399,32 @@ export class TimbrePanelView {
       if (control.input.value !== strVal) control.input.value = strVal;
       control.output.textContent = control.spec.format(val);
     }
+  }
+
+  private buildQualitySelect(
+    getMode: () => EditorPlaybackQualityMode,
+    onSelect: (mode: EditorPlaybackQualityMode) => void,
+  ): HTMLSelectElement {
+    const select = document.createElement("select");
+    select.className = "jiwa-timbre-select";
+    select.dataset.testid = "playback-quality-select";
+    select.setAttribute("aria-label", "Playback Quality");
+    for (const [value, label] of [
+      ["fast-offline", "Fast Offline"],
+      ["studio-samples", "Studio Samples"],
+    ] as const) {
+      const opt = document.createElement("option");
+      opt.value = value;
+      opt.textContent = label;
+      select.appendChild(opt);
+    }
+    select.value = getMode();
+    select.addEventListener("change", () => {
+      onSelect(select.value === "studio-samples" ? "studio-samples" : "fast-offline");
+      const actual = getMode();
+      if (select.value !== actual) select.value = actual;
+    });
+    return select;
   }
 
   private buildField(labelText: string, control: HTMLElement): HTMLDivElement {
