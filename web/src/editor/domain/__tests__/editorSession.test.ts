@@ -1052,4 +1052,134 @@ describe("EditorSession Aggregate Root Reducer", () => {
     expect(hashRes.state.ghostDiff).toBeNull();
     expect(hashRes.state.activeBarReviewMeasureId).toBeNull();
   });
+
+  it("handles typed AddPart forwarding, p_* isolation, FocusPart+Timbre sync, sole-part RemovePart guard, focus recovery, and NoteEntry AddDynamic (AC-2, AC-4)", () => {
+    const score = makeScore();
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+    // Put cursor on Alto with stale selection and non-null lastEnteredEventId
+    session.applyAction({ type: "PointerClickEvent", eventId: "e_a1" });
+    session.applyAction({ type: "EnterNoteEntry" });
+    session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "edit",
+      score,
+      history: CLEAN_HIST,
+      diagnostics: [],
+      createdEventId: "e_a1",
+    });
+
+    // AddPart forwards insertAfterPartId and timbre strictly typed (zero as any)
+    const addRes = session.applyAction({
+      type: "AddPart",
+      role: "soprano",
+      name: "Soprano 2",
+      shortName: "S2",
+      clefs: ["treble"],
+      insertAfterPartId: "p_s",
+      timbre: { presetId: "choir-ooh" },
+    });
+    expect(addRes.effects).toContainEqual({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: {
+        type: "AddPart",
+        role: "soprano",
+        name: "Soprano 2",
+        shortName: "S2",
+        clefs: ["treble"],
+        insertAfterPartId: "p_s",
+        timbre: { presetId: "choir-ooh" },
+      },
+    });
+
+    // Go core returns p_5 in createdEventId -> moves cursor to p_5, clears selection, does NOT pollute lastEnteredEventId
+    const s2Part = {
+      partId: "p_5",
+      name: "Soprano 2",
+      shortName: "S2",
+      role: "soprano" as const,
+      staves: [
+        {
+          staffId: "s_5",
+          clef: "treble" as const,
+          measures: [
+            {
+              measureId: "m1",
+              voices: [{ voiceId: "v_5", events: [{ eventId: "e_5_1", kind: "rest" as const, duration: { num: 1, den: 1 } }] }],
+            },
+          ],
+        },
+      ],
+    };
+    const withS2: ScoreDTO = {
+      ...score,
+      parts: [score.parts[0]!, s2Part, ...score.parts.slice(1)],
+    };
+    const addedDone = session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "edit",
+      score: withS2,
+      history: CLEAN_HIST,
+      diagnostics: [],
+      createdEventId: "p_5",
+    });
+    expect(addedDone.state.cursor.partId).toBe("p_5");
+    expect(addedDone.state.cursor.staffId).toBe("s_5");
+    expect(addedDone.state.selection).toBeNull();
+    expect(addedDone.state.lastEnteredEventId).toBe("e_a1");
+    expect(addedDone.state.rehearsal.stagePositions.has("p_5")).toBe(true);
+
+    // ToggleTimbrePanel with explicit partId targets that part; FocusPart syncs timbreTargetPartId when open
+    const timbreOpen = session.applyAction({ type: "ToggleTimbrePanel", open: true, partId: "p_t" });
+    expect(timbreOpen.state.timbrePanelOpen).toBe(true);
+    expect(timbreOpen.state.timbreTargetPartId).toBe("p_t");
+
+    const focusBass = session.applyAction({ type: "FocusPart", partId: "p_b" });
+    expect(focusBass.state.cursor.partId).toBe("p_b");
+    expect(focusBass.state.cursor.staffId).toBe("s_b");
+    expect(focusBass.state.selection).toBeNull();
+    expect(focusBass.state.timbreTargetPartId).toBe("p_b");
+
+    // Removing active last part p_b focuses surviving neighbor p_t and purges rehearsal state
+    session.applyAction({ type: "SetSpotlight", partId: "p_b" });
+    session.applyAction({ type: "ToggleArrangeStaffMute", partId: "p_b" });
+    const withoutBass: ScoreDTO = { ...withS2, parts: withS2.parts.slice(0, -1) };
+    const remDone = session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "edit",
+      score: withoutBass,
+      history: CLEAN_HIST,
+      diagnostics: [],
+    });
+    expect(remDone.state.cursor.partId).toBe("p_t");
+    expect(remDone.state.rehearsal.stagePositions.has("p_b")).toBe(false);
+    expect(remDone.state.rehearsal.mixState).toEqual({ mode: "full", focusedPartId: null, mutedPartIds: [] });
+    expect(remDone.effects).toContainEqual({
+      type: "SyncMixState",
+      mixState: remDone.state.rehearsal.mixState,
+    });
+
+    // NoteEntry AddDynamic with selection === null resolves cursor event first (non-silent)
+    const dynRes = session.applyAction({ type: "AddDynamic", level: "mf" });
+    expect(dynRes.effects).toContainEqual({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: {
+        type: "AddSpan",
+        span: { kind: "dynamic", staffId: "s_t", startEventId: "e_t1", level: "mf" },
+      },
+    });
+
+    // Sole-part RemovePart guard blocks dispatch with polite announcement & errorBanner === null
+    const soloScore: ScoreDTO = { ...score, parts: [score.parts[0]!] };
+    const solo = EditorSessionFactory.createBooting();
+    solo.applyAction({ type: "BootSucceeded", score: soloScore, history: CLEAN_HIST, diagnostics: [] });
+    const blocked = solo.applyAction({ type: "RemovePart", partId: "p_s" });
+    expect(blocked.state.errorBanner).toBeNull();
+    expect(blocked.state.score?.parts).toHaveLength(1);
+    expect(blocked.effects).toEqual([
+      { type: "AnnouncePolite", message: "Cannot remove the only remaining part." },
+    ]);
+  });
 });

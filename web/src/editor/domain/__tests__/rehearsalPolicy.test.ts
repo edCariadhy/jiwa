@@ -378,4 +378,67 @@ describe("RehearsalPolicy.reconcileAfterScoreLoad (AC-2, M2.2)", () => {
       expect(sync.effects).toEqual([]);
     }
   });
+
+  it("reconciles RehearsalState on edit origin when parts are added or removed", () => {
+    const satb = makeScore(4);
+    const draggedPos = { x: 0.12, y: 0.48 };
+    const snap = {
+      ...bootedSnapshot("arrange", satb),
+      rehearsal: RehearsalState.createDefault(satb)
+        .withStagePosition("p_1", draggedPos)
+        .withSpotlight("p_2")
+        .withToggleArrangeMute("p_2")
+        .withLoopBracket({ startMeasureIndex: 0, endMeasureIndex: 1 }),
+    };
+
+    // AddPart -> seeds new p_5 position, keeps dragged p_1 & mixState, emits no SyncMixState
+    const withAdded: ScoreDTO = {
+      ...satb,
+      parts: [
+        satb.parts[0]!,
+        {
+          partId: "p_5",
+          name: "Soprano 2",
+          shortName: "S2",
+          role: "soprano",
+          staves: [
+            {
+              staffId: "s_5",
+              clef: "treble",
+              measures: satb.measureMap.map((m) => ({
+                measureId: m.measureId,
+                voices: [{ voiceId: `v_5_${m.index + 1}`, events: [] }],
+              })),
+            },
+          ],
+        },
+        ...satb.parts.slice(1),
+      ],
+    };
+    const addSync = RehearsalPolicy.reconcileAfterScoreLoad("edit", snap, withAdded);
+    expect(addSync.rehearsal.stagePositions.get("p_1")).toEqual(draggedPos);
+    expect(addSync.rehearsal.stagePositions.get("p_5")).toEqual(DIVISI_ARC_DEFAULTS.s2);
+    expect(addSync.effects).toEqual([]);
+
+    // RemovePart of focused+muted p_2 -> purges p_2 and emits SyncMixState
+    const withoutAlto: ScoreDTO = {
+      ...satb,
+      parts: [satb.parts[0]!, satb.parts[2]!, satb.parts[3]!],
+    };
+    const remSync = RehearsalPolicy.reconcileAfterScoreLoad("edit", snap, withoutAlto);
+    expect(remSync.rehearsal.stagePositions.has("p_2")).toBe(false);
+    expect(remSync.rehearsal.mixState).toEqual({
+      mode: "full",
+      focusedPartId: null,
+      mutedPartIds: [],
+    });
+    expect(remSync.effects).toEqual([
+      { type: "SyncMixState", mixState: remSync.rehearsal.mixState },
+    ]);
+
+    // ghost-accept remains unchanged even if part roster differs
+    const ghostSync = RehearsalPolicy.reconcileAfterScoreLoad("ghost-accept", snap, withoutAlto);
+    expect(ghostSync.rehearsal).toBe(snap.rehearsal);
+    expect(ghostSync.effects).toEqual([]);
+  });
 });
