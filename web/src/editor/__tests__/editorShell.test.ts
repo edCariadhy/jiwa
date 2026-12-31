@@ -531,10 +531,10 @@ describe("EditorShell Integration (EUI-8)", () => {
     shell.dispose();
   });
 
-  it("isolates AgentModal shortcuts, restores canvas on Escape, and preserves draft on invalid JSON", async () => {
+  it("isolates AgentModal shortcuts, validates BYOK endpoint safely, wires MCP copy, and restores canvas on Escape", async () => {
     const root = document.createElement("div");
     document.body.appendChild(root);
-    const { shell, core, playback, ui } = createShell({ initialPreset: "satb-choir" });
+    const { shell, core, playback, ui, files, agentBridge } = createShell({ initialPreset: "satb-choir" });
     const focusSpy = vi.spyOn(ui, "focusCanvas");
     await shell.mount(root);
     shell.flushPendingRender();
@@ -542,25 +542,36 @@ describe("EditorShell Integration (EUI-8)", () => {
     (root.querySelector('[data-testid="agent-bridge-btn"]') as HTMLButtonElement).click();
     expect(shell.snapshot().focusScope).toBe("AgentModal");
 
-    const replyInput = root.querySelector('[data-testid="agent-reply-input"]') as HTMLTextAreaElement;
+    const instructionInput = root.querySelector('[data-testid="agent-instruction-input"]') as HTMLInputElement;
     for (const key of ["a", "g", " ", "\\", "z"]) {
-      replyInput.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: key === "z", bubbles: true, cancelable: true }));
+      instructionInput.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: key === "z", bubbles: true, cancelable: true }));
     }
     expect(core.dispatched).toHaveLength(0);
     expect(playback.state).toBe("stopped");
     expect(shell.snapshot().posture).toBe("arrange");
 
-    // Invalid reply preserves draft and touches 0 live score mutations
-    replyInput.value = "{invalid";
-    replyInput.dispatchEvent(new Event("input", { bubbles: true }));
-    (root.querySelector('[data-testid="agent-apply-btn"]') as HTMLButtonElement).click();
+    // Insecure remote BYOK endpoint fails closed with zero score mutations and zero bridge calls
+    const endpointInput = root.querySelector('[data-testid="agent-byok-endpoint"]') as HTMLInputElement;
+    endpointInput.value = "http://remote.example/v1";
+    endpointInput.dispatchEvent(new Event("input", { bubbles: true }));
+    (root.querySelector('[data-testid="agent-byok-send-btn"]') as HTMLButtonElement).click();
     expect(core.dispatched).toHaveLength(0);
-    expect(shell.snapshot().agentReplyDraft).toBe("{invalid");
-    expect((root.querySelector('[data-testid="agent-validation-error"]') as HTMLElement).hidden).toBe(false);
+    expect(agentBridge.byokCalls).toHaveLength(0);
+    const errBox = root.querySelector('[data-testid="agent-validation-error"]') as HTMLElement;
+    expect(errBox.hidden).toBe(false);
+    expect(errBox.getAttribute("role")).toBe("alert");
+
+    // MCP onboarding copy wiring copies install command and absorbs clipboard rejection safely
+    (root.querySelector('[data-testid="agent-tab-mcp"]') as HTMLButtonElement).click();
+    (root.querySelector('[data-testid="agent-mcp-copy-install-btn"]') as HTMLButtonElement).click();
+    expect(files.copied.some((text) => text.includes("install-jiwa-cli.sh"))).toBe(true);
+    vi.spyOn(files, "copyToClipboard").mockRejectedValueOnce(new Error("Clipboard denied"));
+    (root.querySelector('[data-testid="agent-mcp-copy-install-btn"]') as HTMLButtonElement).click();
+    await Promise.resolve();
 
     // Escape closes modal and restores canvas focus
     focusSpy.mockClear();
-    replyInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    instructionInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(shell.snapshot().focusScope).toBe("Canvas");
     expect(shell.snapshot().agentModalOpen).toBe(false);
     expect(focusSpy).toHaveBeenCalled();
