@@ -146,6 +146,7 @@ export type Command =
       readonly clefs: readonly ClefKind[];
       readonly transpose?: PartTranspositionDTO;
       readonly timbre?: PartTimbre;
+      readonly insertAfterPartId?: string;
     }
   | { readonly type: "RemovePart"; readonly partId: string }
   | {

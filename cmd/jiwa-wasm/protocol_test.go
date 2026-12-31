@@ -1762,3 +1762,78 @@ func TestMCPBridgeLifecycle(t *testing.T) {
 		}
 	})
 }
+
+func TestWasmProtocolAddPartAdjacentDivisi(t *testing.T) {
+	h := NewBridgeHandler()
+
+	presetRaw := h.NewPreset(`"satb-choir"`)
+	var presetResp DispatchResponse
+	if err := json.Unmarshal([]byte(presetRaw), &presetResp); err != nil || !presetResp.Ok || presetResp.FullScore == nil || len(presetResp.FullScore.Parts) != 4 {
+		t.Fatalf("NewPreset(satb-choir) failed: %s (%v)", presetRaw, err)
+	}
+	beforeJSON := h.ExportJSON()
+	sopranoID := string(presetResp.FullScore.Parts[0].PartID)
+
+	dispRaw := h.Dispatch(`{"type":"AddPart","role":"soprano","name":"Soprano 2","shortName":"S2","clefs":["treble"],"insertAfterPartId":"` + sopranoID + `"}`)
+	var dispResp DispatchResponse
+	if err := json.Unmarshal([]byte(dispRaw), &dispResp); err != nil {
+		t.Fatalf("unmarshal adjacent AddPart: %v (raw=%s)", err, dispRaw)
+	}
+	if !dispResp.Ok || dispResp.FullScore == nil || len(dispResp.FullScore.Parts) != 5 {
+		t.Fatalf("expected ok FullScore with 5 parts, got %s", dispRaw)
+	}
+	gotNames := make([]string, len(dispResp.FullScore.Parts))
+	for i, p := range dispResp.FullScore.Parts {
+		gotNames[i] = p.Name
+	}
+	wantNames := []string{"Soprano", "Soprano 2", "Alto", "Tenor", "Bass"}
+	for i, want := range wantNames {
+		if gotNames[i] != want {
+			t.Fatalf("part order got=%v, want=%v", gotNames, wantNames)
+		}
+	}
+	if dispResp.FullScore.Parts[1].ShortName != "S2" || string(dispResp.FullScore.Parts[1].PartID) != dispResp.CreatedEventID {
+		t.Fatalf("unexpected inserted part: part=%+v createdEventId=%q", dispResp.FullScore.Parts[1], dispResp.CreatedEventID)
+	}
+
+	afterJSON := h.ExportJSON()
+	if undoRaw := h.Undo(); !strings.Contains(undoRaw, `"ok":true`) {
+		t.Fatalf("Undo adjacent AddPart failed: %s", undoRaw)
+	}
+	if got := h.ExportJSON(); got != beforeJSON {
+		t.Fatalf("expected byte-identical JSON after Undo")
+	}
+	if redoRaw := h.Redo(); !strings.Contains(redoRaw, `"ok":true`) {
+		t.Fatalf("Redo adjacent AddPart failed: %s", redoRaw)
+	}
+	if got := h.ExportJSON(); got != afterJSON {
+		t.Fatalf("expected byte-identical JSON after Redo")
+	}
+
+	// Omitting insertAfterPartId appends to the end.
+	appendRaw := h.Dispatch(`{"type":"AddPart","role":"piano","name":"Piano","shortName":"Pno","clefs":["treble","bass"]}`)
+	var appendResp DispatchResponse
+	if err := json.Unmarshal([]byte(appendRaw), &appendResp); err != nil || !appendResp.Ok || appendResp.FullScore == nil {
+		t.Fatalf("append AddPart failed: %s (%v)", appendRaw, err)
+	}
+	lastIdx := len(appendResp.FullScore.Parts) - 1
+	if appendResp.FullScore.Parts[lastIdx].Name != "Piano" {
+		t.Fatalf("expected Piano at final index %d, got %+v", lastIdx, appendResp.FullScore.Parts[lastIdx])
+	}
+
+	// Invalid insertAfterPartId values return ErrInvalidTarget without mutating state.
+	stableJSON := h.ExportJSON()
+	for _, badID := range []string{"p_9999", "m_1", "bad"} {
+		badRaw := h.Dispatch(`{"type":"AddPart","role":"soprano","name":"Bad","shortName":"B","clefs":["treble"],"insertAfterPartId":"` + badID + `"}`)
+		var badResp DispatchResponse
+		if err := json.Unmarshal([]byte(badRaw), &badResp); err != nil {
+			t.Fatalf("unmarshal bad AddPart(%s): %v (raw=%s)", badID, err, badRaw)
+		}
+		if badResp.Ok || badResp.Error == nil || badResp.Error.Code != score.ErrInvalidTarget {
+			t.Fatalf("expected ErrInvalidTarget for insertAfterPartId=%q, got %s", badID, badRaw)
+		}
+		if got := h.ExportJSON(); got != stableJSON {
+			t.Fatalf("session mutated after rejected insertAfterPartId=%q", badID)
+		}
+	}
+}
