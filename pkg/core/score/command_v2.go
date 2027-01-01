@@ -305,16 +305,7 @@ func (s *Score) Apply(cmd Command) (*Score, Patch, []string, string, bool, error
 		return s, Patch{}, []string{}, "", false, nil
 	}
 
-	beforeSpans := cloneSpans(s.Spans)
-	strippedRefs := next.reconcileSpans()
-	if !spansEqual(beforeSpans, next.Spans) {
-		patch.SpansChanged = true
-		patch.BeforeSpans = beforeSpans
-		patch.AfterSpans = cloneSpans(next.Spans)
-	}
-	if len(strippedRefs) > 0 {
-		affected = mergeStrippedMeasuresIntoPatch(s, next, &patch, affected, strippedRefs)
-	}
+	affected = syncReconciledPatch(s, next, &patch, affected)
 
 	if err := next.Validate(); err != nil {
 		return nil, Patch{}, nil, "", false, err
@@ -473,6 +464,14 @@ func (s *Score) applyWithoutReconcile(cmd Command) (*Score, Patch, []string, str
 		return s.applySaveCustomTimbre(c)
 	case DeleteCustomTimbreCommand:
 		return s.applyDeleteCustomTimbre(c)
+	case SetDynamicCommand:
+		return s.applySetDynamic(c)
+	case UpsertDirectionCommand:
+		return s.applyUpsertDirection(c)
+	case UpsertDirectorNoteCommand:
+		return s.applyUpsertDirectorNote(c)
+	case RemoveDirectorNoteCommand:
+		return s.applyRemoveDirectorNote(c)
 	default:
 		return nil, Patch{}, nil, "", false, NewDomainError(ErrInvalidTarget, fmt.Sprintf("unsupported command %s", cmd.CommandType()))
 	}

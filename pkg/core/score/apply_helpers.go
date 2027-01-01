@@ -109,6 +109,9 @@ func buildStructuralPatch(before, after *Score) Patch {
 		CustomTimbresChanged: !customTimbresEqual(before.CustomTimbres, after.CustomTimbres),
 		BeforeCustomTimbres:  cloneCustomTimbres(before.CustomTimbres),
 		AfterCustomTimbres:   cloneCustomTimbres(after.CustomTimbres),
+		DirectorNotesChanged: !directorNotesEqual(before.DirectorNotes, after.DirectorNotes),
+		BeforeDirectorNotes:  cloneDirectorNotes(before.DirectorNotes),
+		AfterDirectorNotes:   cloneDirectorNotes(after.DirectorNotes),
 		StructureChanged:     true,
 		BeforeParts:          cloneParts(before.Parts),
 		AfterParts:           cloneParts(after.Parts),
@@ -124,14 +127,17 @@ func buildDiffPatch(before, after *Score) Patch {
 		return buildStructuralPatch(before, after)
 	}
 	p := Patch{
-		BeforeNextID:    before.NextID,
-		AfterNextID:     after.NextID,
-		MetadataChanged: !before.Metadata.Equal(after.Metadata),
-		BeforeMetadata:  before.Metadata,
-		AfterMetadata:   after.Metadata,
-		SpansChanged:    !spansEqual(before.Spans, after.Spans),
-		BeforeSpans:     cloneSpans(before.Spans),
-		AfterSpans:      cloneSpans(after.Spans),
+		BeforeNextID:         before.NextID,
+		AfterNextID:          after.NextID,
+		MetadataChanged:      !before.Metadata.Equal(after.Metadata),
+		BeforeMetadata:       before.Metadata,
+		AfterMetadata:        after.Metadata,
+		SpansChanged:         !spansEqual(before.Spans, after.Spans),
+		BeforeSpans:          cloneSpans(before.Spans),
+		AfterSpans:           cloneSpans(after.Spans),
+		DirectorNotesChanged: !directorNotesEqual(before.DirectorNotes, after.DirectorNotes),
+		BeforeDirectorNotes:  cloneDirectorNotes(before.DirectorNotes),
+		AfterDirectorNotes:   cloneDirectorNotes(after.DirectorNotes),
 	}
 	for mIdx := range after.MeasureMap {
 		metaChanged := !measureMetaEqual(before.MeasureMap[mIdx], after.MeasureMap[mIdx])
@@ -256,4 +262,33 @@ func allMeasureIDs(s *Score) []string {
 		out[i] = string(m.MeasureID)
 	}
 	return out
+}
+
+func syncReconciledPatch(before, next *Score, patch *Patch, affected []string) []string {
+	beforeSpans := cloneSpans(before.Spans)
+	strippedRefs := next.reconcileSpans()
+	if !spansEqual(beforeSpans, next.Spans) {
+		patch.SpansChanged = true
+		patch.BeforeSpans = beforeSpans
+		patch.AfterSpans = cloneSpans(next.Spans)
+	} else if patch.SpansChanged {
+		patch.SpansChanged = false
+		patch.BeforeSpans = nil
+		patch.AfterSpans = nil
+	}
+	if len(strippedRefs) > 0 {
+		affected = mergeStrippedMeasuresIntoPatch(before, next, patch, affected, strippedRefs)
+	}
+	beforeNotes := cloneDirectorNotes(before.DirectorNotes)
+	next.reconcileDirectorNotes()
+	if !directorNotesEqual(beforeNotes, next.DirectorNotes) {
+		patch.DirectorNotesChanged = true
+		patch.BeforeDirectorNotes = beforeNotes
+		patch.AfterDirectorNotes = cloneDirectorNotes(next.DirectorNotes)
+	} else if patch.DirectorNotesChanged {
+		patch.DirectorNotesChanged = false
+		patch.BeforeDirectorNotes = nil
+		patch.AfterDirectorNotes = nil
+	}
+	return affected
 }

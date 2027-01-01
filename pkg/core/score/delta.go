@@ -21,8 +21,10 @@ type Delta struct {
 	MeasureOrderChanged bool           `json:"measureOrderChanged"`
 	MeasureIDs          []string       `json:"measureIds,omitempty"`
 	UpdatedMeasures     []MeasurePatch `json:"updatedMeasures"`
-	SpansChanged        bool           `json:"spansChanged"`
-	Spans               []Span         `json:"spans,omitempty"`
+	SpansChanged         bool           `json:"spansChanged"`
+	Spans                []Span         `json:"spans,omitempty"`
+	DirectorNotesChanged bool           `json:"directorNotesChanged,omitempty"`
+	DirectorNotes        []DirectorNote `json:"directorNotes,omitempty"`
 }
 
 // StaffMeasureDeltaEntry records before/after state for one modified (part, staff, measure).
@@ -64,6 +66,9 @@ type Patch struct {
 	CustomTimbresChanged bool
 	BeforeCustomTimbres  []CustomTimbrePreset
 	AfterCustomTimbres   []CustomTimbrePreset
+	DirectorNotesChanged bool
+	BeforeDirectorNotes  []DirectorNote
+	AfterDirectorNotes   []DirectorNote
 	StructureChanged     bool
 	BeforeParts         []Part
 	AfterParts          []Part
@@ -87,6 +92,9 @@ func (p Patch) ApplyForward(s *Score) *Score {
 	}
 	if p.CustomTimbresChanged {
 		next.CustomTimbres = cloneCustomTimbres(p.AfterCustomTimbres)
+	}
+	if p.DirectorNotesChanged {
+		next.DirectorNotes = cloneDirectorNotes(p.AfterDirectorNotes)
 	}
 	if p.StructureChanged {
 		next.Parts = cloneParts(p.AfterParts)
@@ -132,6 +140,9 @@ func (p Patch) ApplyReverse(s *Score) *Score {
 	if p.CustomTimbresChanged {
 		next.CustomTimbres = cloneCustomTimbres(p.BeforeCustomTimbres)
 	}
+	if p.DirectorNotesChanged {
+		next.DirectorNotes = cloneDirectorNotes(p.BeforeDirectorNotes)
+	}
 	if p.StructureChanged {
 		next.Parts = cloneParts(p.BeforeParts)
 		next.MeasureMap = cloneMeasureMetas(p.BeforeMeasureMap)
@@ -169,8 +180,9 @@ func (p Patch) ToDelta(s *Score) Delta {
 	delta := Delta{
 		NextID:              s.NextID,
 		MeasureOrderChanged: p.MeasureOrderChanged,
-		UpdatedMeasures:     make([]MeasurePatch, 0, len(p.Touched)+len(p.Inserted)),
-		SpansChanged:        p.SpansChanged,
+		UpdatedMeasures:      make([]MeasurePatch, 0, len(p.Touched)+len(p.Inserted)),
+		SpansChanged:         p.SpansChanged,
+		DirectorNotesChanged: p.DirectorNotesChanged,
 	}
 	if p.MetadataChanged {
 		md := s.Metadata
@@ -178,6 +190,9 @@ func (p Patch) ToDelta(s *Score) Delta {
 	}
 	if p.SpansChanged {
 		delta.Spans = cloneSpans(s.Spans)
+	}
+	if p.DirectorNotesChanged {
+		delta.DirectorNotes = cloneDirectorNotes(s.DirectorNotes)
 	}
 	if p.MeasureOrderChanged {
 		ids := make([]string, len(s.MeasureMap))
@@ -321,6 +336,7 @@ func cloneScoreShallow(s *Score) *Score {
 		Parts:         parts,
 		Spans:         cloneSpans(s.Spans),
 		CustomTimbres: cloneCustomTimbres(s.CustomTimbres),
+		DirectorNotes: cloneDirectorNotes(s.DirectorNotes),
 	}
 }
 

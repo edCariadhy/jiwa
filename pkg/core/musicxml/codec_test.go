@@ -83,7 +83,7 @@ func TestMusicXMLRoundTripAndWarningMatrix(t *testing.T) {
         <transpose><chromatic>-2</chromatic></transpose>
       </attributes>
       <barline location="left"><repeat direction="forward"/></barline>
-      <direction><direction-type><dynamics><sfz/></dynamics></direction-type></direction>
+      <direction><direction-type><dynamics><rfz/></dynamics></direction-type></direction>
       <note><grace/><pitch><step>B</step><octave>4</octave></pitch><voice>1</voice></note>
       <note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><tie type="start"/><voice>1</voice></note>
       <note>

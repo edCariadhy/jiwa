@@ -116,6 +116,7 @@ type Score struct {
 	Parts         []Part               `json:"parts"`
 	Spans         []Span               `json:"spans"`
 	CustomTimbres []CustomTimbrePreset `json:"customTimbres,omitempty"`
+	DirectorNotes []DirectorNote       `json:"directorNotes,omitempty"`
 }
 
 // MintID allocates a deterministic monotonic NodeID and advances NextID.
@@ -317,5 +318,6 @@ func (s *Score) Clone() *Score {
 		Parts:         parts,
 		Spans:         spans,
 		CustomTimbres: cloneCustomTimbres(s.CustomTimbres),
+		DirectorNotes: cloneDirectorNotes(s.DirectorNotes),
 	}
 }

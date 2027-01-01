@@ -12,41 +12,12 @@ import (
 type SpanKind string
 
 const (
-	SpanTie     SpanKind = "tie"
-	SpanSlur    SpanKind = "slur"
-	SpanDynamic SpanKind = "dynamic"
-	SpanHairpin SpanKind = "hairpin"
+	SpanTie       SpanKind = "tie"
+	SpanSlur      SpanKind = "slur"
+	SpanDynamic   SpanKind = "dynamic"
+	SpanHairpin   SpanKind = "hairpin"
+	SpanDirection SpanKind = "direction"
 )
-
-// DynamicLevel enumerates the supported dynamic markings.
-type DynamicLevel string
-
-const (
-	DynPP DynamicLevel = "pp"
-	DynP  DynamicLevel = "p"
-	DynMP DynamicLevel = "mp"
-	DynMF DynamicLevel = "mf"
-	DynF  DynamicLevel = "f"
-	DynFF DynamicLevel = "ff"
-)
-
-var dynamicVelocities = map[DynamicLevel]int{
-	DynPP: 38, DynP: 54, DynMP: 70, DynMF: 86, DynF: 102, DynFF: 116,
-}
-
-// Velocity returns the canonical MIDI velocity for a dynamic level (default mf=86).
-func (d DynamicLevel) Velocity() int {
-	if v, ok := dynamicVelocities[d]; ok {
-		return v
-	}
-	return 86
-}
-
-// IsValid reports whether d is one of pp..ff.
-func (d DynamicLevel) IsValid() bool {
-	_, ok := dynamicVelocities[d]
-	return ok
-}
 
 // HairpinDirection enumerates crescendo and diminuendo wedges.
 type HairpinDirection string
@@ -61,17 +32,20 @@ func (h HairpinDirection) IsValid() bool {
 	return h == HairpinCresc || h == HairpinDim
 }
 
-// Span represents a score-level tie, slur, dynamic, or hairpin anchored to live event IDs.
+// Span represents a score-level tie, slur, dynamic, hairpin, or direction anchored to live event IDs.
 type Span struct {
-	SpanID       NodeID           `json:"spanId"`
-	Kind         SpanKind         `json:"kind"`
-	StaffID      NodeID           `json:"staffId"`
-	VoiceSlot    int              `json:"voiceSlot"`
-	StartEventID NodeID           `json:"startEventId"`
-	EndEventID   NodeID           `json:"endEventId,omitempty"`
-	TiePitch     *note.Pitch      `json:"tiePitch,omitempty"`
-	Level        DynamicLevel     `json:"level,omitempty"`
-	Direction    HairpinDirection `json:"direction,omitempty"`
+	SpanID       NodeID             `json:"spanId"`
+	Kind         SpanKind           `json:"kind"`
+	StaffID      NodeID             `json:"staffId"`
+	VoiceSlot    int                `json:"voiceSlot"`
+	StartEventID NodeID             `json:"startEventId"`
+	EndEventID   NodeID             `json:"endEventId,omitempty"`
+	TiePitch     *note.Pitch        `json:"tiePitch,omitempty"`
+	Level        DynamicLevel       `json:"level,omitempty"`
+	Direction    HairpinDirection   `json:"direction,omitempty"`
+	Category     DirectionCategory  `json:"category,omitempty"`
+	Text         string             `json:"text,omitempty"`
+	Placement    DirectionPlacement `json:"placement,omitempty"`
 }
 
 // MarshalJSON ensures voiceSlot is emitted for tie/slur (including 0) and omitted for dynamic/hairpin,
@@ -98,14 +72,17 @@ func (sp Span) MarshalJSON() ([]byte, error) {
 		})
 	}
 	type spanWithoutVoice struct {
-		SpanID       NodeID           `json:"spanId"`
-		Kind         SpanKind         `json:"kind"`
-		StaffID      NodeID           `json:"staffId"`
-		StartEventID NodeID           `json:"startEventId"`
-		EndEventID   NodeID           `json:"endEventId,omitempty"`
-		TiePitch     *note.Pitch      `json:"tiePitch,omitempty"`
-		Level        DynamicLevel     `json:"level,omitempty"`
-		Direction    HairpinDirection `json:"direction,omitempty"`
+		SpanID       NodeID             `json:"spanId"`
+		Kind         SpanKind           `json:"kind"`
+		StaffID      NodeID             `json:"staffId"`
+		StartEventID NodeID             `json:"startEventId"`
+		EndEventID   NodeID             `json:"endEventId,omitempty"`
+		TiePitch     *note.Pitch        `json:"tiePitch,omitempty"`
+		Level        DynamicLevel       `json:"level,omitempty"`
+		Direction    HairpinDirection   `json:"direction,omitempty"`
+		Category     DirectionCategory  `json:"category,omitempty"`
+		Text         string             `json:"text,omitempty"`
+		Placement    DirectionPlacement `json:"placement,omitempty"`
 	}
 	return json.Marshal(spanWithoutVoice{
 		SpanID:       sp.SpanID,
@@ -116,6 +93,9 @@ func (sp Span) MarshalJSON() ([]byte, error) {
 		TiePitch:     sp.TiePitch,
 		Level:        sp.Level,
 		Direction:    sp.Direction,
+		Category:     sp.Category,
+		Text:         sp.Text,
+		Placement:    sp.Placement,
 	})
 }
 
@@ -130,6 +110,8 @@ func (sp Span) Prefix() string {
 		return PrefixDynamic
 	case SpanHairpin:
 		return PrefixHairpin
+	case SpanDirection:
+		return PrefixDirection
 	default:
 		return ""
 	}
@@ -154,7 +136,8 @@ func (sp Span) Clone() Span {
 func (sp Span) Equal(other Span) bool {
 	if sp.SpanID != other.SpanID || sp.Kind != other.Kind || sp.StaffID != other.StaffID ||
 		sp.VoiceSlot != other.VoiceSlot || sp.StartEventID != other.StartEventID ||
-		sp.EndEventID != other.EndEventID || sp.Level != other.Level || sp.Direction != other.Direction {
+		sp.EndEventID != other.EndEventID || sp.Level != other.Level || sp.Direction != other.Direction ||
+		sp.Category != other.Category || sp.Text != other.Text || sp.Placement != other.Placement {
 		return false
 	}
 	if (sp.TiePitch == nil) != (other.TiePitch == nil) {
@@ -220,6 +203,9 @@ func (sp Span) Validate() error {
 	if sp.Kind != SpanTie && sp.TiePitch != nil {
 		return NewDomainError(ErrInvalidSpan, fmt.Sprintf("tiePitch is only valid on tie spans, got %q", sp.Kind))
 	}
+	if sp.Kind != SpanDirection && (sp.Category != "" || sp.Text != "" || sp.Placement != "") {
+		return NewDomainError(ErrInvalidSpan, fmt.Sprintf("direction fields are only valid on direction spans, got %q", sp.Kind))
+	}
 	if sp.TiePitch != nil {
 		if err := sp.TiePitch.Validate(); err != nil {
 			return NewDomainError(ErrInvalidSpan, fmt.Sprintf("invalid tiePitch: %v", err))
@@ -247,6 +233,8 @@ func (sp Span) Validate() error {
 		if !sp.Direction.IsValid() {
 			return NewDomainError(ErrInvalidSpan, fmt.Sprintf("invalid hairpin direction %q", sp.Direction))
 		}
+	case SpanDirection:
+		return validateDirectionSpan(sp)
 	default:
 		return NewDomainError(ErrInvalidSpan, fmt.Sprintf("unknown span kind %q", sp.Kind))
 	}
@@ -471,6 +459,9 @@ func (s *Score) reconcileSpans() []strippedMeasureRef {
 				continue
 			}
 			hairpinsByStaff[sp.StaffID] = append(hairpinsByStaff[sp.StaffID], cand)
+			kept = append(kept, sp)
+
+		case SpanDirection:
 			kept = append(kept, sp)
 		}
 	}

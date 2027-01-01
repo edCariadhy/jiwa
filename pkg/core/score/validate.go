@@ -180,6 +180,17 @@ func (UniqueIDSpec) IsSatisfiedBy(s *Score) error {
 			return err
 		}
 	}
+	for _, dn := range s.DirectorNotes {
+		if dn.NoteID == "" {
+			return NewDomainError(ErrInvalidScore, "director note missing noteId")
+		}
+		if dn.NoteID.Prefix() != PrefixDirectorNote {
+			return NewDomainError(ErrInvalidScore, fmt.Sprintf("director note id %s must have prefix %q", dn.NoteID, PrefixDirectorNote))
+		}
+		if err := checkID(dn.NoteID); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -291,6 +302,9 @@ func (SpanIntegritySpec) IsSatisfiedBy(s *Score) error {
 				}
 			}
 			hairpinsByStaff[sp.StaffID] = append(hairpinsByStaff[sp.StaffID], cand)
+
+		case SpanDirection:
+			// Multiple co-located directions are permitted on any live event on the target staff.
 		}
 	}
 
@@ -354,6 +368,7 @@ var scoreValidationSpec = CompositeSpec[*Score]{
 		UniqueIDSpec{},
 		MultistaffCapacitySpec{},
 		SpanIntegritySpec{},
+		DirectorNotesSpec{},
 	},
 }
 
