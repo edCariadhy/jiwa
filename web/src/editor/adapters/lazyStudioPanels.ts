@@ -2,6 +2,7 @@ import type { PlaybackPlan, StemExportRequest } from "../../contracts";
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import type { PlaybackAuditionPort, PlaybackControlPort } from "../domain/ports";
 import type { RehearsalState } from "../domain/rehearsalState";
+import type { HeroAuditionController, HeroAuditionRuntime } from "./heroAuditionController";
 
 export type EditorPlaybackQualityMode = "fast-offline" | "studio-samples";
 
@@ -191,6 +192,8 @@ export interface LazyStudioPanelsDeps {
   readonly pbCtrl: PlaybackControlPort;
   readonly pbAudition: PlaybackAuditionPort;
   readonly pbQuality?: EditorPlaybackQualityPort;
+  readonly heroAuditionRuntime?: HeroAuditionRuntime;
+  readonly ensureMcpReady?: () => Promise<void>;
   readonly loaders?: Partial<LazyPanelLoaderMap>;
   readonly onLoadError?: (slot: LazyPanelSlotName, error: unknown) => void;
 }
@@ -232,7 +235,7 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
   private readonly emptyPresetSlot = new SingleFlightSlot<RenderableView>("emptyPreset");
   private pendingFocus: DeferredFocusIntent | null = null;
   private pbQualityUnsub: (() => void) | null = null;
-  private heroAuditionTimers: ReturnType<typeof setTimeout>[] = [];
+  private heroAudition: HeroAuditionController | null = null;
   private disposed = false;
 
   public constructor(deps: LazyStudioPanelsDeps) {
@@ -307,10 +310,19 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
     }
   }
 
+  public stopHeroAudition(): void {
+    this.heroAudition?.stop();
+  }
+
+  public notifyHeroPlaybackEnded(): void {
+    this.heroAudition?.onPlaybackEnded();
+  }
+
   public dispose(): void {
     this.disposed = true;
     this.pendingFocus = null;
-    this.clearHeroAuditionTimers();
+    this.heroAudition?.dispose();
+    this.heroAudition = null;
     this.pbQualityUnsub?.();
     this.pbQualityUnsub = null;
     for (const slot of this.allSlots()) slot.markDisposed();
@@ -401,11 +413,6 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
     return true;
   }
 
-  private clearHeroAuditionTimers(): void {
-    for (const timer of this.heroAuditionTimers) clearTimeout(timer);
-    this.heroAuditionTimers = [];
-  }
-
   private async loadArrangeBundle(): Promise<ArrangePanelBundle> {
     const [leftMod, rightMod, lintMod, tokMod, hudMod, dslMod, ghostMod] = await Promise.all([
       Promise.resolve().then(() => import("./arrangeLeftDockView")),
@@ -434,28 +441,19 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
   }
 
   private async loadEmptyPresetView(): Promise<RenderableView> {
-    const { EmptyPresetView, HeroAuditionCadence } = await import("./emptyPresetView");
-    return new EmptyPresetView(this.deps.dispatch, {
-      playProgression: (onEnded) => {
-        this.clearHeroAuditionTimers();
-        this.deps.pbCtrl.unlock();
-        for (const step of HeroAuditionCadence.steps()) {
-          this.heroAuditionTimers.push(setTimeout(() => {
-            if (!this.disposed) this.deps.pbAudition.auditionChord(step.pitches, "soprano");
-          }, step.delayMs));
-        }
-        this.heroAuditionTimers.push(setTimeout(() => {
-          this.clearHeroAuditionTimers();
-          if (!this.disposed) onEnded();
-        }, HeroAuditionCadence.totalDurationMs()));
-      },
-      stop: () => this.clearHeroAuditionTimers(),
-      playVoice: (role) => { this.deps.pbCtrl.unlock(); this.deps.pbAudition.auditionChord(HeroAuditionCadence.voicePreview(role), role); },
-    });
+    const [{ EmptyPresetView }, { HeroAuditionController }] = await Promise.all([
+      import("./emptyPresetView"),
+      import("./heroAuditionController"),
+    ]);
+    if (this.deps.heroAuditionRuntime) {
+      this.heroAudition?.dispose();
+      this.heroAudition = new HeroAuditionController(this.deps.heroAuditionRuntime);
+    }
+    return new EmptyPresetView(this.deps.dispatch, this.heroAudition ?? undefined);
   }
 
   private createDefaultLoaders(): LazyPanelLoaderMap {
-    const { dispatch, copyTextSafely, getStemExportSlot, pbQuality } = this.deps;
+    const { dispatch, copyTextSafely, getStemExportSlot, pbQuality, ensureMcpReady } = this.deps;
     return {
       arrange: () => this.loadArrangeBundle(),
       agentModal: async () => new (await import("./agentBridgeModalView")).AgentBridgeModalView({
@@ -463,6 +461,7 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
         onByokSend: (config) => dispatch({ type: "RequestByokCompose", config }),
         onCopyError: (text) => copyTextSafely(text, "Validation error copied."),
         onCopyText: (text, label) => copyTextSafely(text, `${label} copied.`),
+        ensureMcpReady,
       }),
       timbrePanel: async () => {
         const { TimbrePanelView } = await import("./timbrePanelView");

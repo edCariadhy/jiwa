@@ -76,6 +76,7 @@ export class ChromeHeaderView {
       {
         label: "Open & Import",
         items: [
+          ["Studio Home", { type: "ReturnToStudioHomeRequested" }],
           ["Load Demo: Ode to Joy", { type: "LoadDemoRequested" }],
           ["Open .jiwa.json…", { type: "OpenJsonRequested" }],
           ["Import .musicxml / .mxl…", { type: "ImportMusicXmlRequested" }],
@@ -108,13 +109,14 @@ export class ChromeHeaderView {
         const item = document.createElement("button");
         item.type = "button";
         item.textContent = label;
+        if (act.type === "ReturnToStudioHomeRequested") item.dataset.testid = "studio-home-menu-btn";
         if (act.type === "SaveJsonRequested") item.dataset.testid = "save-btn";
         if (act.type === "OpenJsonRequested") item.dataset.testid = "open-btn";
         if (act.type === "ImportMusicXmlRequested") item.dataset.testid = "import-musicxml-btn";
         item.addEventListener("click", () => {
           this.fileMenu.hidden = true;
           this.cb.dispatch(act);
-          this.cb.focusCanvas();
+          if (act.type !== "ReturnToStudioHomeRequested") this.cb.focusCanvas();
         });
         this.fileMenu.appendChild(item);
       }

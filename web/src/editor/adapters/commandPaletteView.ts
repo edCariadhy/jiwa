@@ -38,6 +38,7 @@ export interface PaletteCategoryBucket {
 }
 
 const PALETTE_ITEMS: readonly PaletteItem[] = [
+  { label: "Studio Home", shortcut: "", category: "score-file", action: { type: "ReturnToStudioHomeRequested" } },
   { label: "Open BYO-Agent Bridge", shortcut: "", category: "sound-ai", arrangeOnly: true, action: { type: "OpenAgentBridge" } },
   { label: "Toggle Arrange / Rehearse Posture", shortcut: "\\", category: "score-file", action: { type: "TogglePosture" } },
   { label: "Toggle Chord Mode (Same-Staff)", shortcut: "Q", category: "voices-chords", action: { type: "ToggleSameStaffChordMode" } },

@@ -918,7 +918,7 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(listeners.size).toBe(0);
   });
 
-  it("ODJ-05 (AC-5): overlaps bare / demo fetch with engine init, lands in Navigate with focused canvas, and hides EmptyPresetView", async () => {
+  it("SH-05 (AC-1): lands immediately on Studio Home with hidden .jiwa-sheet while warming engines and demo in parallel", async () => {
     const root = document.createElement("div");
     const coreInit = createDeferred<void>();
     const engraverInit = createDeferred<void>();
@@ -926,33 +926,40 @@ describe("EditorShell Integration (EUI-8)", () => {
     const loadSpy = vi.fn(() => demoFetch.promise);
     const demoLoader: DemoLoaderPort = { load: loadSpy, peekCached: () => null };
 
-    const { shell, core, engraver, ui } = createShell({ demoLoader });
-    const focusSpy = vi.spyOn(ui, "focusCanvas");
+    const { shell, core, engraver } = createShell({ demoLoader });
     vi.spyOn(core, "init").mockImplementation(() => coreInit.promise);
     vi.spyOn(engraver, "init").mockImplementation(() => engraverInit.promise);
 
-    const mountPromise = shell.mount(root);
-    await flushMicrotasks();
+    await shell.mount(root);
 
-    // Demo fetch MUST start before coreLife.init() or engraver.init() resolves
+    // Studio Home is rendered immediately with .jiwa-sheet hidden before init resolves
+    expect(shell.snapshot().substate).toBe("EmptyPresetPicker");
+    expect(shell.snapshot().score).toBeNull();
+    expect(shell.snapshot().errorBanner).toBeNull();
     expect(loadSpy).toHaveBeenCalledTimes(1);
+    const studioHome = root.querySelector('[data-testid="studio-home"]') as HTMLElement;
+    const sheet = root.querySelector(".jiwa-sheet") as HTMLElement;
+    expect(studioHome.hidden).toBe(false);
+    expect(sheet.hidden).toBe(true);
 
     coreInit.resolve();
     engraverInit.resolve();
-    await flushMicrotasks();
-    expect(shell.snapshot().score).toBeNull();
-
     demoFetch.resolve(ODE_TO_JOY_JSON);
-    await mountPromise;
-    shell.flushPendingRender();
+    await flushMicrotasks();
 
-    expect(shell.snapshot().score?.metadata.title).toBe("Ode to Joy");
+    // Still on Studio Home until the user explicitly opens Demo
+    expect(shell.snapshot().substate).toBe("EmptyPresetPicker");
+    expect(shell.snapshot().score).toBeNull();
+    expect(sheet.hidden).toBe(true);
+
+    // Clicking Open Demo reveals .jiwa-sheet and loads Ode to Joy
+    (root.querySelector('[data-testid="hero-open-score-btn"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(shell.snapshot().score?.metadata.title).toBe("Ode to Joy"));
+    shell.flushPendingRender();
+    expect(studioHome.hidden).toBe(true);
+    expect(sheet.hidden).toBe(false);
     expect(shell.snapshot().score?.measureMap).toHaveLength(16);
     expect(shell.snapshot().score?.parts).toHaveLength(4);
-    expect(shell.snapshot().substate).toBe("Navigate");
-    expect(shell.snapshot().errorBanner).toBeNull();
-    expect(root.querySelector('[data-testid="hero-screen"]')).toBeNull();
-    expect(focusSpy).toHaveBeenCalled();
 
     shell.dispose();
   });
@@ -978,34 +985,76 @@ describe("EditorShell Integration (EUI-8)", () => {
     }
   });
 
-  it("ODJ-05 (AC-6): degrades silently to EmptyPresetPicker on offline rejection or corrupt JSON during bare / boot", async () => {
-    const offlineRoot = document.createElement("div");
-    const offlineLoader: DemoLoaderPort = {
-      load: vi.fn().mockRejectedValue(new Error("offline")),
-      peekCached: () => null,
-    };
-    const offline = createShell({ demoLoader: offlineLoader });
-    await offline.shell.mount(offlineRoot);
-    expect(offline.shell.snapshot().substate).toBe("EmptyPresetPicker");
-    expect(offline.shell.snapshot().errorBanner).toBeNull();
-    expect((offlineRoot.querySelector('[data-testid="hero-screen"]') as HTMLElement).hidden).toBe(false);
-    offline.shell.dispose();
+  it("SH-05 (AC-1): stays on Studio Home with zero errorBanner or unhandledRejection when background warmup or demo fetch fails", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (e: PromiseRejectionEvent) => unhandled.push(e.reason);
+    window.addEventListener("unhandledrejection", onUnhandled);
+    try {
+      const offlineRoot = document.createElement("div");
+      const offlineLoader: DemoLoaderPort = {
+        load: vi.fn().mockRejectedValue(new Error("offline")),
+        peekCached: () => null,
+      };
+      const offline = createShell({ demoLoader: offlineLoader });
+      vi.spyOn(offline.core, "init").mockRejectedValueOnce(new Error("wasm offline"));
+      await offline.shell.mount(offlineRoot);
+      await flushMicrotasks();
+      expect(offline.shell.snapshot().substate).toBe("EmptyPresetPicker");
+      expect(offline.shell.snapshot().errorBanner).toBeNull();
+      expect((offlineRoot.querySelector('[data-testid="studio-home"]') as HTMLElement).hidden).toBe(false);
+      expect((offlineRoot.querySelector(".jiwa-sheet") as HTMLElement).hidden).toBe(true);
+      expect(unhandled).toHaveLength(0);
+      offline.shell.dispose();
+    } finally {
+      window.removeEventListener("unhandledrejection", onUnhandled);
+    }
+  });
 
-    const corruptRoot = document.createElement("div");
-    const corruptLoader: DemoLoaderPort = {
-      load: vi.fn().mockResolvedValue("{not-valid-json"),
-      peekCached: () => null,
-    };
-    const corrupt = createShell({ demoLoader: corruptLoader });
-    vi.spyOn(corrupt.core, "loadJson").mockReturnValueOnce({
+  it("SH-06 (AC-1/2/3/5/6): handles cold-click warmup fence, return-to-home dirty guard, malformed #s= error, and score-optional MCP", async () => {
+    // 1. Cold-click on SelectPreset while coreLife.init() is deferred awaits warmup cleanly
+    const coldRoot = document.createElement("div");
+    const coreInit = createDeferred<void>();
+    const cold = createShell({ demoLoader: { load: vi.fn(async () => ODE_TO_JOY_JSON), peekCached: () => null } });
+    vi.spyOn(cold.core, "init").mockImplementation(() => coreInit.promise);
+    await cold.shell.mount(coldRoot);
+    cold.shell.dispatch({ type: "SelectPreset", preset: "satb-choir" });
+    expect(cold.shell.snapshot().score).toBeNull();
+    coreInit.resolve();
+    await vi.waitFor(() => expect(cold.shell.snapshot().score).not.toBeNull());
+
+    // 2. Return-to-Home dirty guard: cancel preserves score, confirm clears sheet & returns to Studio Home
+    cold.shell.dispatch({ type: "EnterPitch", step: "C" });
+    expect(cold.shell.snapshot().history.isDirty).toBe(true);
+    const confirmSpy = vi.spyOn(cold.ui, "confirmDiscardUnsaved").mockReturnValueOnce(false);
+    cold.shell.dispatch({ type: "ReturnToStudioHomeRequested" });
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(cold.shell.snapshot().score).not.toBeNull();
+    expect((coldRoot.querySelector(".jiwa-sheet") as HTMLElement).hidden).toBe(false);
+
+    confirmSpy.mockReturnValueOnce(true);
+    cold.shell.dispatch({ type: "ReturnToStudioHomeRequested" });
+    expect(cold.shell.snapshot().score).toBeNull();
+    expect(cold.shell.snapshot().substate).toBe("EmptyPresetPicker");
+    expect((coldRoot.querySelector(".jiwa-sheet") as HTMLElement).hidden).toBe(true);
+    expect((coldRoot.querySelector('[data-testid="studio-home"]') as HTMLElement).hidden).toBe(false);
+
+    // 3. Score-optional MCP opens from Studio Home while Rehearse airgap blocks it
+    cold.shell.dispatch({ type: "OpenAgentBridge", initialTab: "mcp" });
+    expect(cold.shell.snapshot().agentModalOpen).toBe(true);
+    expect(cold.shell.snapshot().agentModalTab).toBe("mcp");
+    cold.shell.dispose();
+
+    // 4. Malformed #s= preserves errorBanner after BootFailed + BootToEmpty
+    const badRoot = document.createElement("div");
+    const bad = createShell({ initialHash: "#s=1.bad" });
+    vi.spyOn(bad.core, "decodeRehearsalLink").mockReturnValueOnce({
       ok: false,
-      error: { code: "ErrInvalidScore", message: "Invalid JSON" },
-      history: corrupt.core.history,
+      error: { code: "ErrInvalidScore", message: "Corrupt share hash" },
     });
-    await corrupt.shell.mount(corruptRoot);
-    expect(corrupt.shell.snapshot().substate).toBe("EmptyPresetPicker");
-    expect(corrupt.shell.snapshot().errorBanner).toBeNull();
-    corrupt.shell.dispose();
+    await bad.shell.mount(badRoot);
+    expect(bad.shell.snapshot().substate).toBe("EmptyPresetPicker");
+    expect(bad.shell.snapshot().errorBanner).toBe("Corrupt share hash");
+    bad.shell.dispose();
   });
 
   it("ODJ-05 (AC-6): cancels post-dispose bare / boot continuation when disposed mid-fetch", async () => {

@@ -53,6 +53,7 @@ export type EditorEffect =
   | { readonly type: "SyncStagePosition"; readonly partId: string; readonly position: StagePosition }
   | { readonly type: "SyncUnloadGuard"; readonly isDirty: boolean }
   | { readonly type: "ClearLocationHash" }
+  | { readonly type: "ConfirmReturnToStudioHome" }
   | { readonly type: "FocusCanvas" }
   | { readonly type: "FocusScopeElement"; readonly scope: Exclude<FocusScope, "Canvas">; readonly stripMode?: "note" | "lyric" }
   | { readonly type: "ScrollEventIntoView"; readonly eventId: string }

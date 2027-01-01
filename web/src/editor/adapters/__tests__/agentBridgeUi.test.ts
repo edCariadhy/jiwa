@@ -705,4 +705,70 @@ describe("BYO-Agent UI Adapters (UI6)", () => {
     expect(view.popoverRoot.hidden).toBe(true);
     expect(view.popoverRoot.children.length).toBe(0);
   });
+
+  it("opens score-optional MCP tab from Studio Home, guards BYOK when score is null, and warms MCP on self-test", async () => {
+    const prevBridge = (globalThis as Record<string, unknown>)["__jiwaMcp"];
+    delete (globalThis as Record<string, unknown>)["__jiwaMcp"];
+    try {
+      const ensureMcpReady = vi.fn(async () => {
+        (globalThis as Record<string, unknown>)["__jiwaMcp"] = {
+          handleMcpRequest: () =>
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              result: {
+                tools: Array.from({ length: 7 }, (_, i) => ({ name: `tool_${i + 1}` })),
+              },
+            }),
+        };
+      });
+
+      const modal = new AgentBridgeModalView({
+        dispatch: vi.fn(),
+        onByokSend: vi.fn(),
+        onCopyError: vi.fn(),
+        onCopyText: vi.fn(),
+        ensureMcpReady,
+      });
+
+      const session = EditorSessionFactory.createBooting();
+      session.applyAction({ type: "BootToEmpty" });
+      session.applyAction({ type: "OpenAgentBridge", initialTab: "mcp" });
+      modal.render(session.snapshot());
+
+      expect(modal.root.hidden).toBe(false);
+      const mcpTab = modal.root.querySelector('[data-testid="agent-tab-mcp"]') as HTMLButtonElement;
+      const byokTab = modal.root.querySelector('[data-testid="agent-tab-byok"]') as HTMLButtonElement;
+      const mcpPanel = modal.root.querySelector('[data-testid="agent-panel-mcp"]') as HTMLElement;
+      expect(mcpTab.getAttribute("aria-selected")).toBe("true");
+      expect(byokTab.getAttribute("aria-selected")).toBe("false");
+      expect(mcpPanel.hidden).toBe(false);
+
+      // Switching to BYOK while score is null disables send and shows hint
+      byokTab.click();
+      const sendBtn = modal.root.querySelector('[data-testid="agent-byok-send-btn"]') as HTMLButtonElement;
+      const statusEl = modal.root.querySelector('[data-testid="agent-studio-status"]') as HTMLElement;
+      expect(sendBtn.disabled).toBe(true);
+      expect(statusEl.textContent).toContain("Open or create a score first");
+
+      // Closing and reopening from Studio Home resets tab back to MCP
+      session.applyAction({ type: "CloseAgentBridge" });
+      modal.render(session.snapshot());
+      expect(modal.root.hidden).toBe(true);
+      session.applyAction({ type: "OpenAgentBridge", initialTab: "mcp" });
+      modal.render(session.snapshot());
+      expect(mcpTab.getAttribute("aria-selected")).toBe("true");
+      expect(mcpPanel.hidden).toBe(false);
+
+      // Self-test waits for ensureMcpReady when __jiwaMcp is absent
+      (modal.root.querySelector('[data-testid="agent-mcp-selftest-btn"]') as HTMLButtonElement).click();
+      expect(ensureMcpReady).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => {
+        expect(modal.root.querySelector('[data-testid="agent-mcp-selftest-status"]')?.textContent).toBe("7 tools ready.");
+      });
+    } finally {
+      if (prevBridge === undefined) delete (globalThis as Record<string, unknown>)["__jiwaMcp"];
+      else (globalThis as Record<string, unknown>)["__jiwaMcp"] = prevBridge;
+    }
+  });
 });

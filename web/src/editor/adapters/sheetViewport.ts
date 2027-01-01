@@ -43,6 +43,7 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
     this.root.setAttribute("role", "application");
     this.root.setAttribute("aria-label", "SATB Score Editor");
     this.root.tabIndex = 0;
+    this.root.hidden = true;
     this.scoreHeader = new EngravedScoreHeaderView({
       dispatch: cb.dispatch,
       focusCanvas: () => (cb.focusCanvas ? cb.focusCanvas() : this.root.focus()),
@@ -51,6 +52,25 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
 
   public renderScoreHeader(snap: EditorSnapshot): void {
     this.scoreHeader.render(snap);
+  }
+
+  public renderVisibility(snap: EditorSnapshot): void {
+    this.root.hidden = snap.score === null;
+  }
+
+  public clear(): void {
+    this.observer?.disconnect();
+    this.observer = null;
+    this.rendered = null;
+    this.hitIndex = null;
+    this.lastOverlayModels = [];
+    this.lastBarReviewState = null;
+    this.dragStart = null;
+    this.overlayRenderer.clearAll();
+    this.cb.barReviewView?.clearAll();
+    this.setSpotlightStaff(null);
+    this.root.replaceChildren();
+    this.root.hidden = true;
   }
 
   public mountPages(rendered: RenderedScore): void {

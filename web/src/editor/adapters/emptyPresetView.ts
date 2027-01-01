@@ -2,48 +2,17 @@ import type { EditorAction, EditorSnapshot } from "../domain/actions";
 
 export type HeroVoiceRole = "soprano" | "alto" | "tenor" | "bass";
 
-export interface HeroCadenceStep {
-  readonly pitches: readonly number[];
-  readonly delayMs: number;
+export interface HeroAuditionState {
+  readonly playing: boolean;
+  readonly loading: boolean;
+  readonly spotlight: HeroVoiceRole | null;
 }
 
 export interface HeroAuditionCallbacks {
-  readonly playProgression: (onEnded: () => void) => void;
-  readonly stop: () => void;
-  readonly playVoice: (role: HeroVoiceRole) => void;
-}
-
-const HERO_VOICE_PITCHES: Readonly<Record<HeroVoiceRole, readonly number[]>> = {
-  soprano: [66], // F#4
-  alto: [62], // D4
-  tenor: [57], // A3
-  bass: [50], // D3
-};
-
-const HERO_CADENCE_STEPS: readonly HeroCadenceStep[] = [
-  { pitches: [50, 57, 62, 66], delayMs: 0 }, // I (D)
-  { pitches: [49, 57, 64, 67], delayMs: 520 }, // V6 (A/C#)
-  { pitches: [47, 54, 62, 66], delayMs: 1040 }, // vi (Bm)
-  { pitches: [45, 57, 61, 64], delayMs: 1560 }, // V (A)
-];
-
-const HERO_CADENCE_TOTAL_MS = 2150;
-
-/**
- * Pure immutable value object encapsulating the offline D-major SATB hero audition cadence.
- */
-export class HeroAuditionCadence {
-  public static voicePreview(role: HeroVoiceRole): readonly number[] {
-    return HERO_VOICE_PITCHES[role];
-  }
-
-  public static steps(): readonly HeroCadenceStep[] {
-    return HERO_CADENCE_STEPS;
-  }
-
-  public static totalDurationMs(): number {
-    return HERO_CADENCE_TOTAL_MS;
-  }
+  togglePlay(): void;
+  toggleVoice(role: HeroVoiceRole): void;
+  stop(): void;
+  subscribe(listener: (state: HeroAuditionState) => void): () => void;
 }
 
 const VOICE_META: readonly {
@@ -58,6 +27,15 @@ const VOICE_META: readonly {
   { role: "bass", short: "B", label: "Bass", colorVar: "var(--v-bass)" },
 ];
 
+const TEMPLATE_ITEMS: readonly { readonly label: string; readonly action: EditorAction }[] = [
+  { label: "SATB Choir", action: { type: "SelectPreset", preset: "satb-choir" } },
+  { label: "SSAATTBB 8-Part", action: { type: "SelectPreset", preset: "ssaattbb-choir" } },
+  { label: "SATB + Piano", action: { type: "SelectPreset", preset: "satb-piano" } },
+  { label: "Single Melody", action: { type: "SelectPreset", preset: "single-melody" } },
+  { label: "String Quartet", action: { type: "SelectPreset", preset: "string-quartet" } },
+  { label: "Clarinet + Piano", action: { type: "SelectPreset", preset: "clarinet-piano" } },
+];
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 function buildPreviewSvg(): SVGSVGElement {
@@ -65,7 +43,7 @@ function buildPreviewSvg(): SVGSVGElement {
   svg.setAttribute("class", "jiwa-hero-preview-svg");
   svg.setAttribute("viewBox", "0 0 420 220");
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Miniature four-staff SATB choral score preview");
+  svg.setAttribute("aria-label", "Miniature four-staff SATB preview of Ode to Joy");
 
   const staffYs = [24, 72, 120, 168];
   const voiceColors = ["var(--v-soprano)", "var(--v-alto)", "var(--v-tenor)", "var(--v-bass)"];
@@ -77,7 +55,6 @@ function buildPreviewSvg(): SVGSVGElement {
     [24, 18, 12, 18, 24, 18],
   ];
 
-  // Active beat glow behind beat 2
   const glow = document.createElementNS(SVG_NS, "rect");
   glow.setAttribute("x", "104");
   glow.setAttribute("y", "14");
@@ -88,7 +65,6 @@ function buildPreviewSvg(): SVGSVGElement {
   glow.setAttribute("fill-opacity", "0.11");
   svg.appendChild(glow);
 
-  // Beat-click playhead caret
   const caret = document.createElementNS(SVG_NS, "line");
   caret.setAttribute("x1", "124");
   caret.setAttribute("y1", "14");
@@ -136,186 +112,178 @@ function buildPreviewSvg(): SVGSVGElement {
   return svg;
 }
 
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, testId?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (testId) node.dataset.testid = testId;
+  return node;
+}
+
 /**
- * Asymmetric 60/40 First-Run Hero with offline SATB audition card and archival SVG preview.
- * Preserves .jiwa-empty-picker class, 1-arg constructor compatibility, and contiguous preset button order.
+ * Figma/MuseScore Studio Home landing screen featuring Beethoven's 16-bar Ode to Joy
+ * hero audition card and 3 grouped start cards (Templates, Import, AI & MCP).
+ * Preserves .jiwa-empty-picker class and 1-arg constructor compatibility.
  */
 export class EmptyPresetView {
   public readonly root: HTMLElement;
   private readonly playBtn: HTMLButtonElement;
   private readonly waveBars: HTMLSpanElement[] = [];
+  private readonly voiceButtons = new Map<HeroVoiceRole, HTMLButtonElement>();
   private readonly audition?: HeroAuditionCallbacks;
-  private playing = false;
 
   public constructor(dispatch: (action: EditorAction) => void, audition?: HeroAuditionCallbacks) {
     this.audition = audition;
-    this.root = document.createElement("div");
-    this.root.className = "jiwa-empty-picker jiwa-hero";
-    this.root.dataset.testid = "hero-screen";
+    this.root = el("div", "jiwa-empty-picker jiwa-studio-home", "studio-home");
     this.root.hidden = true;
 
-    // Left column (copy, audition card, actions)
-    const left = document.createElement("div");
-    left.className = "jiwa-hero-left";
+    const hero = el("section", "jiwa-hero");
+    const left = el("div", "jiwa-hero-left");
 
-    const eyebrow = document.createElement("span");
-    eyebrow.className = "jiwa-hero-eyebrow";
+    const eyebrow = el("span", "jiwa-hero-eyebrow");
     eyebrow.textContent = "Offline Choral Studio";
 
-    const title = document.createElement("h1");
-    title.className = "jiwa-hero-title";
-    title.textContent = "Rehearse every voice in crisp focus";
+    const title = el("h1", "jiwa-hero-title");
+    title.textContent = "Ode to Joy";
 
-    const subtitle = document.createElement("p");
-    subtitle.className = "jiwa-hero-subtitle";
-    subtitle.textContent = "Instant spotlight playback, 8-part divisi scores, and zero cloud sign-in.";
+    const subtitle = el("p", "jiwa-hero-subtitle");
+    subtitle.textContent = "Ludwig van Beethoven · 16 bars · SATB · D Major";
 
-    // Audition Card
-    const auditionCard = document.createElement("div");
-    auditionCard.className = "jiwa-hero-audition-card";
+    const auditionCard = el("div", "jiwa-hero-audition-card");
 
-    this.playBtn = document.createElement("button");
+    this.playBtn = el("button", "jiwa-btn jiwa-hero-play-btn", "hero-play-btn");
     this.playBtn.type = "button";
-    this.playBtn.className = "jiwa-btn jiwa-hero-play-btn";
-    this.playBtn.dataset.testid = "hero-play-btn";
     this.playBtn.setAttribute("aria-pressed", "false");
-    this.playBtn.textContent = "▶ Audition SATB";
-    this.playBtn.addEventListener("click", () => this.toggleAudition());
+    this.playBtn.textContent = "▶ Audition";
+    this.playBtn.addEventListener("click", () => this.audition?.togglePlay());
 
-    const waveform = document.createElement("div");
-    waveform.className = "jiwa-hero-waveform";
-    waveform.dataset.testid = "hero-waveform";
+    const waveform = el("div", "jiwa-hero-waveform", "hero-waveform");
     waveform.setAttribute("aria-hidden", "true");
     const waveColors = ["var(--v-soprano)", "var(--v-alto)", "var(--v-tenor)", "var(--v-bass)"];
     for (let i = 0; i < 12; i++) {
-      const bar = document.createElement("span");
-      bar.className = "jiwa-hero-wave-bar";
+      const bar = el("span", "jiwa-hero-wave-bar");
       bar.style.background = waveColors[i % waveColors.length] ?? "var(--v-soprano)";
       bar.style.animationDelay = `${(i % 4) * 90}ms`;
       this.waveBars.push(bar);
       waveform.appendChild(bar);
     }
 
-    const voiceRow = document.createElement("div");
-    voiceRow.className = "jiwa-hero-voice-row";
+    const voiceRow = el("div", "jiwa-hero-voice-row");
     for (const v of VOICE_META) {
-      const vb = document.createElement("button");
+      const vb = el("button", "jiwa-btn jiwa-hero-voice-btn", `hero-audition-${v.role}`);
       vb.type = "button";
-      vb.className = "jiwa-btn jiwa-hero-voice-btn";
-      vb.dataset.testid = `hero-audition-${v.role}`;
-      vb.setAttribute("aria-label", `Audition ${v.label}`);
+      vb.setAttribute("aria-label", `Spotlight ${v.label}`);
+      vb.setAttribute("aria-pressed", "false");
       vb.textContent = v.short;
       vb.style.borderColor = v.colorVar;
-      vb.addEventListener("click", () => this.audition?.playVoice(v.role));
+      vb.addEventListener("click", () => this.audition?.toggleVoice(v.role));
+      this.voiceButtons.set(v.role, vb);
       voiceRow.appendChild(vb);
     }
-
     auditionCard.append(this.playBtn, waveform, voiceRow);
 
-    // Primary Actions
-    const primaryRow = document.createElement("div");
-    primaryRow.className = "jiwa-hero-primary-actions";
-    const primaryButtons: readonly { label: string; action: EditorAction; testid?: string; cta?: boolean }[] = [
-      { label: "Ode to Joy (Demo)", action: { type: "LoadDemoRequested" }, testid: "hero-open-score-btn", cta: true },
-      { label: "New SATB Choir", action: { type: "SelectPreset", preset: "satb-choir" } },
-      { label: "New SSAATTBB (8-Part)", action: { type: "SelectPreset", preset: "ssaattbb-choir" } },
-      { label: "Import .musicxml / .mxl", action: { type: "ImportMusicXmlRequested" }, testid: "empty-import-musicxml-btn" },
-    ];
-    for (const item of primaryButtons) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = item.cta ? "jiwa-btn jiwa-hero-cta" : "jiwa-btn";
-      b.textContent = item.label;
-      if (item.testid) b.dataset.testid = item.testid;
-      b.addEventListener("click", () => dispatch(item.action));
-      primaryRow.appendChild(b);
-    }
+    const ctaRow = el("div", "jiwa-hero-primary-actions");
+    const openDemoBtn = el("button", "jiwa-btn jiwa-hero-cta", "hero-open-score-btn");
+    openDemoBtn.type = "button";
+    openDemoBtn.textContent = "Open Demo: Ode to Joy";
+    openDemoBtn.addEventListener("click", () => dispatch({ type: "LoadDemoRequested" }));
+    ctaRow.appendChild(openDemoBtn);
 
-    // Secondary Presets (keep "Single Melody", "New: String Quartet", "New: Clarinet + Piano" contiguous)
-    const secondaryRow = document.createElement("div");
-    secondaryRow.className = "jiwa-hero-secondary-actions";
-    const secondaryButtons: readonly [string, EditorAction][] = [
-      ["New SATB + Piano", { type: "SelectPreset", preset: "satb-piano" }],
-      ["Single Melody", { type: "SelectPreset", preset: "single-melody" }],
-      ["New: String Quartet", { type: "SelectPreset", preset: "string-quartet" }],
-      ["New: Clarinet + Piano", { type: "SelectPreset", preset: "clarinet-piano" }],
-      ["Import .jiwa.json", { type: "OpenJsonRequested" }],
-    ];
-    for (const [label, act] of secondaryButtons) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "jiwa-btn";
-      b.textContent = label;
-      b.addEventListener("click", () => dispatch(act));
-      secondaryRow.appendChild(b);
-    }
+    left.append(eyebrow, title, subtitle, auditionCard, ctaRow);
 
-    left.append(eyebrow, title, subtitle, auditionCard, primaryRow, secondaryRow);
-
-    // Right column (archival paper preview card)
-    const previewCard = document.createElement("div");
-    previewCard.className = "jiwa-hero-preview-card";
-    previewCard.dataset.testid = "hero-preview-card";
-
-    const previewHeader = document.createElement("div");
-    previewHeader.className = "jiwa-hero-preview-header";
-    const previewTitle = document.createElement("span");
-    previewTitle.className = "jiwa-hero-preview-title";
+    const previewCard = el("div", "jiwa-hero-preview-card", "hero-preview-card");
+    const previewHeader = el("div", "jiwa-hero-preview-header");
+    const previewTitle = el("span", "jiwa-hero-preview-title");
     previewTitle.textContent = "Ode to Joy";
-    const previewMeta = document.createElement("span");
-    previewMeta.className = "jiwa-hero-preview-meta";
-    previewMeta.textContent = "SATB · D Major";
+    const previewMeta = el("span", "jiwa-hero-preview-meta");
+    previewMeta.textContent = "16 bars · SATB · D Major";
     previewHeader.append(previewTitle, previewMeta);
 
-    const legend = document.createElement("div");
-    legend.className = "jiwa-hero-legend";
+    const legend = el("div", "jiwa-hero-legend");
     for (const v of VOICE_META) {
-      const item = document.createElement("span");
-      item.className = "jiwa-hero-legend-item";
-      const swatch = document.createElement("span");
-      swatch.className = "jiwa-hero-legend-swatch";
+      const item = el("span", "jiwa-hero-legend-item");
+      const swatch = el("span", "jiwa-hero-legend-swatch");
       swatch.style.background = v.colorVar;
-      const text = document.createElement("span");
+      const text = el("span", "");
       text.textContent = v.label;
       item.append(swatch, text);
       legend.appendChild(item);
     }
-
     previewCard.append(previewHeader, buildPreviewSvg(), legend);
-    this.root.append(left, previewCard);
+    hero.append(left, previewCard);
+
+    const grid = el("div", "jiwa-studio-home-grid");
+
+    // Card 1: New Templates (6 contiguous presets)
+    const templatesCard = el("section", "jiwa-studio-home-card", "studio-home-templates");
+    const templatesHeading = el("h2", "jiwa-studio-home-card-title");
+    templatesHeading.textContent = "New Templates";
+    const templatesList = el("div", "jiwa-studio-home-templates-grid");
+    for (const item of TEMPLATE_ITEMS) {
+      const b = el("button", "jiwa-btn jiwa-studio-home-action-btn");
+      b.type = "button";
+      b.textContent = item.label;
+      b.addEventListener("click", () => dispatch(item.action));
+      templatesList.appendChild(b);
+    }
+    templatesCard.append(templatesHeading, templatesList);
+
+    // Card 2: Import Score
+    const importCard = el("section", "jiwa-studio-home-card", "studio-home-import");
+    const importHeading = el("h2", "jiwa-studio-home-card-title");
+    importHeading.textContent = "Import Score";
+    const importDesc = el("p", "jiwa-studio-home-card-desc");
+    importDesc.textContent = "Open local MusicXML, compressed MXL, or Jiwa JSON scores offline.";
+    const importActions = el("div", "jiwa-studio-home-card-actions");
+    const importXmlBtn = el("button", "jiwa-btn jiwa-studio-home-action-btn", "empty-import-musicxml-btn");
+    importXmlBtn.type = "button";
+    importXmlBtn.textContent = "Import .musicxml / .mxl";
+    importXmlBtn.addEventListener("click", () => dispatch({ type: "ImportMusicXmlRequested" }));
+    const importJsonBtn = el("button", "jiwa-btn jiwa-studio-home-action-btn", "empty-import-json-btn");
+    importJsonBtn.type = "button";
+    importJsonBtn.textContent = "Import .jiwa.json";
+    importJsonBtn.addEventListener("click", () => dispatch({ type: "OpenJsonRequested" }));
+    importActions.append(importXmlBtn, importJsonBtn);
+    importCard.append(importHeading, importDesc, importActions);
+
+    // Card 3: AI & MCP Agents
+    const agentCard = el("section", "jiwa-studio-home-card", "studio-home-agent");
+    const agentHeading = el("h2", "jiwa-studio-home-card-title");
+    agentHeading.textContent = "AI & MCP Agents";
+    const agentDesc = el("p", "jiwa-studio-home-card-desc");
+    agentDesc.textContent = "Connect Antigravity, Claude, or Cursor to compose and lint scores locally over MCP.";
+    const agentActions = el("div", "jiwa-studio-home-card-actions");
+    const connectAgentBtn = el("button", "jiwa-btn jiwa-studio-home-action-btn", "hero-connect-agent-btn");
+    connectAgentBtn.type = "button";
+    connectAgentBtn.textContent = "Connect Agent (MCP)";
+    connectAgentBtn.addEventListener("click", () => dispatch({ type: "OpenAgentBridge", initialTab: "mcp" }));
+    agentActions.append(connectAgentBtn);
+    agentCard.append(agentHeading, agentDesc, agentActions);
+
+    grid.append(templatesCard, importCard, agentCard);
+    this.root.append(hero, grid);
+
+    if (this.audition) {
+      this.audition.subscribe((state) => this.syncAuditionUi(state));
+    }
   }
 
   public render(snap: EditorSnapshot): void {
     const visible = snap.substate === "EmptyPresetPicker";
     this.root.hidden = !visible;
     if (!visible) {
-      this.stopAudition();
+      this.audition?.stop();
     }
   }
 
-  private toggleAudition(): void {
-    if (this.playing) {
-      this.stopAudition();
-      return;
-    }
-    this.setPlaying(true);
-    if (this.audition) {
-      this.audition.playProgression(() => this.setPlaying(false));
-    }
-  }
-
-  private stopAudition(): void {
-    if (!this.playing) return;
-    this.setPlaying(false);
-    this.audition?.stop();
-  }
-
-  private setPlaying(playing: boolean): void {
-    this.playing = playing;
-    this.playBtn.setAttribute("aria-pressed", String(playing));
-    this.playBtn.textContent = playing ? "■ Stop" : "▶ Audition SATB";
+  private syncAuditionUi(state: HeroAuditionState): void {
+    const active = state.playing;
+    this.playBtn.setAttribute("aria-pressed", String(active));
+    this.playBtn.textContent = state.loading ? "Loading…" : active ? "■ Stop" : "▶ Audition";
     for (const bar of this.waveBars) {
-      bar.classList.toggle("is-playing", playing);
+      bar.classList.toggle("is-playing", active);
+    }
+    for (const [role, btn] of this.voiceButtons.entries()) {
+      btn.setAttribute("aria-pressed", String(state.spotlight === role));
     }
   }
 }

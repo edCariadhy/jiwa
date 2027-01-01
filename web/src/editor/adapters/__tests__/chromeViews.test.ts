@@ -6,7 +6,7 @@ import { ChoralLinterRailView } from "../choralLinterRailView";
 import { ChromeHeaderView } from "../chromeHeaderView";
 import { CommandPaletteView } from "../commandPaletteView";
 import { CursorMicroHudView } from "../cursorMicroHudView";
-import { EmptyPresetView, HeroAuditionCadence } from "../emptyPresetView";
+import { EmptyPresetView, type HeroAuditionState } from "../emptyPresetView";
 import { ImportErrorBannerView } from "../importErrorBannerView";
 import { ImportWarningBannerView } from "../importWarningBannerView";
 import { MiniDslStripView } from "../miniDslStripView";
@@ -486,11 +486,18 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(menuLabels[smIdx + 1]).toBe("New: String Quartet");
     expect(menuLabels[smIdx + 2]).toBe("New: Clarinet + Piano");
 
-    const emptyLabels = Array.from(empty.root.querySelectorAll("button")).map((b) => b.textContent);
-    const emptySmIdx = emptyLabels.indexOf("Single Melody");
-    expect(emptySmIdx).toBeGreaterThanOrEqual(0);
-    expect(emptyLabels[emptySmIdx + 1]).toBe("New: String Quartet");
-    expect(emptyLabels[emptySmIdx + 2]).toBe("New: Clarinet + Piano");
+    const emptyLabels = Array.from(empty.root.querySelectorAll('[data-testid="studio-home-templates"] button')).map((b) => b.textContent);
+    expect(emptyLabels).toEqual([
+      "SATB Choir",
+      "SSAATTBB 8-Part",
+      "SATB + Piano",
+      "Single Melody",
+      "String Quartet",
+      "Clarinet + Piano",
+    ]);
+    expect(empty.root.querySelector('[data-testid="studio-home-import"] [data-testid="empty-import-musicxml-btn"]')).not.toBeNull();
+    expect(empty.root.querySelector('[data-testid="studio-home-import"] [data-testid="empty-import-json-btn"]')).not.toBeNull();
+    expect(empty.root.querySelector('[data-testid="studio-home-agent"] [data-testid="hero-connect-agent-btn"]')).not.toBeNull();
 
     // Token bar preserves button.jiwa-token-chip indices 0..5 intact.
     const chipButtons = Array.from(tokenView.root.querySelectorAll("button.jiwa-token-chip"));
@@ -580,9 +587,18 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(moodPop.getAttribute("aria-pressed")).toBe("true");
     expect(moodLilac.getAttribute("aria-pressed")).toBe("false");
 
-    // Menu includes SSAATTBB right after SATB Choir while preserving contiguous presets
-    const menuLabels = Array.from(header.root.querySelectorAll(".jiwa-dropdown-menu button")).map((b) => b.textContent);
+    // Menu includes Studio Home first in Open & Import and preserves 4 sections & SSAATTBB right after SATB Choir
+    expect(header.root.querySelectorAll(".jiwa-dropdown-section-label")).toHaveLength(4);
+    const menuButtons = Array.from(header.root.querySelectorAll(".jiwa-dropdown-menu button"));
+    const menuLabels = menuButtons.map((b) => b.textContent);
     expect(menuLabels[menuLabels.indexOf("New: SATB Choir") + 1]).toBe("New: SSAATTBB Divisi (8-Part)");
+    const studioHomeMenuBtn = header.root.querySelector('[data-testid="studio-home-menu-btn"]') as HTMLButtonElement;
+    expect(studioHomeMenuBtn.textContent).toBe("Studio Home");
+    expect(menuLabels[menuLabels.indexOf("Studio Home") + 1]).toBe("Load Demo: Ode to Joy");
+    focusCanvas.mockClear();
+    studioHomeMenuBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "ReturnToStudioHomeRequested" });
+    expect(focusCanvas).not.toHaveBeenCalled();
 
     // Rehearse posture hides Cmd+K and uses "Edit copy" instead of "Fork to Arrange"
     const session = EditorSessionFactory.createBooting();
@@ -605,49 +621,61 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     const shortcuts = new ShortcutModalView(dispatch);
     expect(shortcuts.root.textContent).toContain("1–9 / Shift+1–9 / M / 0");
 
-    // Asymmetric 60/40 Hero testids and audition callbacks
-    const playProgression = vi.fn();
+    // Studio Home testids and real 16-bar audition callbacks
+    let listener: ((state: HeroAuditionState) => void) | undefined;
+    const togglePlay = vi.fn();
     const stop = vi.fn();
-    const playVoice = vi.fn();
-    const hero = new EmptyPresetView(dispatch, { playProgression, stop, playVoice });
-    expect(hero.root.dataset.testid).toBe("hero-screen");
+    const toggleVoice = vi.fn();
+    const subscribe = vi.fn((cb: (state: HeroAuditionState) => void) => {
+      listener = cb;
+      cb({ playing: false, loading: false, spotlight: null });
+      return () => { listener = undefined; };
+    });
+    const hero = new EmptyPresetView(dispatch, { togglePlay, toggleVoice, stop, subscribe });
+    const emit = (state: HeroAuditionState) => { listener?.(state); };
+    expect(hero.root.dataset.testid).toBe("studio-home");
     expect(hero.root.classList.contains("jiwa-empty-picker")).toBe(true);
     expect(hero.root.querySelector('[data-testid="hero-preview-card"]')).not.toBeNull();
     expect(hero.root.querySelector('[data-testid="hero-waveform"]')).not.toBeNull();
-    expect(hero.root.querySelector('[data-testid="hero-open-score-btn"]')?.textContent).toBe("Ode to Joy (Demo)");
+    expect(hero.root.querySelector('[data-testid="hero-open-score-btn"]')?.textContent).toBe("Open Demo: Ode to Joy");
     expect(hero.root.querySelector(".jiwa-hero-preview-title")?.textContent).toBe("Ode to Joy");
-    expect(hero.root.querySelector(".jiwa-hero-preview-meta")?.textContent).toBe("SATB · D Major");
-    expect(hero.root.textContent).not.toMatch(/Abide With Me/i);
+    expect(hero.root.querySelector(".jiwa-hero-preview-meta")?.textContent).toBe("16 bars · SATB · D Major");
+    expect(hero.root.textContent).toContain("Ludwig van Beethoven");
+    expect(hero.root.textContent).not.toMatch(/Abide With Me|W\. H\. Monk/i);
     expect(header.root.textContent).toContain("Load Demo: Ode to Joy");
     expect(header.root.textContent).not.toMatch(/Abide With Me/i);
 
     const checkPalette = new CommandPaletteView(dispatch);
     checkPalette.focus();
+    expect(checkPalette.root.textContent).toContain("Studio Home");
     expect(checkPalette.root.textContent).toContain("Load Demo: Ode to Joy (SATB)");
     expect(checkPalette.root.textContent).not.toMatch(/Abide With Me/i);
 
-    expect(HeroAuditionCadence.voicePreview("soprano")).toEqual([66]);
-    expect(HeroAuditionCadence.voicePreview("alto")).toEqual([62]);
-    expect(HeroAuditionCadence.voicePreview("tenor")).toEqual([57]);
-    expect(HeroAuditionCadence.voicePreview("bass")).toEqual([50]);
-    expect(HeroAuditionCadence.steps().map((step) => step.pitches)).toEqual([
-      [50, 57, 62, 66],
-      [49, 57, 64, 67],
-      [47, 54, 62, 66],
-      [45, 57, 61, 64],
-    ]);
-
     const heroPlay = hero.root.querySelector('[data-testid="hero-play-btn"]') as HTMLButtonElement;
+    expect(heroPlay.textContent).toBe("▶ Audition");
     heroPlay.click();
-    expect(playProgression).toHaveBeenCalledTimes(1);
+    expect(togglePlay).toHaveBeenCalledTimes(1);
+    emit({ playing: true, loading: false, spotlight: "soprano" });
     expect(heroPlay.getAttribute("aria-pressed")).toBe("true");
-    heroPlay.click();
-    expect(stop).toHaveBeenCalledTimes(1);
-    expect(heroPlay.getAttribute("aria-pressed")).toBe("false");
+    expect(heroPlay.textContent).toBe("■ Stop");
 
     const sopranoBtn = hero.root.querySelector('[data-testid="hero-audition-soprano"]') as HTMLButtonElement;
+    expect(sopranoBtn.getAttribute("aria-pressed")).toBe("true");
     sopranoBtn.click();
-    expect(playVoice).toHaveBeenCalledWith("soprano");
+    expect(toggleVoice).toHaveBeenCalledWith("soprano");
+
+    emit({ playing: false, loading: false, spotlight: null });
+    expect(heroPlay.getAttribute("aria-pressed")).toBe("false");
+    expect(sopranoBtn.getAttribute("aria-pressed")).toBe("false");
+
+    const connectAgentBtn = hero.root.querySelector('[data-testid="hero-connect-agent-btn"]') as HTMLButtonElement;
+    connectAgentBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "OpenAgentBridge", initialTab: "mcp" });
+
+    session.applyAction({ type: "BootSucceeded", score: makeScore(), history: HIST, diagnostics: [] });
+    hero.render(session.snapshot());
+    expect(hero.root.hidden).toBe(true);
+    expect(stop).toHaveBeenCalled();
   });
 
   it("Wave 2 (RD4): share-trigger toggles share-sheet popover and syncs ARIA state without adding header buttons", () => {
