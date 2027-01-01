@@ -877,4 +877,69 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     expect(tokenView.root.querySelectorAll("button.jiwa-token-chip")).toHaveLength(6);
     expect(tokenView.root.querySelectorAll("select.jiwa-token-chip")).toHaveLength(3);
   });
+
+  it("HVFS-01: de-boxes hero eyebrow, renders 1->4 SATB voice-flow SVG, syncs audition state & handles pointer/keyboard lane toggles", () => {
+    const dispatch = vi.fn();
+    const standalone = new EmptyPresetView(dispatch);
+    expect(standalone.root.querySelector(".jiwa-hero-eyebrow")).toBeNull();
+    const standaloneSvg = standalone.root.querySelector('[data-testid="hero-voice-flow-svg"]') as SVGSVGElement;
+    expect(standaloneSvg).not.toBeNull();
+    expect(standaloneSvg.getAttribute("data-playing")).toBe("false");
+    expect(standaloneSvg.hasAttribute("data-spotlight")).toBe(false);
+    // Safe no-op click with 1-arg constructor
+    standaloneSvg.querySelector('.jiwa-flow-staff[data-voice="soprano"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    let listener: ((state: HeroAuditionState) => void) | undefined;
+    const togglePlay = vi.fn();
+    const toggleVoice = vi.fn();
+    const stop = vi.fn();
+    const subscribe = vi.fn((cb: (state: HeroAuditionState) => void) => {
+      listener = cb;
+      cb({ playing: false, loading: false, spotlight: null });
+      return () => { listener = undefined; };
+    });
+
+    const view = new EmptyPresetView(dispatch, { togglePlay, toggleVoice, stop, subscribe });
+    const svg = view.root.querySelector('[data-testid="hero-voice-flow-svg"]') as SVGSVGElement;
+    expect(svg).not.toBeNull();
+    expect(svg.getAttribute("data-playing")).toBe("false");
+
+    const conduits = Array.from(svg.querySelectorAll(".jiwa-flow-conduit"));
+    expect(conduits).toHaveLength(4);
+    for (const c of conduits) {
+      expect(c.getAttribute("d") ?? "").toMatch(/M\s*[\d.]+\s+[\d.]+\s+C\s*/);
+      expect(c.getAttribute("vector-effect")).toBe("non-scaling-stroke");
+    }
+
+    const pulses = svg.querySelectorAll(".jiwa-flow-pulse");
+    expect(pulses).toHaveLength(4);
+
+    const staves = Array.from(svg.querySelectorAll(".jiwa-flow-staff"));
+    expect(staves.map((s) => s.getAttribute("data-voice"))).toEqual(["soprano", "alto", "tenor", "bass"]);
+    expect(svg.querySelector(".jiwa-flow-playhead")).not.toBeNull();
+    expect(svg.querySelectorAll(".jiwa-flow-ripple")).toHaveLength(32);
+    expect(svg.querySelector(".jiwa-flow-hub")).not.toBeNull();
+
+    listener?.({ playing: true, loading: false, spotlight: "soprano" });
+    expect(svg.getAttribute("data-playing")).toBe("true");
+    expect(svg.getAttribute("data-spotlight")).toBe("soprano");
+    expect(svg.querySelector('.jiwa-flow-staff[data-voice="soprano"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(svg.querySelector('.jiwa-flow-staff[data-voice="alto"]')?.getAttribute("aria-pressed")).toBe("false");
+
+    listener?.({ playing: false, loading: false, spotlight: null });
+    expect(svg.getAttribute("data-playing")).toBe("false");
+    expect(svg.hasAttribute("data-spotlight")).toBe(false);
+    expect(svg.querySelector('.jiwa-flow-staff[data-voice="soprano"]')?.getAttribute("aria-pressed")).toBe("false");
+
+    svg.querySelector('.jiwa-flow-staff[data-voice="tenor"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(toggleVoice).toHaveBeenCalledWith("tenor");
+
+    svg.querySelector('.jiwa-flow-staff[data-voice="bass"]')?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    expect(toggleVoice).toHaveBeenCalledWith("bass");
+
+    svg.querySelector('.jiwa-flow-conduit[data-voice="alto"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(toggleVoice).toHaveBeenCalledWith("alto");
+  });
 });

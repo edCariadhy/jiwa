@@ -461,17 +461,17 @@ button, input, select, textarea {
 }
 .jiwa-hero {
   display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
   gap: var(--space-7);
   width: 100%;
   margin: var(--space-0);
-  padding: var(--space-6);
+  padding: var(--space-4) var(--space-0) var(--space-2);
   align-items: center;
   text-align: left;
-  background: var(--sheet-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  box-shadow: 0 8px 28px rgba(22, 23, 72, 0.06);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
   box-sizing: border-box;
 }
 .jiwa-hero-left {
@@ -480,24 +480,13 @@ button, input, select, textarea {
   gap: var(--space-3);
   min-width: 0;
 }
-.jiwa-hero-eyebrow {
-  display: inline-flex;
-  align-self: flex-start;
-  padding: var(--space-1) var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--bg-hud);
-  border: 1px solid var(--border-subtle);
-  color: var(--ink-primary);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
 .jiwa-hero-title {
   margin: var(--space-0);
   font-family: var(--font-display);
-  font-size: clamp(32px, 3.6vw, 46px);
-  line-height: 1.06;
+  font-size: clamp(36px, 4vw, 52px);
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+  font-optical-sizing: auto;
   font-weight: 400;
   color: var(--ink-primary);
 }
@@ -512,10 +501,12 @@ button, input, select, textarea {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-lg);
-  background: var(--desk-bg);
-  border: 1px solid var(--border-subtle);
+  padding: var(--space-3) var(--space-0);
+  border: 0;
+  border-top: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
+  border-radius: 0;
+  background: transparent;
 }
 .jiwa-hero-play-btn {
   min-height: var(--control-height-md);
@@ -580,12 +571,12 @@ button, input, select, textarea {
   font-weight: 600;
 }
 .jiwa-hero-preview-card {
-  background: var(--sheet-bg);
+  background: transparent;
   color: var(--sheet-ink);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-card);
-  padding: var(--space-4) var(--space-5);
-  box-shadow: 0 12px 32px rgba(22, 23, 72, 0.1);
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-0);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -596,7 +587,7 @@ button, input, select, textarea {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-hairline);
   padding-bottom: var(--space-2);
 }
 .jiwa-hero-preview-title {
@@ -613,6 +604,135 @@ button, input, select, textarea {
   width: 100%;
   height: auto;
   display: block;
+  max-width: 100%;
+}
+.jiwa-flow-hub-ring {
+  fill: var(--sheet-bg);
+  stroke: var(--ink-primary);
+  stroke-opacity: 0.72;
+  stroke-width: 1.4;
+}
+.jiwa-flow-hub-glyph {
+  stroke: var(--ink-primary);
+  stroke-width: 1.5;
+}
+.jiwa-flow-hub-label {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  fill: var(--text-muted);
+}
+.jiwa-flow-feeder {
+  stroke: var(--text-muted);
+  stroke-width: 1.25;
+  opacity: 0.75;
+}
+.jiwa-flow-feeder-dot {
+  fill: var(--accent-spark);
+}
+.jiwa-flow-voice-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+}
+.jiwa-flow-staff-line {
+  stroke: var(--ink-primary);
+  stroke-opacity: 0.22;
+  stroke-width: 1;
+}
+.jiwa-flow-barline {
+  stroke: var(--ink-primary);
+  stroke-opacity: 0.34;
+  stroke-width: 1.1;
+}
+.jiwa-flow-conduit {
+  stroke-width: 1.5;
+  opacity: 0.42;
+  transition: opacity 180ms ease, stroke-width 180ms ease;
+  cursor: pointer;
+}
+.jiwa-flow-staff {
+  opacity: 1;
+  transition: opacity 180ms ease;
+  cursor: pointer;
+  outline: none;
+}
+.jiwa-flow-staff:focus-visible .jiwa-flow-staff-hit {
+  stroke: var(--accent-spark);
+  stroke-width: 1.5;
+}
+.jiwa-flow-pulse {
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 16 84;
+  stroke-dashoffset: 100;
+  opacity: 0.85;
+  animation: jiwa-flow-pulse-idle 3.6s linear infinite;
+  animation-delay: var(--pulse-delay, 0s);
+  pointer-events: none;
+}
+@keyframes jiwa-flow-pulse-idle {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
+}
+.jiwa-flow-playhead {
+  fill: var(--accent-spark);
+  fill-opacity: 0.14;
+  opacity: 0;
+  will-change: transform;
+  pointer-events: none;
+}
+.jiwa-flow-ripple {
+  fill: none;
+  stroke-width: 1.4;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  pointer-events: none;
+}
+.jiwa-hero-voice-flow[data-playing="true"] .jiwa-flow-pulse {
+  animation: jiwa-flow-pulse-play 1s cubic-bezier(0.35, 0, 0.25, 1) infinite;
+  animation-delay: var(--pulse-delay, 0s);
+  opacity: 1;
+}
+@keyframes jiwa-flow-pulse-play {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
+}
+.jiwa-hero-voice-flow[data-playing="true"] .jiwa-flow-playhead {
+  opacity: 1;
+  animation: jiwa-flow-playhead-sweep 4s linear infinite;
+}
+@keyframes jiwa-flow-playhead-sweep {
+  from { transform: translateX(0px); }
+  to { transform: translateX(300px); }
+}
+.jiwa-hero-voice-flow[data-playing="true"] .jiwa-flow-ripple {
+  animation: jiwa-flow-ripple-burst 4s ease-out infinite;
+  animation-delay: var(--beat-delay, 0s);
+}
+@keyframes jiwa-flow-ripple-burst {
+  0% { opacity: 0.75; transform: scale(1); }
+  18% { opacity: 0; transform: scale(2.1); }
+  100% { opacity: 0; transform: scale(2.1); }
+}
+.jiwa-hero-voice-flow[data-spotlight] .jiwa-flow-conduit,
+.jiwa-hero-voice-flow[data-spotlight] .jiwa-flow-pulse,
+.jiwa-hero-voice-flow[data-spotlight] .jiwa-flow-staff {
+  opacity: var(--spotlight-dim);
+}
+.jiwa-hero-voice-flow[data-spotlight="soprano"] [data-voice="soprano"],
+.jiwa-hero-voice-flow[data-spotlight="alto"] [data-voice="alto"],
+.jiwa-hero-voice-flow[data-spotlight="tenor"] [data-voice="tenor"],
+.jiwa-hero-voice-flow[data-spotlight="bass"] [data-voice="bass"] {
+  opacity: 1;
+}
+.jiwa-hero-voice-flow[data-spotlight="soprano"] .jiwa-flow-conduit[data-voice="soprano"],
+.jiwa-hero-voice-flow[data-spotlight="alto"] .jiwa-flow-conduit[data-voice="alto"],
+.jiwa-hero-voice-flow[data-spotlight="tenor"] .jiwa-flow-conduit[data-voice="tenor"],
+.jiwa-hero-voice-flow[data-spotlight="bass"] .jiwa-flow-conduit[data-voice="bass"] {
+  stroke-width: 2.2;
 }
 .jiwa-hero-legend {
   display: flex;
@@ -686,7 +806,7 @@ button, input, select, textarea {
   .jiwa-hero {
     grid-template-columns: 1fr;
     gap: var(--space-4);
-    padding: var(--space-4);
+    padding: var(--space-2) var(--space-0);
   }
   .jiwa-hero-voice-row {
     margin-left: var(--space-0);
@@ -2031,7 +2151,12 @@ button, input, select, textarea {
   .jiwa-right-inspector,
   .jiwa-dock-tab,
   .jiwa-inspector-tab,
-  .jiwa-part-row {
+  .jiwa-part-row,
+  .jiwa-flow-pulse,
+  .jiwa-flow-playhead,
+  .jiwa-flow-ripple,
+  .jiwa-flow-conduit,
+  .jiwa-flow-staff {
     animation: none !important;
     transition: none !important;
   }
