@@ -253,7 +253,6 @@ export class EditorShell {
   private barReviewView!: BarReviewOverlayView;
   private lazyPanels!: LazyStudioPanels;
   private ui!: UiInteractionPort;
-  private workspaceEl: HTMLDivElement | null = null;
 
   private readonly audition = new GhostAuditionCoordinator();
   private readonly demoLoader: DemoLoaderPort;
@@ -336,7 +335,6 @@ export class EditorShell {
     const workspace = document.createElement("div");
     workspace.className = "jiwa-workspace";
     workspace.append(anchors.tokenView, anchors.emptyPreset, this.viewport.root);
-    this.workspaceEl = workspace;
 
     const main = document.createElement("main");
     main.className = "jiwa-main";
@@ -1302,18 +1300,11 @@ export class EditorShell {
     if (!snap.score) return;
     if (this.activeInSpotlight) this.metrics.verovioRendersOnSpotlight += 1;
     const vw = this.config.viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 1200);
-    const measuredWorkspace = this.workspaceEl?.clientWidth ?? 0;
-    const dockReservePx = snap.posture === "arrange" && vw > 1024 ? 544 : 0;
-    const availableWidth =
-      measuredWorkspace > 0 && (dockReservePx === 0 || measuredWorkspace < vw - 100)
-        ? measuredWorkspace
-        : Math.max(368, vw - dockReservePx);
-    const pageWidthPx = this.config.pageWidthPx ?? Math.max(320, Math.min(1000, availableWidth - 48));
-    const scale = this.config.scale ?? (vw <= 767 ? 32 : availableWidth < 760 ? 36 : 40);
+    const scale = this.config.scale ?? (vw <= 767 ? 32 : 40);
     let rendered: RenderedScore;
     try {
       rendered = this.deps.engraver.render(snap.score, {
-        pageWidthPx,
+        pageWidthPx: this.config.pageWidthPx ?? Math.min(1000, vw - 48),
         scale,
         layoutMode,
       });
