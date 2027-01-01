@@ -13,6 +13,7 @@ export interface AgentModalCallbacks {
   readonly onByokSend: (config: ByokProviderConfig) => void;
   readonly onCopyError: (copyableText: string) => void;
   readonly onCopyText: (text: string, label: string) => void;
+  readonly ensureMcpReady?: () => Promise<void>;
 }
 
 export type ByokPresetId = "gemini" | "openai" | "anthropic" | "custom";
@@ -95,16 +96,27 @@ export class McpOnboardingGuide {
   }
 }
 
+const NO_SCORE_BYOK_HINT = "Open or create a score first to compose with BYOK.";
+const MCP_WARMING_MSG = "Warming WASM MCP engine...";
+
 /** Immutable presentation Value Object projecting EditorSnapshot into Agent Studio state. */
 export class AgentModalViewModel {
   private readonly open: boolean;
+  private readonly scoreLoaded: boolean;
+  private readonly tab: StudioTabId;
   private readonly hasErr: boolean;
   private readonly busy: boolean;
   private readonly errorText: string;
   private readonly errorCopyable: string;
 
   private constructor(snap: EditorSnapshot) {
-    this.open = snap.posture === "arrange" && !snap.rehearsal.readOnlyHashLock && snap.score !== null && snap.agentModalOpen;
+    this.scoreLoaded = snap.score !== null;
+    this.tab = snap.agentModalTab;
+    this.open =
+      snap.posture === "arrange" &&
+      !snap.rehearsal.readOnlyHashLock &&
+      snap.agentModalOpen &&
+      (this.scoreLoaded || this.tab === "mcp");
     this.hasErr = snap.agentValidationError !== null;
     this.busy = snap.agentBusy;
     this.errorText = snap.agentValidationError ? `[${snap.agentValidationError.stage}:${snap.agentValidationError.code}] ${snap.agentValidationError.message}` : "";
@@ -114,6 +126,8 @@ export class AgentModalViewModel {
 
   public static fromSnapshot(snap: EditorSnapshot): AgentModalViewModel { return new AgentModalViewModel(snap); }
   public isOpen(): boolean { return this.open; }
+  public hasScoreLoaded(): boolean { return this.scoreLoaded; }
+  public requestedTab(): StudioTabId { return this.tab; }
   public hasValidationError(): boolean { return this.hasErr; }
   public isBusy(): boolean { return this.busy; }
   public errorDisplayText(): string { return this.errorText; }
@@ -264,6 +278,8 @@ export class AgentBridgeModalView {
   private activeTab: StudioTabId = "byok";
   private activeClient: McpClientId = "antigravity";
   private lastCopyableError = "";
+  private wasOpen = false;
+  private selfTestGen = 0;
 
   private readonly byokTabBtn: HTMLButtonElement;
   private readonly mcpTabBtn: HTMLButtonElement;
@@ -315,12 +331,29 @@ export class AgentBridgeModalView {
 
   public render(snap: EditorSnapshot): void {
     const vm = AgentModalViewModel.fromSnapshot(snap);
-    this.root.hidden = !vm.isOpen();
-    if (!vm.isOpen()) { this.clearErrorDom(); this.byokSendBtn.disabled = false; return; }
+    const isOpen = vm.isOpen();
+    this.root.hidden = !isOpen;
+    if (!isOpen) {
+      this.wasOpen = false;
+      this.selfTestGen += 1;
+      this.clearErrorDom();
+      this.byokSendBtn.disabled = false;
+      if (this.studioStatus.textContent === NO_SCORE_BYOK_HINT) this.studioStatus.textContent = "";
+      return;
+    }
+    if (!this.wasOpen) {
+      this.wasOpen = true;
+      this.switchMode(vm.requestedTab());
+    }
     if (document.activeElement !== this.instructionInput && this.instructionInput.value !== snap.agentInstruction) {
       this.instructionInput.value = snap.agentInstruction;
     }
-    this.byokSendBtn.disabled = vm.isBusy();
+    this.byokSendBtn.disabled = vm.isBusy() || !vm.hasScoreLoaded();
+    if (!vm.hasScoreLoaded()) {
+      this.studioStatus.textContent = NO_SCORE_BYOK_HINT;
+    } else if (this.studioStatus.textContent === NO_SCORE_BYOK_HINT) {
+      this.studioStatus.textContent = "";
+    }
     if (!vm.hasValidationError()) { this.clearErrorDom(); return; }
     this.errorBox.hidden = false;
     this.errorText.textContent = vm.errorDisplayText();
@@ -466,8 +499,7 @@ export class AgentBridgeModalView {
     this.configPathEl.textContent = `Config path: ${spec.configPath}`;
   }
 
-  private runSelfTest(): void {
-    const result = McpOnboardingGuide.runBrowserSelfTest();
+  private renderSelfTestResult(result: McpSelfTestResult): void {
     this.selfTestToolsEl.replaceChildren();
     if (!result.ok) { this.selfTestStatusEl.textContent = result.message; return; }
     this.selfTestStatusEl.textContent = `${result.tools.length} tools ready.`;
@@ -476,5 +508,23 @@ export class AgentBridgeModalView {
       li.textContent = toolName;
       this.selfTestToolsEl.appendChild(li);
     }
+  }
+
+  private runSelfTest(): void {
+    const bridge = (globalThis as Record<string, unknown>)["__jiwaMcp"];
+    const hasBridge = isRecord(bridge) && typeof bridge["handleMcpRequest"] === "function";
+    if (hasBridge || !this.cb.ensureMcpReady) {
+      this.renderSelfTestResult(McpOnboardingGuide.runBrowserSelfTest());
+      return;
+    }
+    const gen = ++this.selfTestGen;
+    this.selfTestToolsEl.replaceChildren();
+    this.selfTestStatusEl.textContent = MCP_WARMING_MSG;
+    void this.cb.ensureMcpReady()
+      .catch(() => undefined)
+      .then(() => {
+        if (gen !== this.selfTestGen || this.root.hidden) return;
+        this.renderSelfTestResult(McpOnboardingGuide.runBrowserSelfTest());
+      });
   }
 }

@@ -20,6 +20,7 @@ import { RulePackPolicy } from "./rulePackPolicy";
 import { Selection2D } from "./selection2d";
 import { ShadowRhythmPolicy } from "./shadowRhythm";
 import { SOLE_PART_REMOVAL_MESSAGE, StaffArrangePolicy } from "./staffArrangePolicy";
+import { StudioHomePolicy } from "./studioHomePolicy";
 import { TimbrePolicy } from "./timbrePolicy";
 import {
   CanApplyVoicingTransformSpec,
@@ -93,6 +94,8 @@ export class EditorSession {
       case "BootWithHash": return this.commit(next, [{ type: "HydrateRehearsalLink", hash: action.hash }]);
       case "BootSucceeded": return this.handleBootSucceeded(action, next, effects);
       case "BootToEmpty": return this.commit({ ...next, substate: "EmptyPresetPicker" }, effects);
+      case "ReturnToStudioHomeRequested": { const res = StudioHomePolicy.requestReturn(next); return this.commit(res.state, res.effects); }
+      case "ReturnToStudioHome": { const res = StudioHomePolicy.buildReturnReset(next); return this.commit(res.state, res.effects); }
       case "BootFailed": return this.commit({ ...next, errorBanner: action.message }, effects);
       case "SelectPreset": return this.commit(next, [{ type: "CreateEnsemblePreset", preset: action.preset }]);
       case "LoadDemoRequested": return this.commit(next, [{ type: "LoadDemo" }]);

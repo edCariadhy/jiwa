@@ -49,6 +49,7 @@ export type ArrangeSubstate = "Booting" | "EmptyPresetPicker" | "NoteEntry" | "C
 export type TransportLifecycle = "Stopped" | "Playing" | "Paused";
 export type FocusScope = "Canvas" | "MiniDslStrip" | "InlineTokenEditor" | "CommandPalette" | "AgentModal";
 export type ActiveEditorPopover = "none" | "loop-stepper" | "mobile-stage" | "share-sheet";
+export type AgentModalTab = "byok" | "mcp";
 
 export interface FullScoreRollbackState {
   readonly beforeJson: string;
@@ -101,6 +102,7 @@ export interface EditorSnapshot {
   readonly rulePackCustomDraft: string;
   readonly rulePackError: string | null;
   readonly agentModalOpen: boolean;
+  readonly agentModalTab: AgentModalTab;
   readonly agentInstruction: string;
   readonly agentReplyDraft: string;
   readonly agentPromptPreview: string;
@@ -122,6 +124,8 @@ export type EditorAction =
       readonly linkParams?: RehearsalLinkParams;
     }
   | { readonly type: "BootToEmpty" }
+  | { readonly type: "ReturnToStudioHomeRequested" }
+  | { readonly type: "ReturnToStudioHome" }
   | { readonly type: "BootFailed"; readonly message: string }
   | { readonly type: "SelectPreset"; readonly preset: EnsemblePreset }
   | { readonly type: "LoadDemoRequested" }
@@ -273,7 +277,7 @@ export type EditorAction =
       readonly diagnostics?: readonly LintDiagnostic[];
     }
   | { readonly type: "JumpToDiagnostic"; readonly eventId: string }
-  | { readonly type: "OpenAgentBridge" }
+  | { readonly type: "OpenAgentBridge"; readonly initialTab?: AgentModalTab }
   | { readonly type: "CloseAgentBridge" }
   | { readonly type: "UpdateAgentInstruction"; readonly instruction: string }
   | { readonly type: "UpdateAgentReplyDraft"; readonly draft: string }

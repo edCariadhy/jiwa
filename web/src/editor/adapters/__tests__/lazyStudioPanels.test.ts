@@ -604,4 +604,53 @@ describe("LazyStudioPanels T1–T8", () => {
     });
     shell.dispose();
   });
+
+  it("T9: lazily instantiates HeroAuditionController for EmptyPresetPicker and disposes cleanly", async () => {
+    const { app, anchors } = makeCoordinatorHost();
+    const stopSpy = vi.fn();
+    const setMixSpy = vi.fn();
+    const runtime = {
+      ensureEnginesReady: vi.fn(async () => undefined),
+      loadDemoJson: vi.fn(async () => "{}"),
+      compileDemoPlayback: vi.fn(() => ({
+        ok: true as const,
+        score: makeSampleScore("Ode to Joy"),
+        plan: { totalDurationSec: 32, events: [], tempoChanges: [], loopPoints: [], measureTimeline: [] } as unknown as PlaybackPlan,
+      })),
+      pbCtrl: { unlock: vi.fn(), play: vi.fn(async () => undefined), pause: vi.fn(() => 0), stop: stopSpy },
+      pbPlan: { loadPlan: vi.fn(), hotSwapPlan: vi.fn(), getTransportState: vi.fn(() => "stopped" as const), getBackendMode: vi.fn(() => "synth-fallback" as const) },
+      pbRehearse: { setMixState: setMixSpy, setLoopBracket: vi.fn(), setTempoTrainer: vi.fn(), setStagePosition: vi.fn() },
+      isOnStudioHome: vi.fn(() => true),
+      onAnnounce: vi.fn(),
+      onInvalidatePlaybackPlan: vi.fn(),
+    };
+
+    const panels = new LazyStudioPanels({
+      dispatch: () => undefined,
+      focusCanvas: () => undefined,
+      getLatestSnapshot: () => makeSnapshot({ substate: "EmptyPresetPicker", score: null }),
+      getStemExportSlot: () => null,
+      copyTextSafely: () => undefined,
+      floatingHost: app,
+      anchors,
+      pbCtrl: runtime.pbCtrl,
+      pbAudition: { auditionChord: () => undefined },
+      heroAuditionRuntime: runtime,
+    });
+
+    panels.render(makeSnapshot({ substate: "EmptyPresetPicker", score: null }));
+    await panels.whenSettled();
+
+    const studioHome = app.querySelector('[data-testid="studio-home"]') as HTMLElement;
+    expect(studioHome).not.toBeNull();
+    const playBtn = studioHome.querySelector('[data-testid="hero-play-btn"]') as HTMLButtonElement;
+    playBtn.click();
+    await vi.waitFor(() => expect(playBtn.getAttribute("aria-pressed")).toBe("true"));
+
+    panels.notifyHeroPlaybackEnded();
+    expect(playBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(stopSpy).toHaveBeenCalled();
+
+    panels.dispose();
+  });
 });

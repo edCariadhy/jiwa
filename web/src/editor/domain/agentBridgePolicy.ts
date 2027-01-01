@@ -10,7 +10,7 @@ import {
   type RulePackSummary,
   type ScoreDTO,
 } from "../../contracts";
-import type { EditorAction, EditorPosture, EditorSnapshot, FullScoreRollbackState } from "./actions";
+import type { AgentModalTab, EditorAction, EditorPosture, EditorSnapshot, FullScoreRollbackState } from "./actions";
 import type { EditorEffect } from "./effects";
 import { GhostDiffPolicy } from "./ghostDiffPolicy";
 import { BaseSpec } from "./specifications";
@@ -43,6 +43,7 @@ export interface CanOpenAgentBridgeContext {
   readonly posture: EditorPosture;
   readonly readOnlyHashLock: boolean;
   readonly score: ScoreDTO | null;
+  readonly initialTab?: AgentModalTab;
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -50,7 +51,9 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 export class CanOpenAgentBridgeSpec extends BaseSpec<CanOpenAgentBridgeContext> {
   public isSatisfiedBy(ctx: CanOpenAgentBridgeContext): boolean {
-    return ctx.posture === "arrange" && !ctx.readOnlyHashLock && ctx.score !== null;
+    if (ctx.posture !== "arrange" || ctx.readOnlyHashLock) return false;
+    if (ctx.initialTab === "mcp") return true;
+    return ctx.score !== null;
   }
 }
 
@@ -255,6 +258,7 @@ export class AgentBridgePolicy {
   public static initialSnapshotFields(): Pick<
     EditorSnapshot,
     | "agentModalOpen"
+    | "agentModalTab"
     | "agentInstruction"
     | "agentReplyDraft"
     | "agentPromptPreview"
@@ -267,6 +271,7 @@ export class AgentBridgePolicy {
   > {
     return {
       agentModalOpen: false,
+      agentModalTab: "byok",
       agentInstruction: "",
       agentReplyDraft: "",
       agentPromptPreview: "",
@@ -297,6 +302,7 @@ export class AgentBridgePolicy {
     const state: EditorSnapshot = {
       ...snap,
       agentModalOpen: false,
+      agentModalTab: "byok",
       agentBusy: false,
       focusScope: "Canvas",
       ghostDiff: null,
@@ -309,11 +315,12 @@ export class AgentBridgePolicy {
   public static applyAction(action: AgentBridgeAction, snap: EditorSnapshot): AgentBridgeTransition {
     switch (action.type) {
       case "OpenAgentBridge": {
-        if (!CAN_OPEN_SPEC.isSatisfiedBy({ posture: snap.posture, readOnlyHashLock: snap.rehearsal.readOnlyHashLock, score: snap.score })) {
+        const initialTab: AgentModalTab = action.initialTab ?? "byok";
+        if (!CAN_OPEN_SPEC.isSatisfiedBy({ posture: snap.posture, readOnlyHashLock: snap.rehearsal.readOnlyHashLock, score: snap.score, initialTab: action.initialTab })) {
           return { state: snap, effects: [{ type: "AnnouncePolite", message: "Agent bridge is only available in Arrange mode." }] };
         }
         return {
-          state: { ...snap, agentModalOpen: true, focusScope: "AgentModal", activePopover: "none", timbrePanelOpen: false, agentValidationError: null },
+          state: { ...snap, agentModalOpen: true, agentModalTab: initialTab, focusScope: "AgentModal", activePopover: "none", timbrePanelOpen: false, agentValidationError: null },
           effects: [{ type: "FocusScopeElement", scope: "AgentModal" }],
         };
       }

@@ -219,6 +219,29 @@ describe("BYOK endpoint allowlist & policy reducer (FIX-AC4-02, FIX-AC6-02)", ()
     expect(spec.isSatisfiedBy({ posture: "rehearse", readOnlyHashLock: false, score })).toBe(false);
     expect(spec.isSatisfiedBy({ posture: "arrange", readOnlyHashLock: true, score })).toBe(false);
     expect(spec.isSatisfiedBy({ posture: "arrange", readOnlyHashLock: false, score: null })).toBe(false);
+    expect(spec.isSatisfiedBy({ posture: "arrange", readOnlyHashLock: false, score: null, initialTab: "byok" })).toBe(false);
+    expect(spec.isSatisfiedBy({ posture: "arrange", readOnlyHashLock: false, score: null, initialTab: "mcp" })).toBe(true);
+    expect(spec.isSatisfiedBy({ posture: "rehearse", readOnlyHashLock: false, score: null, initialTab: "mcp" })).toBe(false);
+    expect(spec.isSatisfiedBy({ posture: "arrange", readOnlyHashLock: true, score: null, initialTab: "mcp" })).toBe(false);
+    expect(spec.isSatisfiedBy({ posture: "rehearse", readOnlyHashLock: false, score, initialTab: "mcp" })).toBe(false);
+    expect(spec.isSatisfiedBy({ posture: "arrange", readOnlyHashLock: true, score, initialTab: "mcp" })).toBe(false);
+
+    const emptySession = EditorSessionFactory.createBooting();
+    emptySession.applyAction({ type: "BootToEmpty" });
+    const mcpOpen = emptySession.applyAction({ type: "OpenAgentBridge", initialTab: "mcp" });
+    expect(mcpOpen.state.agentModalOpen).toBe(true);
+    expect(mcpOpen.state.agentModalTab).toBe("mcp");
+    expect(mcpOpen.state.focusScope).toBe("AgentModal");
+    expect(mcpOpen.effects).toEqual([{ type: "FocusScopeElement", scope: "AgentModal" }]);
+
+    const closed = emptySession.applyAction({ type: "CloseAgentBridge" });
+    expect(closed.state.agentModalOpen).toBe(false);
+    const byokDenied = emptySession.applyAction({ type: "OpenAgentBridge", initialTab: "byok" });
+    expect(byokDenied.state.agentModalOpen).toBe(false);
+
+    const airgap = AgentBridgePolicy.applyRehearseAirgap({ ...mcpOpen.state, agentModalOpen: true, agentModalTab: "mcp" });
+    expect(airgap.state.agentModalOpen).toBe(false);
+    expect(airgap.state.agentModalTab).toBe("byok");
 
     const applied = FullScoreRollbackVO.createApplied('{"a":1}', '{"a":2}');
     expect(applied.canUndo()).toBe(true);

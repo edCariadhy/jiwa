@@ -268,6 +268,8 @@ export class EditorShell {
   private renderRafId: number | null = null;
   private pendingRenderLayout: EngraverLayoutMode | null = null;
   private overflowTimer: ReturnType<typeof setTimeout> | null = null;
+  private enginesReady = false;
+  private engineWarmupPromise: Promise<void> | null = null;
   private readonly studioMood: StudioMoodController;
   private unsubs: (() => void)[] = [];
   private disposed = false;
@@ -366,6 +368,29 @@ export class EditorShell {
       pbCtrl: this.deps.pbCtrl,
       pbAudition: this.deps.pbAudition,
       pbQuality: this.deps.pbQuality,
+      heroAuditionRuntime: {
+        ensureEnginesReady: () => this.ensureEnginesReady(),
+        loadDemoJson: () => this.demoLoader.load(),
+        compileDemoPlayback: (rawJson) => {
+          if (!this.isOnStudioHome()) return { ok: false, message: "Left Studio Home." };
+          this.recordCoreCall();
+          const res = this.deps.corePersist.loadJson(rawJson);
+          if (!res.ok) return { ok: false, message: res.error.message };
+          const score: ScoreDTO = res.fullScore ?? this.deps.coreQuery.getScore();
+          const plan = this.deps.coreQuery.compilePlayback();
+          return { ok: true, score, plan };
+        },
+        pbCtrl: this.deps.pbCtrl,
+        pbPlan: this.deps.pbPlan,
+        pbRehearse: this.deps.pbRehearse,
+        isOnStudioHome: () => this.isOnStudioHome(),
+        onAnnounce: (message) => this.header.announce(message, "polite"),
+        onInvalidatePlaybackPlan: () => {
+          this.planLoadedInPlayback = false;
+          this.audition.resetSource();
+        },
+      },
+      ensureMcpReady: () => this.ensureEnginesReady(),
       loaders: this.deps.panelLoaders,
       onLoadError: this.deps.onPanelLoadError,
     });
@@ -401,7 +426,13 @@ export class EditorShell {
         }
       }),
       this.deps.pbObs.onRateChange((rateBps) => this.dispatch({ type: "RateChanged", rateBps })),
-      this.deps.pbObs.onEnded(() => this.dispatch({ type: "PlaybackEnded" })),
+      this.deps.pbObs.onEnded(() => {
+        if (this.isOnStudioHome()) {
+          this.lazyPanels.notifyHeroPlaybackEnded();
+          return;
+        }
+        this.dispatch({ type: "PlaybackEnded" });
+      }),
     );
 
     if (this.deps.barReview) {
@@ -414,40 +445,29 @@ export class EditorShell {
       );
     }
 
+    if (isBareBoot) {
+      this.dispatch({ type: "BootToEmpty" });
+      this.engineWarmupPromise = this.warmEnginesInBackground();
+      await this.whenPanelsSettled();
+      return;
+    }
+
     await Promise.all([this.deps.coreLife.init(), this.deps.engraver.init()]);
     if (this.disposed) return;
-
-    if (this.deps.coreRulePacks) {
-      this.dispatch({
-        type: "HydrateRulePacks",
-        packs: this.deps.coreRulePacks.listRulePacks(),
-      });
-    }
-
-    if (this.deps.timbreStorage) {
-      this.dispatch({
-        type: "HydrateStoredCustomTimbres",
-        presets: this.deps.timbreStorage.loadCustomTimbres(),
-      });
-    }
+    this.enginesReady = true;
+    this.hydratePostInitStores();
 
     if (hash && hash.startsWith("#s=")) {
       this.dispatch({ type: "BootWithHash", hash });
     } else if (this.config.initialPreset) {
       this.dispatch({ type: "SelectPreset", preset: this.config.initialPreset });
-    } else {
-      await this.bootBareWithDemo(demoPromise);
     }
     if (this.disposed) return;
 
-    if (this.deps.barReview) {
-      const initialReviews = Object.values(this.deps.barReview.getReviews()).flat();
-      if (initialReviews.length > 0) {
-        this.dispatch({ type: "SetBarReviews", items: initialReviews });
-      }
-    }
+    this.hydrateBarReviews();
     if (this.disposed) return;
     await this.whenPanelsSettled();
+    void demoPromise;
   }
 
   public dispatch(action: EditorAction): void {
@@ -589,26 +609,27 @@ export class EditorShell {
         case "HydrateRehearsalLink": {
           this.loadEpoch.invalidate();
           this.teardownGhostDiffAudio();
-          this.recordCoreCall();
-          const res = this.deps.coreInterop.decodeRehearsalLink(eff.hash);
-          if (res.ok) {
-            this.resetCachedPlanAndStemStatus();
-            this.dispatch({
-              type: "BootSucceeded",
-              score: res.score,
-              history: res.history ?? this.deps.coreQuery.getHistoryMeta(),
-              diagnostics: res.diagnostics ?? this.deps.coreQuery.lint(),
-              linkParams: res.params,
-            });
-          } else {
-            this.dispatch({ type: "BootFailed", message: res.error.message });
-            this.dispatch({ type: "BootToEmpty" });
+          this.lazyPanels.stopHeroAudition();
+          if (!this.enginesReady) {
+            const ticket = this.loadEpoch.next();
+            void this.runWithEngines(ticket, () => this.runHydrateRehearsalLink(eff.hash));
+            break;
           }
+          this.runHydrateRehearsalLink(eff.hash);
           break;
         }
         case "CreateEnsemblePreset": {
           this.loadEpoch.invalidate();
           this.teardownGhostDiffAudio();
+          this.lazyPanels.stopHeroAudition();
+          if (!this.enginesReady) {
+            const ticket = this.loadEpoch.next();
+            void this.runWithEngines(ticket, () => {
+              this.recordCoreCall();
+              this.handleCoreResult("preset", this.deps.corePersist.newPreset(eff.preset));
+            });
+            break;
+          }
           this.recordCoreCall();
           const res = this.deps.corePersist.newPreset(eff.preset);
           this.handleCoreResult("preset", res);
@@ -616,10 +637,11 @@ export class EditorShell {
         }
         case "LoadDemo": {
           this.teardownGhostDiffAudio();
+          this.lazyPanels.stopHeroAudition();
           this.deps.pbCtrl.stop();
           const ticket = this.loadEpoch.next();
           const cached = this.demoLoader.peekCached?.();
-          if (cached && cached.trim().length > 0) {
+          if (this.enginesReady && cached && cached.trim().length > 0) {
             this.recordCoreCall();
             this.handleCoreResult("load", this.deps.corePersist.loadJson(cached));
             break;
@@ -673,6 +695,7 @@ export class EditorShell {
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
           this.loadEpoch.invalidate();
           this.teardownGhostDiffAudio();
+          this.lazyPanels.stopHeroAudition();
           this.deps.pbCtrl.stop();
           void this.handlePickedJson();
           break;
@@ -680,9 +703,27 @@ export class EditorShell {
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
           this.loadEpoch.invalidate();
           this.teardownGhostDiffAudio();
+          this.lazyPanels.stopHeroAudition();
           this.deps.pbCtrl.stop();
           void this.handlePickedMusicXml();
           break;
+        case "ConfirmReturnToStudioHome": {
+          if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
+          this.loadEpoch.invalidate();
+          if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(this.renderRafId);
+            this.renderRafId = null;
+          }
+          this.pendingRenderLayout = null;
+          this.teardownGhostDiffAudio();
+          this.lazyPanels.stopHeroAudition();
+          this.deps.pbCtrl.stop();
+          this.rendered = null;
+          this.resetCachedPlanAndStemStatus();
+          this.viewport.clear();
+          this.dispatch({ type: "ReturnToStudioHome" });
+          break;
+        }
         case "EncodeAndCopyRehearsalLink": {
           this.recordCoreCall();
           const enc = this.deps.coreInterop.encodeRehearsalLink(eff.params);
@@ -906,27 +947,92 @@ export class EditorShell {
     }
   }
 
-  private async bootBareWithDemo(demoPromise: Promise<string | null> | null): Promise<void> {
-    const ticket = this.loadEpoch.next();
-    const demoJson = demoPromise ? await demoPromise : null;
-    if (!this.loadEpoch.isCurrent(ticket)) return;
-    if (!demoJson || demoJson.trim().length === 0) {
-      this.dispatch({ type: "BootToEmpty" });
-      return;
+  private isOnStudioHome(): boolean {
+    const snap = this.session.snapshot();
+    return snap.substate === "EmptyPresetPicker" && snap.score === null;
+  }
+
+  private hydratePostInitStores(): void {
+    if (this.deps.coreRulePacks) {
+      this.dispatch({
+        type: "HydrateRulePacks",
+        packs: this.deps.coreRulePacks.listRulePacks(),
+      });
     }
+    if (this.deps.timbreStorage) {
+      this.dispatch({
+        type: "HydrateStoredCustomTimbres",
+        presets: this.deps.timbreStorage.loadCustomTimbres(),
+      });
+    }
+  }
+
+  private hydrateBarReviews(): void {
+    if (!this.deps.barReview) return;
+    const initialReviews = Object.values(this.deps.barReview.getReviews()).flat();
+    if (initialReviews.length > 0) {
+      this.dispatch({ type: "SetBarReviews", items: initialReviews });
+    }
+  }
+
+  private async warmEnginesInBackground(): Promise<void> {
+    try {
+      await Promise.all([this.deps.coreLife.init(), this.deps.engraver.init()]);
+      if (this.disposed) return;
+      this.enginesReady = true;
+      this.hydratePostInitStores();
+      this.hydrateBarReviews();
+    } catch {
+      // Background warmup failure stays silent; user-triggered actions retry via ensureEnginesReady().
+    }
+  }
+
+  private async ensureEnginesReady(): Promise<void> {
+    if (this.enginesReady || this.disposed) return;
+    if (this.engineWarmupPromise) {
+      await this.engineWarmupPromise;
+    }
+    if (this.enginesReady || this.disposed) return;
+    await Promise.all([this.deps.coreLife.init(), this.deps.engraver.init()]);
+    if (this.disposed) return;
+    this.enginesReady = true;
+    this.hydratePostInitStores();
+    this.hydrateBarReviews();
+  }
+
+  private async runWithEngines(ticket: number, work: () => void): Promise<void> {
+    try {
+      await this.ensureEnginesReady();
+      if (!this.loadEpoch.isCurrent(ticket)) return;
+      work();
+    } catch (err: unknown) {
+      if (!this.loadEpoch.isCurrent(ticket)) return;
+      const message = err instanceof Error && err.message ? err.message : "Failed to initialize engine.";
+      this.dispatch({ type: "DispatchFailed", error: { code: "ErrInvalidScore", message } });
+    }
+  }
+
+  private runHydrateRehearsalLink(hash: string): void {
     this.recordCoreCall();
-    const res = this.deps.corePersist.loadJson(demoJson);
-    if (!res.ok) {
+    const res = this.deps.coreInterop.decodeRehearsalLink(hash);
+    if (res.ok) {
+      this.resetCachedPlanAndStemStatus();
+      this.dispatch({
+        type: "BootSucceeded",
+        score: res.score,
+        history: res.history ?? this.deps.coreQuery.getHistoryMeta(),
+        diagnostics: res.diagnostics ?? this.deps.coreQuery.lint(),
+        linkParams: res.params,
+      });
+    } else {
+      this.dispatch({ type: "BootFailed", message: res.error.message });
       this.dispatch({ type: "BootToEmpty" });
-      return;
     }
-    this.handleCoreResult("load", res);
-    this.ui.focusCanvas();
   }
 
   private async handleLoadDemo(ticket: number): Promise<void> {
     try {
-      const json = await this.demoLoader.load();
+      const [, json] = await Promise.all([this.ensureEnginesReady(), this.demoLoader.load()]);
       if (!this.loadEpoch.isCurrent(ticket)) return;
       this.recordCoreCall();
       this.handleCoreResult("load", this.deps.corePersist.loadJson(json));
@@ -944,6 +1050,8 @@ export class EditorShell {
     try {
       const f = await this.deps.files.pickBinaryFile(JIWA_JSON_FILE_ACCEPT);
       if (!f || this.disposed) return;
+      await this.ensureEnginesReady();
+      if (this.disposed) return;
       const content = new TextDecoder("utf-8", { fatal: true }).decode(f.bytes);
       this.recordCoreCall();
       this.handleCoreResult("load", this.deps.corePersist.loadJson(content));
@@ -956,6 +1064,8 @@ export class EditorShell {
     try {
       const f = await this.deps.files.pickBinaryFile(MUSICXML_FILE_ACCEPT);
       if (!f || this.disposed) return;
+      await this.ensureEnginesReady();
+      if (this.disposed) return;
       this.recordCoreCall();
       const res = this.deps.coreInterop.importMusicXml(f.bytes);
       this.handleCoreResult("load", res, res.warnings);
@@ -1220,6 +1330,7 @@ export class EditorShell {
     this.header.render(snap);
     this.banner.render(snap);
     this.warningBanner.render(snap);
+    this.viewport.renderVisibility(snap);
     this.viewport.renderScoreHeader(snap);
     this.viewport.renderBarReviews(snap);
     this.rehearseDock.render(snap);
