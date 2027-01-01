@@ -10,6 +10,12 @@ html, body {
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--text-base);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+button, input, select, textarea {
+  font-family: inherit;
 }
 
 .jiwa-app {
@@ -24,13 +30,15 @@ html, body {
   height: var(--header-height);
   min-height: var(--header-height);
   max-height: 40px;
-  background: var(--bg-surface);
+  background: var(--surface-panel);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: var(--space-0) 10px;
   gap: var(--space-2);
+  overflow-x: visible;
+  overflow-y: visible;
 }
 
 .jiwa-header-control {
@@ -38,6 +46,35 @@ html, body {
   align-items: center;
   gap: var(--space-1);
   position: relative;
+  flex-shrink: 0;
+}
+
+.jiwa-header-control[data-control-group="posture"] {
+  background: var(--surface-tile);
+  padding: 2px;
+  border-radius: var(--radius-lg);
+  gap: 2px;
+}
+.jiwa-header-control[data-control-group="posture"] .jiwa-btn {
+  min-height: 24px;
+  padding: var(--space-0) 10px;
+  border-color: transparent;
+  background: transparent;
+  border-radius: var(--radius-md);
+}
+.jiwa-header-control[data-control-group="posture"] .jiwa-btn[aria-pressed="true"],
+.jiwa-header-control[data-control-group="posture"] .jiwa-btn.is-active {
+  background: var(--accent-primary);
+  color: #FFFFFF;
+}
+
+.jiwa-bar-readout {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding-left: 2px;
 }
 
 .jiwa-btn {
@@ -48,9 +85,20 @@ html, body {
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.jiwa-btn:hover { border-color: var(--accent-primary); }
+.jiwa-btn:hover {
+  background: var(--surface-tile);
+  border-color: var(--accent-primary);
+}
+.jiwa-btn:focus-visible,
+.jiwa-notation-btn:focus-visible {
+  outline: 2px solid var(--accent-spark);
+  outline-offset: 1px;
+}
 .jiwa-btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -76,6 +124,8 @@ html, body {
   left: 0;
   margin-top: var(--space-1);
   min-width: 190px;
+  max-height: calc(100vh - var(--header-height) - 16px);
+  overflow-y: auto;
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
@@ -117,7 +167,7 @@ html, body {
   outline: none;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: safe center;
   gap: var(--space-4);
 }
 
@@ -151,7 +201,8 @@ html, body {
   color: var(--sheet-ink);
   padding: 2px 6px;
   border-radius: var(--radius-sm);
-  font-family: "Georgia", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, serif;
+  font-family: var(--font-score);
+  font-optical-sizing: auto;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
@@ -249,6 +300,22 @@ html, body {
   background: var(--sheet-bg);
   color: var(--sheet-ink);
   box-shadow: 0 2px 10px rgba(22, 23, 72, 0.08);
+}
+.jiwa-page svg g.syl text,
+.jiwa-page svg g.label text,
+.jiwa-page svg g.labelAbbr text,
+.jiwa-page svg g.mNum text,
+.jiwa-page svg g.voltaBracket text,
+.jiwa-page svg g.dir text,
+.jiwa-page svg g.tempo text {
+  font-family: var(--font-score);
+}
+.jiwa-page svg g.mNum text {
+  fill: var(--text-muted);
+  font-style: italic;
+}
+.jiwa-page svg g.ending + g.measure > g.mNum {
+  transform: translateY(-340px);
 }
 
 .jiwa-overlay {
@@ -1517,7 +1584,7 @@ html, body {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-surface);
+  background: var(--surface-panel);
   border-right: 1px solid var(--border-subtle);
   z-index: var(--z-dock);
   overflow: hidden;
@@ -1532,17 +1599,23 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1);
-  padding: var(--space-2);
-  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border-hairline);
+}
+.jiwa-dock-title {
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
 }
 .jiwa-dock-tabs,
 .jiwa-inspector-tabs {
   display: flex;
   align-items: stretch;
-  gap: var(--space-1);
+  gap: 2px;
   padding: var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: var(--surface-panel);
 }
 .jiwa-dock-tab,
 .jiwa-inspector-tab {
@@ -1560,7 +1633,7 @@ html, body {
 }
 .jiwa-dock-tab:hover,
 .jiwa-inspector-tab:hover {
-  background: var(--bg-hud);
+  background: var(--surface-tile);
   color: var(--text-primary);
 }
 .jiwa-dock-tab[aria-selected="true"],
@@ -1570,13 +1643,15 @@ html, body {
   background: var(--bg-canvas);
   color: var(--ink-primary);
   border-color: var(--border-subtle);
+  box-shadow: 0 1px 2px rgba(22, 23, 72, 0.05);
 }
 .jiwa-dock-body,
 .jiwa-inspector-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-2);
+  overflow-x: hidden;
+  padding: var(--space-2) 10px var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -1637,31 +1712,105 @@ html, body {
   padding: var(--space-0) var(--space-1);
 }
 
+.jiwa-notation-palette {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
 .jiwa-notation-group {
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
-  padding: var(--space-1) var(--space-2);
+  border: none;
+  border-top: 1px solid var(--border-hairline);
+  border-radius: 0;
+  background: transparent;
+  padding: var(--space-2) 0 var(--space-1);
+}
+.jiwa-notation-group:first-child {
+  border-top: none;
+  padding-top: 2px;
+}
+.jiwa-notation-summary {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-primary);
+  cursor: pointer;
+  padding: 2px 2px var(--space-2);
+  user-select: none;
+  letter-spacing: -0.005em;
+}
+.jiwa-notation-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 .jiwa-notation-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-1);
-  padding-top: var(--space-1);
+  gap: 5px;
+}
+.jiwa-notation-grid--compact-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.jiwa-notation-grid--compact-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.jiwa-notation-grid--dynamics-6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
 }
 .jiwa-notation-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-1);
-  min-height: var(--control-height-sm);
-  padding: var(--space-0) var(--space-2);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--surface-tile);
   color: var(--text-primary);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: left;
+  overflow: hidden;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.jiwa-notation-btn:hover {
+  background: var(--surface-tile-hover);
+  border-color: var(--border-subtle);
+}
+.jiwa-notation-btn--compact {
+  align-items: center;
+  text-align: center;
+  min-height: 36px;
+  padding: 5px 4px;
+  gap: 1px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.jiwa-notation-btn--dynamic {
+  align-items: center;
+  text-align: center;
+  min-height: 32px;
+  padding: 4px 2px;
+  font-family: var(--font-score);
+  font-size: 14px;
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.jiwa-notation-label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .jiwa-notation-btn[aria-pressed="true"],
 .jiwa-notation-btn.is-active {
@@ -1672,12 +1821,22 @@ html, body {
 .jiwa-kbd-badge {
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
-  padding: 1px var(--space-1);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  line-height: 1.15;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   color: var(--text-muted);
+  opacity: 0.78;
   white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.jiwa-notation-btn[aria-pressed="true"] .jiwa-kbd-badge,
+.jiwa-notation-btn.is-active .jiwa-kbd-badge {
+  color: rgba(255, 255, 255, 0.84);
+  opacity: 1;
 }
 
 .jiwa-right-inspector {
@@ -1686,7 +1845,7 @@ html, body {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-surface);
+  background: var(--surface-panel);
   border-left: 1px solid var(--border-subtle);
   z-index: var(--z-dock);
   overflow: hidden;
@@ -1743,6 +1902,21 @@ html, body {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+/* Laptop & Narrow Desktop Header Compression (zero right-edge clipping) */
+@media (max-width: 1280px) {
+  .jiwa-header {
+    padding: var(--space-0) 8px;
+    gap: 6px;
+  }
+  .jiwa-header .jiwa-btn {
+    padding: var(--space-0) 8px;
+    font-size: var(--text-xs);
+  }
+  .jiwa-bar-readout {
+    font-size: var(--text-xs);
+  }
+}
+
 /* Tablet & Mobile 390x844 Rehearsal Dock */
 @media (max-width: 1024px) {
   .jiwa-left-dock,
@@ -1757,6 +1931,13 @@ html, body {
     scrollbar-width: none;
   }
   .jiwa-header::-webkit-scrollbar { display: none; }
+  .jiwa-dropdown-menu {
+    position: fixed;
+    top: calc(var(--header-height) + var(--space-1));
+    left: var(--space-2);
+    margin-top: 0;
+    max-width: calc(100vw - var(--space-4));
+  }
   .jiwa-header .jiwa-btn {
     padding: var(--space-0) 6px;
     font-size: var(--text-xs);
