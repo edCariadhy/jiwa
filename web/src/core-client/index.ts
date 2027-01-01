@@ -1,3 +1,8 @@
+export {
+  IMMUTABLE_ASSET_CACHE_NAME,
+  fetchImmutableCachedAsset,
+  type ImmutableAssetCacheOptions,
+} from "./assetCache";
 export { ImmutableDeltaScoreCache } from "./deltaCache";
 export { MCP_MAX_MESSAGE_BYTES, MCP_RPC_ERROR_CODES } from "./mcpTypes";
 export { BrowserWasmLoader, clearGoRuntimeTimeouts } from "./wasmLoader";

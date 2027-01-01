@@ -1726,7 +1726,29 @@ html, body {
   .jiwa-rehearse-dock > .jiwa-stage-2d { display: none; }
 }
 
+.jiwa-boot-loader {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  border: 0 solid var(--border-subtle);
+  pointer-events: none;
+}
+
+.jiwa-boot-loader-label {
+  font-size: var(--text-base);
+  color: var(--text-muted);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .jiwa-boot-loader,
+  .jiwa-boot-loader-spinner,
   .jiwa-hero-wave-bar,
   .jiwa-playhead--pulse-a,
   .jiwa-playhead--pulse-b,
