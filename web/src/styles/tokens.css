@@ -1,23 +1,17 @@
-@import "./fonts.css";
-
 :root,
 :root[data-theme="indigo"] {
   /* Studio Desk & Archival Paper */
   --desk-bg: #EEF2F7;
   --sheet-bg: #FCFCFA;
   --sheet-ink: #14151A;
-  --surface-panel: #F6F8FC;
-  --surface-tile: #EEF1F8;
-  --surface-tile-hover: #E4E9F4;
   --dock-bg: rgba(22, 23, 72, 0.94);
 
   /* Primary Ink & Accents */
   --ink-primary: #161748;
   --accent-cta: #161748;
   --accent-spark: #F95D9B;
-  --border-subtle: #DCE2EE;
-  --border-hairline: rgba(22, 23, 72, 0.08);
-  --text-muted: #55607B;
+  --border-subtle: #D5DCE8;
+  --text-muted: #525B76;
 
   /* Chromatic Voice Tokens */
   --v-soprano: #1C88B5;
@@ -39,10 +33,9 @@
   --lint-amber-bg: #FFFBEB;
   --lint-hairline: #DC2626;
 
-  /* Self-Hosted Variable Font Stacks (Zero CDN URLs) */
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-display: "Newsreader", Georgia, serif;
-  --font-score: "Newsreader", Georgia, serif;
+  /* Local System Font Stacks (Zero CDN URLs) */
+  --font-sans: "Plus Jakarta Sans", "Avenir Next", system-ui, -apple-system, sans-serif;
+  --font-display: "Instrument Serif", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
   /* Spacing Scale (Exact 4px Steps) */
@@ -89,9 +82,9 @@
   --text-2xl: 32px;
 
   /* 4-Zone Studio Workspace Geometry */
-  --dock-left-width: 268px;
+  --dock-left-width: 248px;
   --dock-left-collapsed-width: 36px;
-  --inspector-right-width: 276px;
+  --inspector-right-width: 280px;
   --sheet-gutter: var(--space-6);
   --control-height-sm: 28px;
   --control-height-md: 34px;
@@ -100,9 +93,6 @@
 
 :root[data-theme="lilac"] {
   --desk-bg: #E5EAF5;
-  --surface-panel: #F6F4FB;
-  --surface-tile: #EEEAF8;
-  --surface-tile-hover: #E3DCF4;
   --dock-bg: rgba(45, 31, 79, 0.93);
   --ink-primary: #2D1F4F;
   --accent-cta: #8458B3;
@@ -112,15 +102,11 @@
   --v-tenor: #9B6BDB;
   --v-bass: #2EA374;
   --bg-hud: #EDE8F8;
-  --border-subtle: #D9D2EB;
-  --border-hairline: rgba(45, 31, 79, 0.08);
+  --border-subtle: #D2CCE6;
 }
 
 :root[data-theme="pop"] {
   --desk-bg: #F3F6FF;
-  --surface-panel: #F7F9FF;
-  --surface-tile: #EBF0FF;
-  --surface-tile-hover: #DFE8FF;
   --dock-bg: rgba(10, 29, 77, 0.95);
   --ink-primary: #00358A;
   --accent-cta: #0049B7;
@@ -130,6 +116,5 @@
   --v-tenor: #E0A800;
   --v-bass: #0049B7;
   --bg-hud: #E5EEFF;
-  --border-subtle: #CFDDFB;
-  --border-hairline: rgba(0, 53, 138, 0.08);
+  --border-subtle: #C9D8FA;
 }

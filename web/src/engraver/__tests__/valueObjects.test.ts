@@ -566,7 +566,6 @@ describe("RenderConfig", () => {
     expect(continuous.scale).toBe(40);
     expect(continuous.layoutMode).toBe("continuous");
     expect(continuous.toVerovioOptions()).toEqual({
-      font: "Bravura",
       scale: 40,
       pageWidth: 2300,
       pageHeight: 60000,
@@ -576,11 +575,6 @@ describe("RenderConfig", () => {
       breaks: "auto",
       condense: "none",
       mnumInterval: 1,
-      dynamDist: 2,
-      lyricTopMinMargin: 3,
-      lyricWordSpace: 1.6,
-      spacingStaff: 14,
-      spacingSystem: 8,
       svgAdditionalAttribute: [
         "staff@n",
         "layer@n",
@@ -590,11 +584,9 @@ describe("RenderConfig", () => {
         "dynam@staff",
         "hairpin@staff",
       ],
-      svgCss:
-        'g.syl text, g.label text, g.labelAbbr text, g.mNum text, g.voltaBracket text, g.dir text, g.tempo text { font-family: "Newsreader", Georgia, serif; } g.mNum text { fill: #55607B; font-style: italic; } g.ending + g.measure > g.mNum { transform: translateY(-340px); }',
       header: "none",
       footer: "none",
-      pageMarginTop: 60,
+      pageMarginTop: 40,
       pageMarginBottom: 40,
       pageMarginLeft: 40,
       pageMarginRight: 40,
