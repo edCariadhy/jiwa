@@ -2,6 +2,7 @@ import type { EngraverLayoutMode, EngraverOptions } from "../../contracts/engrav
 import { EngraverError } from "./errors";
 
 export interface VerovioRenderOptions {
+  readonly font: "Bravura";
   readonly scale: number;
   readonly pageWidth: number;
   readonly pageHeight: number;
@@ -11,7 +12,13 @@ export interface VerovioRenderOptions {
   readonly breaks: "auto";
   readonly condense: "none";
   readonly mnumInterval: 1;
+  readonly dynamDist: number;
+  readonly lyricTopMinMargin: number;
+  readonly lyricWordSpace: number;
+  readonly spacingStaff: number;
+  readonly spacingSystem: number;
   readonly svgAdditionalAttribute: readonly string[];
+  readonly svgCss: string;
   readonly header: "none";
   readonly footer: "none";
   readonly pageMarginTop: number;
@@ -27,6 +34,11 @@ const MIN_SCALE = 15;
 const MAX_SCALE = 100;
 const CONTINUOUS_PAGE_HEIGHT = 60000;
 const PAGINATED_TARGET_HEIGHT_PX = 1200;
+const ENGRAVER_SVG_CSS = [
+  'g.syl text, g.label text, g.labelAbbr text, g.mNum text, g.voltaBracket text, g.dir text, g.tempo text { font-family: "Newsreader", Georgia, serif; }',
+  "g.mNum text { fill: #55607B; font-style: italic; }",
+  "g.ending + g.measure > g.mNum { transform: translateY(-340px); }",
+].join(" ");
 const SVG_ADDITIONAL_ATTRIBUTES: readonly string[] = [
   "staff@n",
   "layer@n",
@@ -73,6 +85,7 @@ export class RenderConfig {
   toVerovioOptions(): VerovioRenderOptions {
     const isContinuous = this.layoutMode === "continuous";
     return {
+      font: "Bravura",
       scale: this.scale,
       pageWidth: Math.round((this.pageWidthPx * 100) / this.scale),
       pageHeight: isContinuous
@@ -84,10 +97,16 @@ export class RenderConfig {
       breaks: "auto",
       condense: "none",
       mnumInterval: 1,
+      dynamDist: 2,
+      lyricTopMinMargin: 3,
+      lyricWordSpace: 1.6,
+      spacingStaff: 14,
+      spacingSystem: 8,
       svgAdditionalAttribute: [...SVG_ADDITIONAL_ATTRIBUTES],
+      svgCss: ENGRAVER_SVG_CSS,
       header: "none",
       footer: "none",
-      pageMarginTop: 40,
+      pageMarginTop: 60,
       pageMarginBottom: 40,
       pageMarginLeft: 40,
       pageMarginRight: 40,

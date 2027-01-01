@@ -43,8 +43,15 @@ function transformPoint(x: number, y: number, m: SvgMatrixLike): { x: number; y:
   };
 }
 
+function isVoltaStartMeasureNumber(el: Element): boolean {
+  return (
+    el.classList.contains("mNum") &&
+    Boolean(el.parentElement?.previousElementSibling?.classList.contains("ending"))
+  );
+}
+
 function canUsePageMarginCache(el: Element, pageMarginEl: Element | null): boolean {
-  if (!pageMarginEl) return false;
+  if (!pageMarginEl || isVoltaStartMeasureNumber(el)) return false;
   let cur: Element | null = el;
   while (cur !== null && cur !== pageMarginEl) {
     if (cur.hasAttribute("transform")) {
@@ -53,6 +60,46 @@ function canUsePageMarginCache(el: Element, pageMarginEl: Element | null): boole
     cur = cur.parentElement;
   }
   return cur === pageMarginEl;
+}
+
+function collectNonVerseEventBoxes(
+  container: Element,
+  cache: PageProjectionCache,
+  out: Rect[]
+): void {
+  for (const child of Array.from(container.children)) {
+    if (child.classList.contains("verse")) continue;
+    if (child.querySelector("g.verse")) {
+      collectNonVerseEventBoxes(child, cache, out);
+      continue;
+    }
+    const rect = projectElement(child as unknown as SVGGraphicsElement, cache);
+    if (rect.width > 0 || rect.height > 0) {
+      out.push(rect);
+    }
+  }
+}
+
+function unionRects(rects: readonly Rect[]): Rect | null {
+  if (rects.length === 0) return null;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const r of rects) {
+    minX = Math.min(minX, r.x);
+    minY = Math.min(minY, r.y);
+    maxX = Math.max(maxX, r.x + r.width);
+    maxY = Math.max(maxY, r.y + r.height);
+  }
+  if (!Number.isFinite(minX) || maxX <= minX || maxY <= minY) return null;
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+function projectEventBBox(evEl: Element, cache: PageProjectionCache): Rect {
+  if (!evEl.querySelector("g.verse")) {
+    return projectElement(evEl as unknown as SVGGraphicsElement, cache);
+  }
+  const boxes: Rect[] = [];
+  collectNonVerseEventBoxes(evEl, cache, boxes);
+  return unionRects(boxes) ?? projectElement(evEl as unknown as SVGGraphicsElement, cache);
 }
 
 function projectElement(el: SVGGraphicsElement, cache: PageProjectionCache): Rect {
@@ -74,24 +121,14 @@ function projectElement(el: SVGGraphicsElement, cache: PageProjectionCache): Rec
     transformPoint(local.x, local.y + local.height, toRoot),
     transformPoint(local.x + local.width, local.y + local.height, toRoot),
   ];
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const pt of corners) {
-    if (pt.x < minX) minX = pt.x;
-    if (pt.y < minY) minY = pt.y;
-    if (pt.x > maxX) maxX = pt.x;
-    if (pt.y > maxY) maxY = pt.y;
+    minX = Math.min(minX, pt.x);
+    minY = Math.min(minY, pt.y);
+    maxX = Math.max(maxX, pt.x);
+    maxY = Math.max(maxY, pt.y);
   }
-
-  return {
-    x: minX,
-    y: minY,
-    width: maxX - minX,
-    height: maxY - minY,
-  };
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
 }
 
 function resolveLayerN(layerEl: Element, lIdx: number): LayerN {
@@ -219,7 +256,7 @@ export class SvgDomGeometryExtractor implements SvgGeometryExtractorPort {
                 const eventId = evEl.getAttribute("id");
                 if (!eventId) continue;
 
-                const bbox = projectElement(evEl as unknown as SVGGraphicsElement, cache);
+                const bbox = projectEventBBox(evEl, cache);
                 if (bbox.x < minEventX) minEventX = bbox.x;
                 const { anchorX, noteheadCenterY } = this.extractEventAnchor(evEl, bbox, cache);
 
