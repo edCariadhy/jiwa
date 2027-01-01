@@ -1,0 +1,482 @@
+import type { PlaybackPlan, StemExportRequest } from "../../contracts";
+import type { EditorAction, EditorSnapshot } from "../domain/actions";
+import type { PlaybackAuditionPort, PlaybackControlPort } from "../domain/ports";
+import type { RehearsalState } from "../domain/rehearsalState";
+
+export type EditorPlaybackQualityMode = "fast-offline" | "studio-samples";
+
+export interface EditorPlaybackQualityPort {
+  getQualityMode(): EditorPlaybackQualityMode;
+  setQualityMode(mode: EditorPlaybackQualityMode): void;
+  onQualityModeChange(cb: (mode: EditorPlaybackQualityMode) => void): () => void;
+}
+export interface ShareSheetStemExportSlot {
+  readonly enabled: boolean;
+  readonly busyTarget: string | null;
+  readonly statusText: string;
+  readonly onExportFull: () => void;
+  readonly onExportPart: (partId: string, slug: string) => void;
+}
+export interface StemExportTargetLike {
+  busyKey(): string;
+  filename(): string;
+  toExportRequest(plan: PlaybackPlan, rehearsal: RehearsalState): StemExportRequest;
+  downloadedStatus(): string;
+}
+export interface StemExportTargetFactoryLike {
+  full(scoreTitle: string): StemExportTargetLike;
+  part(scoreTitle: string, partId: string, partSlug: string): StemExportTargetLike;
+}
+export interface RenderableView { readonly root: HTMLElement; render(snap: EditorSnapshot): void; }
+export interface FocusableView extends RenderableView { focus(): void; }
+export interface MiniDslFocusableView extends RenderableView { focus(mode: "note" | "lyric"): void; }
+export interface RightInspectorHandle extends RenderableView { attachTimbrePanel(panel: RenderableView | null): void; }
+export interface TimbrePanelHandle extends RenderableView { syncQualityMode(mode: EditorPlaybackQualityMode): void; }
+export interface ArrangePanelBundle {
+  readonly leftDock: RenderableView;
+  readonly rightInspector: RightInspectorHandle;
+  readonly tokenView: RenderableView;
+  readonly microHud: RenderableView;
+  readonly dslStrip: MiniDslFocusableView;
+  readonly ghostDiffBar: RenderableView;
+}
+export interface ShareSheetBundle {
+  readonly view: RenderableView;
+  readonly stemExportTarget: StemExportTargetFactoryLike;
+}
+export type LazyPanelSlotName =
+  | "arrange" | "agentModal" | "timbrePanel" | "shareSheet" | "commandPalette" | "shortcutModal" | "emptyPreset";
+export type DeferredFocusScope = "CommandPalette" | "AgentModal" | "MiniDslStrip";
+
+/** Immutable Value Object guarding deferred focus requests against post-Escape focus theft. */
+export class DeferredFocusIntent {
+  public readonly scope: DeferredFocusScope;
+  public readonly stripMode: "note" | "lyric";
+
+  private constructor(scope: DeferredFocusScope, stripMode: "note" | "lyric") {
+    this.scope = scope;
+    this.stripMode = stripMode;
+    Object.freeze(this);
+  }
+
+  public static create(scope: DeferredFocusScope, stripMode: "note" | "lyric" = "note"): DeferredFocusIntent {
+    return new DeferredFocusIntent(scope, stripMode);
+  }
+
+  public ownerSlot(): LazyPanelSlotName {
+    if (this.scope === "CommandPalette") return "commandPalette";
+    if (this.scope === "AgentModal") return "agentModal";
+    return "arrange";
+  }
+
+  public matchesSnapshot(snap: EditorSnapshot): boolean {
+    return snap.focusScope === this.scope;
+  }
+}
+
+/**
+ * Pure single-flight state coordinator with rising-edge anti-retry-storm gating
+ * and post-dispose cancellation for one lazy panel slot.
+ */
+export class SingleFlightSlot<T> {
+  private value: T | null = null;
+  private inFlight: Promise<void> | null = null;
+  private wasNeeded = false;
+  private failedOnCurrentDemand = false;
+  private disposed = false;
+
+  public constructor(public readonly name: LazyPanelSlotName) {}
+
+  public isLoaded(): boolean { return this.value !== null; }
+  public get(): T | null { return this.value; }
+  public pending(): Promise<void> | null { return this.inFlight; }
+
+  public markDisposed(): void {
+    this.disposed = true;
+    this.inFlight = null;
+  }
+
+  public evaluateDemand(needed: boolean): boolean {
+    if (this.disposed) return false;
+    if (!needed) {
+      this.wasNeeded = false;
+      this.failedOnCurrentDemand = false;
+      return false;
+    }
+    if (this.value !== null || this.inFlight !== null) {
+      this.wasNeeded = true;
+      return false;
+    }
+    if (this.failedOnCurrentDemand && this.wasNeeded) return false;
+    this.wasNeeded = true;
+    return true;
+  }
+
+  public startLoad(
+    load: () => Promise<T>,
+    onResolved: (loaded: T) => void,
+    onRejected: (slot: LazyPanelSlotName, error: unknown) => void
+  ): Promise<void> {
+    if (this.inFlight !== null) return this.inFlight;
+    const run = load()
+      .then((loaded) => {
+        if (this.disposed) return;
+        this.value = loaded;
+        this.failedOnCurrentDemand = false;
+        onResolved(loaded);
+      })
+      .catch((error: unknown) => {
+        if (this.disposed) return;
+        this.failedOnCurrentDemand = true;
+        onRejected(this.name, error);
+      })
+      .finally(() => {
+        if (this.inFlight === run) this.inFlight = null;
+      });
+    this.inFlight = run;
+    return run;
+  }
+}
+
+export interface LazyPanelAnchors {
+  readonly leftDock: Comment;
+  readonly rightInspector: Comment;
+  readonly tokenView: Comment;
+  readonly emptyPreset: Comment;
+  readonly microHud: Comment;
+  readonly dslStrip: Comment;
+  readonly timbrePanel: Comment;
+  readonly shareSheet: Comment;
+  readonly commandPalette: Comment;
+  readonly shortcutModal: Comment;
+  readonly ghostDiffBar: Comment;
+  readonly agentModal: Comment;
+}
+
+export function createLazyPanelAnchors(): LazyPanelAnchors {
+  return {
+    leftDock: document.createComment("jiwa-anchor:left-dock"),
+    rightInspector: document.createComment("jiwa-anchor:right-inspector"),
+    tokenView: document.createComment("jiwa-anchor:token-view"),
+    emptyPreset: document.createComment("jiwa-anchor:empty-preset"),
+    microHud: document.createComment("jiwa-anchor:micro-hud"),
+    dslStrip: document.createComment("jiwa-anchor:dsl-strip"),
+    timbrePanel: document.createComment("jiwa-anchor:timbre-panel"),
+    shareSheet: document.createComment("jiwa-anchor:share-sheet"),
+    commandPalette: document.createComment("jiwa-anchor:command-palette"),
+    shortcutModal: document.createComment("jiwa-anchor:shortcut-modal"),
+    ghostDiffBar: document.createComment("jiwa-anchor:ghost-diff-bar"),
+    agentModal: document.createComment("jiwa-anchor:agent-modal"),
+  };
+}
+
+export interface LazyPanelLoaderMap {
+  readonly arrange: () => Promise<ArrangePanelBundle>;
+  readonly agentModal: () => Promise<FocusableView>;
+  readonly timbrePanel: () => Promise<TimbrePanelHandle>;
+  readonly shareSheet: () => Promise<ShareSheetBundle>;
+  readonly commandPalette: () => Promise<FocusableView>;
+  readonly shortcutModal: () => Promise<RenderableView>;
+  readonly emptyPreset: () => Promise<RenderableView>;
+}
+
+export interface LazyStudioPanelsDeps {
+  readonly dispatch: (action: EditorAction) => void;
+  readonly focusCanvas: () => void;
+  readonly getLatestSnapshot: () => EditorSnapshot;
+  readonly getStemExportSlot: () => ShareSheetStemExportSlot | null;
+  readonly copyTextSafely: (text: string, successMessage: string) => void;
+  readonly floatingHost: HTMLElement;
+  readonly anchors: LazyPanelAnchors;
+  readonly pbCtrl: PlaybackControlPort;
+  readonly pbAudition: PlaybackAuditionPort;
+  readonly pbQuality?: EditorPlaybackQualityPort;
+  readonly loaders?: Partial<LazyPanelLoaderMap>;
+  readonly onLoadError?: (slot: LazyPanelSlotName, error: unknown) => void;
+}
+
+export interface LazyStudioPanelsCoordinator {
+  render(snap: EditorSnapshot): void;
+  requestFocus(scope: DeferredFocusScope, stripMode?: "note" | "lyric"): void;
+  whenSettled(): Promise<void>;
+  dispose(): void;
+}
+
+const SLOT_DEMAND: Readonly<Record<LazyPanelSlotName, (snap: EditorSnapshot) => boolean>> = {
+  arrange: (s) => (s.posture === "arrange" && s.score !== null) || s.focusScope === "MiniDslStrip",
+  agentModal: (s) => s.agentModalOpen || s.focusScope === "AgentModal",
+  timbrePanel: (s) => s.timbrePanelOpen,
+  shareSheet: (s) => s.activePopover === "share-sheet" && s.score !== null,
+  commandPalette: (s) => s.focusScope === "CommandPalette",
+  shortcutModal: (s) => s.shortcutModalOpen,
+  emptyPreset: (s) => s.substate === "EmptyPresetPicker",
+};
+
+function insertBeforeAnchor(node: HTMLElement, anchor: Comment): void {
+  anchor.parentNode?.insertBefore(node, anchor);
+}
+
+/**
+ * 7-slot lazy UI coordinator managing dynamic imports, comment-anchor insertion,
+ * bidirectional Timbre/Arrange docking (ac27), deferred focus, and disposal cleanup.
+ */
+export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
+  private readonly deps: LazyStudioPanelsDeps;
+  private readonly loaders: LazyPanelLoaderMap;
+  private readonly arrangeSlot = new SingleFlightSlot<ArrangePanelBundle>("arrange");
+  private readonly agentModalSlot = new SingleFlightSlot<FocusableView>("agentModal");
+  private readonly timbreSlot = new SingleFlightSlot<TimbrePanelHandle>("timbrePanel");
+  private readonly shareSheetSlot = new SingleFlightSlot<ShareSheetBundle>("shareSheet");
+  private readonly commandPaletteSlot = new SingleFlightSlot<FocusableView>("commandPalette");
+  private readonly shortcutModalSlot = new SingleFlightSlot<RenderableView>("shortcutModal");
+  private readonly emptyPresetSlot = new SingleFlightSlot<RenderableView>("emptyPreset");
+  private pendingFocus: DeferredFocusIntent | null = null;
+  private pbQualityUnsub: (() => void) | null = null;
+  private heroAuditionTimers: ReturnType<typeof setTimeout>[] = [];
+  private disposed = false;
+
+  public constructor(deps: LazyStudioPanelsDeps) {
+    this.deps = deps;
+    this.loaders = { ...this.createDefaultLoaders(), ...deps.loaders };
+  }
+
+  public render(snap: EditorSnapshot): void {
+    if (this.disposed) return;
+
+    const a = this.deps.anchors;
+    this.driveSlot(this.arrangeSlot, snap, this.loaders.arrange, (b) => this.mountArrange(b));
+    this.driveSlot(this.agentModalSlot, snap, this.loaders.agentModal, (v) =>
+      this.mountSingle(v, a.agentModal, "agentModal")
+    );
+    this.driveSlot(this.timbreSlot, snap, this.loaders.timbrePanel, (v) => this.mountTimbre(v));
+    this.driveSlot(this.shareSheetSlot, snap, this.loaders.shareSheet, (b) =>
+      this.mountSingle(b.view, a.shareSheet, "shareSheet")
+    );
+    this.driveSlot(this.commandPaletteSlot, snap, this.loaders.commandPalette, (v) =>
+      this.mountSingle(v, a.commandPalette, "commandPalette")
+    );
+    this.driveSlot(this.shortcutModalSlot, snap, this.loaders.shortcutModal, (v) =>
+      this.mountSingle(v, a.shortcutModal, "shortcutModal")
+    );
+    this.driveSlot(this.emptyPresetSlot, snap, this.loaders.emptyPreset, (v) =>
+      this.mountSingle(v, a.emptyPreset, "emptyPreset")
+    );
+
+    const arrange = this.arrangeSlot.get();
+    if (arrange) this.renderArrangeBundle(arrange, snap);
+    else this.timbreSlot.get()?.render(snap);
+
+    this.emptyPresetSlot.get()?.render(snap);
+    this.shareSheetSlot.get()?.view.render(snap);
+    this.commandPaletteSlot.get()?.render(snap);
+    this.shortcutModalSlot.get()?.render(snap);
+    this.agentModalSlot.get()?.render(snap);
+  }
+
+  public renderShareSheetIfLoaded(snap: EditorSnapshot): void {
+    if (!this.disposed) this.shareSheetSlot.get()?.view.render(snap);
+  }
+
+  public createStemExportTarget(
+    scoreTitle: string,
+    partId: string | null,
+    slug: string | null
+  ): StemExportTargetLike | null {
+    const factory = this.shareSheetSlot.get()?.stemExportTarget;
+    if (!factory) return null;
+    return partId === null ? factory.full(scoreTitle) : factory.part(scoreTitle, partId, slug ?? partId);
+  }
+
+  public requestFocus(scope: DeferredFocusScope, stripMode: "note" | "lyric" = "note"): void {
+    if (this.disposed) return;
+    const intent = DeferredFocusIntent.create(scope, stripMode);
+    if (this.tryFocusLoaded(intent)) {
+      this.pendingFocus = null;
+      return;
+    }
+    this.pendingFocus = intent;
+  }
+
+  public async whenSettled(): Promise<void> {
+    while (true) {
+      const pending = this.allSlots()
+        .map((s) => s.pending())
+        .filter((p): p is Promise<void> => p !== null);
+      if (pending.length === 0) return;
+      await Promise.allSettled(pending);
+    }
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.pendingFocus = null;
+    this.clearHeroAuditionTimers();
+    this.pbQualityUnsub?.();
+    this.pbQualityUnsub = null;
+    for (const slot of this.allSlots()) slot.markDisposed();
+  }
+
+  private allSlots(): readonly SingleFlightSlot<unknown>[] {
+    return [this.arrangeSlot, this.agentModalSlot, this.timbreSlot, this.shareSheetSlot, this.commandPaletteSlot, this.shortcutModalSlot, this.emptyPresetSlot];
+  }
+
+  private driveSlot<T>(slot: SingleFlightSlot<T>, snap: EditorSnapshot, load: () => Promise<T>, onResolved: (loaded: T) => void): void {
+    if (!slot.evaluateDemand(SLOT_DEMAND[slot.name](snap))) return;
+    void slot.startLoad(load, onResolved, (name, error) => this.deps.onLoadError?.(name, error));
+  }
+
+  private renderArrangeBundle(b: ArrangePanelBundle, snap: EditorSnapshot): void {
+    b.tokenView.render(snap);
+    b.leftDock.render(snap);
+    b.rightInspector.render(snap);
+    b.microHud.render(snap);
+    b.dslStrip.render(snap);
+    b.ghostDiffBar.render(snap);
+  }
+
+  private mountArrange(bundle: ArrangePanelBundle): void {
+    const a = this.deps.anchors;
+    insertBeforeAnchor(bundle.leftDock.root, a.leftDock);
+    insertBeforeAnchor(bundle.rightInspector.root, a.rightInspector);
+    insertBeforeAnchor(bundle.tokenView.root, a.tokenView);
+    insertBeforeAnchor(bundle.microHud.root, a.microHud);
+    insertBeforeAnchor(bundle.dslStrip.root, a.dslStrip);
+    insertBeforeAnchor(bundle.ghostDiffBar.root, a.ghostDiffBar);
+    const loadedTimbre = this.timbreSlot.get();
+    if (loadedTimbre) bundle.rightInspector.attachTimbrePanel(loadedTimbre);
+    const latest = this.deps.getLatestSnapshot();
+    this.renderArrangeBundle(bundle, latest);
+    this.flushPendingFocus("arrange", latest);
+  }
+
+  private mountTimbre(view: TimbrePanelHandle): void {
+    const pbQuality = this.deps.pbQuality;
+    if (pbQuality) {
+      view.syncQualityMode(pbQuality.getQualityMode());
+      this.pbQualityUnsub?.();
+      this.pbQualityUnsub = pbQuality.onQualityModeChange((mode) => {
+        if (!this.disposed) view.syncQualityMode(mode);
+      });
+    }
+    const arrange = this.arrangeSlot.get();
+    if (arrange) {
+      arrange.rightInspector.attachTimbrePanel(view);
+      arrange.rightInspector.render(this.deps.getLatestSnapshot());
+      return;
+    }
+    insertBeforeAnchor(view.root, this.deps.anchors.timbrePanel);
+    view.render(this.deps.getLatestSnapshot());
+  }
+
+  private mountSingle(view: RenderableView, anchor: Comment, slot: LazyPanelSlotName): void {
+    insertBeforeAnchor(view.root, anchor);
+    const latest = this.deps.getLatestSnapshot();
+    view.render(latest);
+    this.flushPendingFocus(slot, latest);
+  }
+
+  private flushPendingFocus(slot: LazyPanelSlotName, latestSnap: EditorSnapshot): void {
+    if (this.pendingFocus === null || this.pendingFocus.ownerSlot() !== slot) return;
+    const intent = this.pendingFocus;
+    this.pendingFocus = null;
+    if (intent.matchesSnapshot(latestSnap)) this.tryFocusLoaded(intent);
+  }
+
+  private tryFocusLoaded(intent: DeferredFocusIntent): boolean {
+    if (intent.scope === "CommandPalette") {
+      const view = this.commandPaletteSlot.get();
+      if (!view) return false;
+      view.focus();
+      return true;
+    }
+    if (intent.scope === "AgentModal") {
+      const view = this.agentModalSlot.get();
+      if (!view) return false;
+      view.focus();
+      return true;
+    }
+    const arrange = this.arrangeSlot.get();
+    if (!arrange) return false;
+    arrange.dslStrip.focus(intent.stripMode);
+    return true;
+  }
+
+  private clearHeroAuditionTimers(): void {
+    for (const timer of this.heroAuditionTimers) clearTimeout(timer);
+    this.heroAuditionTimers = [];
+  }
+
+  private async loadArrangeBundle(): Promise<ArrangePanelBundle> {
+    const [leftMod, rightMod, lintMod, tokMod, hudMod, dslMod, ghostMod] = await Promise.all([
+      Promise.resolve().then(() => import("./arrangeLeftDockView")),
+      Promise.resolve().then(() => import("./arrangeRightInspectorView")),
+      Promise.resolve().then(() => import("./choralLinterRailView")),
+      Promise.resolve().then(() => import("./onCanvasTokenView")),
+      Promise.resolve().then(() => import("./cursorMicroHudView")),
+      Promise.resolve().then(() => import("./miniDslStripView")),
+      Promise.resolve().then(() => import("./ghostDiffBarView")),
+    ]);
+    const { dispatch, focusCanvas } = this.deps;
+    return {
+      leftDock: new leftMod.ArrangeLeftDockView({ dispatch, focusCanvas }),
+      rightInspector: new rightMod.ArrangeRightInspectorView({
+        dispatch, focusCanvas,
+        linterRail: new lintMod.ChoralLinterRailView({ dispatch }),
+        timbrePanel: this.timbreSlot.get(),
+        floatingHost: this.deps.floatingHost,
+        floatingAnchor: this.deps.anchors.timbrePanel,
+      }),
+      tokenView: new tokMod.OnCanvasTokenView({ dispatch, focusCanvas }),
+      microHud: new hudMod.CursorMicroHudView(),
+      dslStrip: new dslMod.MiniDslStripView({ dispatch }),
+      ghostDiffBar: new ghostMod.GhostDiffBarView({ dispatch }),
+    };
+  }
+
+  private async loadEmptyPresetView(): Promise<RenderableView> {
+    const { EmptyPresetView, HeroAuditionCadence } = await import("./emptyPresetView");
+    return new EmptyPresetView(this.deps.dispatch, {
+      playProgression: (onEnded) => {
+        this.clearHeroAuditionTimers();
+        this.deps.pbCtrl.unlock();
+        for (const step of HeroAuditionCadence.steps()) {
+          this.heroAuditionTimers.push(setTimeout(() => {
+            if (!this.disposed) this.deps.pbAudition.auditionChord(step.pitches, "soprano");
+          }, step.delayMs));
+        }
+        this.heroAuditionTimers.push(setTimeout(() => {
+          this.clearHeroAuditionTimers();
+          if (!this.disposed) onEnded();
+        }, HeroAuditionCadence.totalDurationMs()));
+      },
+      stop: () => this.clearHeroAuditionTimers(),
+      playVoice: (role) => { this.deps.pbCtrl.unlock(); this.deps.pbAudition.auditionChord(HeroAuditionCadence.voicePreview(role), role); },
+    });
+  }
+
+  private createDefaultLoaders(): LazyPanelLoaderMap {
+    const { dispatch, copyTextSafely, getStemExportSlot, pbQuality } = this.deps;
+    return {
+      arrange: () => this.loadArrangeBundle(),
+      agentModal: async () => new (await import("./agentBridgeModalView")).AgentBridgeModalView({
+        dispatch,
+        onByokSend: (config) => dispatch({ type: "RequestByokCompose", config }),
+        onCopyError: (text) => copyTextSafely(text, "Validation error copied."),
+        onCopyText: (text, label) => copyTextSafely(text, `${label} copied.`),
+      }),
+      timbrePanel: async () => {
+        const { TimbrePanelView } = await import("./timbrePanelView");
+        return new TimbrePanelView(pbQuality
+          ? { dispatch, getQualityMode: () => pbQuality.getQualityMode(), onSelectQualityMode: (mode) => pbQuality.setQualityMode(mode) }
+          : { dispatch });
+      },
+      shareSheet: async () => {
+        const { ShareSheetView, StemExportTarget } = await import("./shareSheetView");
+        return { view: new ShareSheetView({ dispatch, getStemExportSlot }), stemExportTarget: StemExportTarget };
+      },
+      commandPalette: async () => new (await import("./commandPaletteView")).CommandPaletteView(dispatch),
+      shortcutModal: async () => new (await import("./shortcutModalView")).ShortcutModalView(dispatch),
+      emptyPreset: () => this.loadEmptyPresetView(),
+    };
+  }
+}

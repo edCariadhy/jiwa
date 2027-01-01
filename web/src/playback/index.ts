@@ -1,15 +1,3 @@
-import type { InstrumentKind, PlaybackPort } from "../contracts/playback";
-import { HybridAuditionVoiceAdapter } from "./adapters/auditionVoice";
-import { AudioContextClockAdapter, PerformanceClockAdapter } from "./adapters/clocks";
-import { BrowserFrameSchedulerAdapter } from "./adapters/frameScheduler";
-import { HybridSampleVoiceAdapter } from "./adapters/hybridVoiceRenderer";
-import { WebAudioPartMixBusAdapter } from "./adapters/partMixBus";
-import { FetchWebAudioSampleLoader } from "./adapters/sampleLoader";
-import { StudioSampleLoader } from "./adapters/studioSampleLoader";
-import { StudioSampleVoiceAdapter } from "./adapters/studioSampleVoice";
-import { SynthFallbackVoiceAdapter } from "./adapters/synthFallbackVoice";
-import { WebAudioSessionAdapter } from "./adapters/webAudioSession";
-import { type PlaybackConfig, resolvePlaybackConfig } from "./config";
 import { createNaturalStemExporter } from "./core/naturalStemRenderer";
 import {
   createPureStemExporter,
@@ -17,16 +5,15 @@ import {
   type StemExportRequest,
   type StemExportResult,
 } from "./core/stemExporter";
-import type { StudioBankFamily } from "./core/studioBankCatalog";
-import type {
-  OfflineStereoIrPcm,
-  OfflineStudioAssetResolverPort,
-  OfflineStudioZoneResolution,
-  PlaybackQualityMode,
-  PlaybackQualityPort,
-  StudioSampleLoaderPort,
-} from "./ports";
-import { WebAudioPlayer } from "./webAudioPlayer";
+import {
+  createLiveWebAudioPlayerCore,
+  createStudioLoaderOfflineResolver,
+} from "./liveRuntime";
+import type { PlaybackQualityMode, PlaybackQualityPort } from "./ports";
+import type { PlaybackPort } from "../contracts/playback";
+import type { PlaybackConfig } from "./config";
+
+export { createStudioLoaderOfflineResolver } from "./liveRuntime";
 
 export { resolvePlaybackConfig, type PlaybackConfig } from "./config";
 export {
@@ -139,52 +126,6 @@ export {
 } from "./core/naturalStemRenderer";
 export { WebAudioPlayer, type WebAudioPlayerDeps } from "./webAudioPlayer";
 
-/**
- * Bridges a live StudioSampleLoaderPort to the pure OfflineStudioAssetResolverPort
- * without leaking Web Audio buffer types into playback/core.
- */
-export function createStudioLoaderOfflineResolver(
-  loader: StudioSampleLoaderPort
-): OfflineStudioAssetResolverPort {
-  return {
-    resolveZonePcm(
-      instrument: InstrumentKind | StudioBankFamily,
-      midiPitch: number
-    ): OfflineStudioZoneResolution | undefined {
-      const resolved = loader.resolveZoneAsset(instrument, midiPitch);
-      if (!resolved) return undefined;
-      const { asset, playbackRate } = resolved;
-      const samples = asset.audioBuffer.getChannelData(0);
-      const maxStart = Math.max(0, samples.length - 1);
-      const loopStartSample = asset.loop
-        ? Math.min(maxStart, Math.max(0, Math.round(asset.loopStartSec * asset.sampleRate)))
-        : 0;
-      const loopEndSample = asset.loop
-        ? Math.min(samples.length, Math.max(loopStartSample + 1, Math.round(asset.loopEndSec * asset.sampleRate)))
-        : samples.length;
-      return {
-        zone: {
-          family: asset.family,
-          zoneId: asset.zoneId,
-          sampleRate: asset.sampleRate,
-          samples,
-          loop: asset.loop && loopEndSample > loopStartSample,
-          loopStartSample,
-          loopEndSample,
-        },
-        playbackRate,
-      };
-    },
-    getImpulseResponsePcm(): OfflineStereoIrPcm | null {
-      const ir = loader.getImpulseResponse();
-      if (!ir) return null;
-      const left = ir.getChannelData(0);
-      const right = ir.numberOfChannels >= 2 ? ir.getChannelData(1) : left;
-      return { sampleRate: ir.sampleRate, left, right };
-    },
-  };
-}
-
 export interface QualityAwareStemExporterDeps {
   readonly getQualityMode: () => PlaybackQualityMode;
   readonly naturalExporter: StemExportPort;
@@ -231,70 +172,10 @@ export interface WebAudioPlaybackRuntime {
 export function createWebAudioPlaybackRuntime(
   overrides?: Partial<PlaybackConfig>
 ): WebAudioPlaybackRuntime {
-  const config = resolvePlaybackConfig(overrides);
-  const audioSession = new WebAudioSessionAdapter();
-  const audioContextClock = new AudioContextClockAdapter(audioSession);
-  const performanceClock = new PerformanceClockAdapter();
-  const sampleLoader = new FetchWebAudioSampleLoader(audioSession, {
-    audioBaseUrl: config.audioBaseUrl,
-    silenceThresholdDb: config.silenceThresholdDb,
-    maxLeadingTrimMs: config.maxLeadingTrimMs,
-    maxLoopDiscontinuity: config.maxLoopDiscontinuity,
-  });
-  const studioSampleLoader = new StudioSampleLoader(audioSession, {
-    audioBaseUrl: config.audioBaseUrl,
-    studioManifestFile: config.studioManifestFile,
-    maxLoopDiscontinuity: config.maxLoopDiscontinuity,
-  });
-  const mixBus = new WebAudioPartMixBusAdapter(audioSession);
-  const synthVoice = new SynthFallbackVoiceAdapter(
-    audioSession,
-    mixBus,
-    config.releaseFadeSec
-  );
-  const hybridVoice = new HybridSampleVoiceAdapter(
-    audioSession,
-    sampleLoader,
-    mixBus,
-    config.releaseFadeSec,
-    synthVoice
-  );
-  let playerRef: WebAudioPlayer | null = null;
-  const studioVoice = new StudioSampleVoiceAdapter(
-    audioSession,
-    studioSampleLoader,
-    mixBus,
-    hybridVoice,
-    {
-      releaseFadeSec: config.releaseFadeSec,
-      isEnabled: () => playerRef?.getQualityMode() === "studio-samples",
-    }
-  );
-  const auditionVoice = new HybridAuditionVoiceAdapter(
-    audioSession,
-    sampleLoader,
-    mixBus,
-    config.releaseFadeSec
-  );
-  const scheduler = new BrowserFrameSchedulerAdapter();
-
-  playerRef = new WebAudioPlayer({
-    config,
-    audioSession,
-    audioContextClock,
-    performanceClock,
-    sampleLoader,
-    studioSampleLoader,
-    mixBus,
-    studioVoice,
-    hybridVoice,
-    synthVoice,
-    auditionVoice,
-    scheduler,
-  });
+  const { config, player, studioSampleLoader } = createLiveWebAudioPlayerCore(overrides);
 
   const stemExporter = createQualityAwareStemExporter({
-    getQualityMode: () => playerRef.getQualityMode(),
+    getQualityMode: () => player.getQualityMode(),
     fastExporter: createPureStemExporter(),
     naturalExporter: createNaturalStemExporter({
       resolver: createStudioLoaderOfflineResolver(studioSampleLoader),
@@ -303,7 +184,7 @@ export function createWebAudioPlaybackRuntime(
     }),
   });
 
-  return { player: playerRef, stemExporter };
+  return { player, stemExporter };
 }
 
 /**

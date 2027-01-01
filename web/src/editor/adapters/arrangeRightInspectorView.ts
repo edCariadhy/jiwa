@@ -1,14 +1,19 @@
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { EnsemblePartPolicy } from "../domain/ensemblePartPolicy";
 import type { ChoralLinterRailView } from "./choralLinterRailView";
-import type { TimbrePanelView } from "./timbrePanelView";
+
+export interface DockableTimbrePanel {
+  readonly root: HTMLElement;
+  render(snap: EditorSnapshot): void;
+}
 
 export interface ArrangeRightInspectorDeps {
   readonly dispatch: (action: EditorAction) => void;
   readonly focusCanvas: () => void;
   readonly linterRail: ChoralLinterRailView;
-  readonly timbrePanel: TimbrePanelView;
+  readonly timbrePanel?: DockableTimbrePanel | null;
   readonly floatingHost: HTMLElement;
+  readonly floatingAnchor?: Comment | null;
 }
 
 /**
@@ -66,10 +71,12 @@ export class ArrangeRightInspectorView {
   private readonly soundTabBtn: HTMLButtonElement;
   private readonly rulesSlot: HTMLDivElement;
   private readonly soundSlot: HTMLDivElement;
+  private timbrePanel: DockableTimbrePanel | null;
   private currentVm: ArrangeRightInspectorViewModel | null = null;
 
   public constructor(deps: ArrangeRightInspectorDeps) {
     this.deps = deps;
+    this.timbrePanel = deps.timbrePanel ?? null;
 
     this.root = document.createElement("aside");
     this.root.className = "jiwa-right-inspector";
@@ -111,6 +118,13 @@ export class ArrangeRightInspectorView {
     this.root.append(this.tabBar, body);
   }
 
+  public attachTimbrePanel(panel: DockableTimbrePanel | null): void {
+    this.timbrePanel = panel;
+    if (this.currentVm !== null) {
+      this.reconcileTimbreHost(this.currentVm);
+    }
+  }
+
   public render(snap: EditorSnapshot): void {
     const vm = ArrangeRightInspectorViewModel.fromSnapshot(snap);
     this.currentVm = vm;
@@ -132,11 +146,12 @@ export class ArrangeRightInspectorView {
     this.soundSlot.hidden = !vm.visible || rulesActive;
 
     this.deps.linterRail.render(snap);
-    this.deps.timbrePanel.render(snap);
+    this.timbrePanel?.render(snap);
   }
 
   private reconcileTimbreHost(vm: ArrangeRightInspectorViewModel): void {
-    const timbreRoot = this.deps.timbrePanel.root;
+    if (!this.timbrePanel) return;
+    const timbreRoot = this.timbrePanel.root;
     if (vm.shouldDockTimbre()) {
       timbreRoot.classList.add("jiwa-timbre-panel--docked");
       if (timbreRoot.parentElement !== this.soundSlot) {
@@ -147,7 +162,12 @@ export class ArrangeRightInspectorView {
 
     timbreRoot.classList.remove("jiwa-timbre-panel--docked");
     if (timbreRoot.parentElement !== this.deps.floatingHost) {
-      this.deps.floatingHost.appendChild(timbreRoot);
+      const anchor = this.deps.floatingAnchor;
+      if (anchor && anchor.parentNode === this.deps.floatingHost) {
+        this.deps.floatingHost.insertBefore(timbreRoot, anchor);
+      } else {
+        this.deps.floatingHost.appendChild(timbreRoot);
+      }
     }
   }
 
