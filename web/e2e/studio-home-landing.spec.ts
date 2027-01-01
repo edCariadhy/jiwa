@@ -82,14 +82,71 @@ async function waitForOdeToJoyEngraved(page: Page): Promise<void> {
   expect(lastBox!.height).toBeGreaterThan(0);
 }
 
+async function assertVoiceFlowStageGeometry(page: Page): Promise<void> {
+  const svg = page.locator('[data-testid="hero-voice-flow-svg"]');
+  await svg.waitFor({ state: "visible", timeout: 20_000 });
+  const svgBox = await svg.boundingBox();
+  const innerWidth = await page.evaluate(() => window.innerWidth);
+  expect(svgBox).not.toBeNull();
+  expect(svgBox!.width).toBeGreaterThan(0);
+  expect(svgBox!.height).toBeGreaterThan(0);
+  expect(svgBox!.x + svgBox!.width).toBeLessThanOrEqual(innerWidth + 1);
+
+  const conduits = svg.locator(".jiwa-flow-conduit");
+  await expect(conduits).toHaveCount(4);
+  for (let i = 0; i < 4; i++) {
+    const box = await conduits.nth(i).boundingBox();
+    expect(box, `conduit[${i}]`).not.toBeNull();
+    expect(box!.width, `conduit[${i}].width`).toBeGreaterThan(0);
+    expect(box!.height, `conduit[${i}].height`).toBeGreaterThan(0);
+  }
+
+  const staves = svg.locator(".jiwa-flow-staff");
+  await expect(staves).toHaveCount(4);
+  const roles = await staves.evaluateAll((els) => els.map((el) => el.getAttribute("data-voice")));
+  expect(roles).toEqual(["soprano", "alto", "tenor", "bass"]);
+  for (let i = 0; i < 4; i++) {
+    const box = await staves.nth(i).boundingBox();
+    expect(box, `staff[${i}]`).not.toBeNull();
+    expect(box!.width, `staff[${i}].width`).toBeGreaterThan(0);
+    expect(box!.height, `staff[${i}].height`).toBeGreaterThan(0);
+  }
+}
+
+async function assertSpotlightContrast(
+  page: Page,
+  activeRole: "soprano" | "alto" | "tenor" | "bass",
+): Promise<void> {
+  const roles = ["soprano", "alto", "tenor", "bass"] as const;
+  await expect.poll(async () => {
+    const opacities = await page
+      .locator('[data-testid="hero-voice-flow-svg"] .jiwa-flow-staff')
+      .evaluateAll((els) => {
+        const map: Record<string, number> = {};
+        for (const el of els) {
+          const role = el.getAttribute("data-voice");
+          if (role) map[role] = Number.parseFloat(getComputedStyle(el).opacity);
+        }
+        return map;
+      });
+    const activeOk = (opacities[activeRole] ?? 0) >= 0.99;
+    const othersOk = roles
+      .filter((r) => r !== activeRole)
+      .every((r) => (opacities[r] ?? 1) <= 0.35);
+    return activeOk && othersOk;
+  }, { timeout: 5_000 }).toBe(true);
+}
+
 test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewport E2E", () => {
   test("1. desktop bare / renders Studio Home with grouped cards, zero hymn copy, and lazy isolation", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.setViewportSize({ width: 1280, height: 800 });
     const session = await attachTrackedSession(page);
 
     await page.goto("/");
     await waitForStudioHome(page);
     await assertHeaderAndNoOverflow(page);
+    await assertVoiceFlowStageGeometry(page);
+    await expect(page.locator(".jiwa-hero-eyebrow")).toHaveCount(0);
 
     const bodyText = await page.evaluate(() => document.body.innerText);
     expect(bodyText).toContain("Ode to Joy");
@@ -122,19 +179,35 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
     await page.goto("/");
     await waitForStudioHome(page);
 
+    const flowSvg = page.locator('[data-testid="hero-voice-flow-svg"]');
+    await expect(flowSvg).toHaveAttribute("data-playing", "false");
+
     const playBtn = page.locator('[data-testid="hero-play-btn"]');
     await playBtn.click();
     await expect(playBtn).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
+    await expect(flowSvg).toHaveAttribute("data-playing", "true");
+
+    const playAnimNames = await flowSvg.evaluate((el) => ({
+      pulse: getComputedStyle(el.querySelector(".jiwa-flow-pulse")!).animationName,
+      playhead: getComputedStyle(el.querySelector(".jiwa-flow-playhead")!).animationName,
+    }));
+    expect(playAnimNames.pulse).not.toBe("none");
+    expect(playAnimNames.pulse).toBe("jiwa-flow-pulse-play");
+    expect(playAnimNames.playhead).toBe("jiwa-flow-playhead-sweep");
 
     const sopranoBtn = page.locator('[data-testid="hero-audition-soprano"]');
     const bassBtn = page.locator('[data-testid="hero-audition-bass"]');
     await sopranoBtn.click();
     await expect(sopranoBtn).toHaveAttribute("aria-pressed", "true");
     await expect(bassBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(flowSvg).toHaveAttribute("data-spotlight", "soprano");
+    await assertSpotlightContrast(page, "soprano");
 
-    await bassBtn.click();
+    await flowSvg.locator('.jiwa-flow-staff[data-voice="bass"]').click();
     await expect(bassBtn).toHaveAttribute("aria-pressed", "true");
     await expect(sopranoBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(flowSvg).toHaveAttribute("data-spotlight", "bass");
+    await assertSpotlightContrast(page, "bass");
 
     await page.locator('[data-testid="hero-open-score-btn"]').click();
     await waitForOdeToJoyEngraved(page);
@@ -247,9 +320,11 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
     await page.goto("/");
     await waitForStudioHome(page);
     await assertHeaderAndNoOverflow(page);
+    await assertVoiceFlowStageGeometry(page);
 
     for (const sel of [
       '[data-testid="hero-play-btn"]',
+      '[data-testid="hero-audition-soprano"]',
       '[data-testid="hero-open-score-btn"]',
       '[data-testid="hero-connect-agent-btn"]',
     ]) {
@@ -283,5 +358,38 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
     expect(recvSession.hasChunk("modals-")).toBe(false);
     recvSession.assertZeroErrors();
     await recvMobile.close();
+  });
+
+  test("7. prefers-reduced-motion disables flow animations while preserving static spotlight contrast", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const session = await attachTrackedSession(page);
+
+    await page.goto("/");
+    await waitForStudioHome(page);
+    await assertVoiceFlowStageGeometry(page);
+
+    const flowSvg = page.locator('[data-testid="hero-voice-flow-svg"]');
+    const idlePulseAnim = await flowSvg.locator(".jiwa-flow-pulse").first().evaluate(
+      (el) => getComputedStyle(el).animationName,
+    );
+    expect(idlePulseAnim).toBe("none");
+
+    await page.locator('[data-testid="hero-play-btn"]').click();
+    await expect(flowSvg).toHaveAttribute("data-playing", "true", { timeout: 20_000 });
+    const playingAnims = await flowSvg.evaluate((el) => ({
+      pulse: getComputedStyle(el.querySelector(".jiwa-flow-pulse")!).animationName,
+      playhead: getComputedStyle(el.querySelector(".jiwa-flow-playhead")!).animationName,
+      ripple: getComputedStyle(el.querySelector(".jiwa-flow-ripple")!).animationName,
+    }));
+    expect(playingAnims.pulse).toBe("none");
+    expect(playingAnims.playhead).toBe("none");
+    expect(playingAnims.ripple).toBe("none");
+
+    await page.locator('[data-testid="hero-audition-soprano"]').click();
+    await expect(flowSvg).toHaveAttribute("data-spotlight", "soprano");
+    await assertSpotlightContrast(page, "soprano");
+
+    session.assertZeroErrors();
   });
 });

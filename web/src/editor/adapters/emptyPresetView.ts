@@ -15,17 +15,67 @@ export interface HeroAuditionCallbacks {
   subscribe(listener: (state: HeroAuditionState) => void): () => void;
 }
 
-const VOICE_META: readonly {
+interface VoiceFlowLane {
   readonly role: HeroVoiceRole;
   readonly short: string;
   readonly label: string;
   readonly colorVar: string;
-}[] = [
-  { role: "soprano", short: "S", label: "Soprano", colorVar: "var(--v-soprano)" },
-  { role: "alto", short: "A", label: "Alto", colorVar: "var(--v-alto)" },
-  { role: "tenor", short: "T", label: "Tenor", colorVar: "var(--v-tenor)" },
-  { role: "bass", short: "B", label: "Bass", colorVar: "var(--v-bass)" },
+  readonly topY: number;
+  readonly centerY: number;
+  readonly pulseDelay: string;
+  readonly noteOffsets: readonly number[];
+}
+
+const VOICE_FLOW_LANES: readonly VoiceFlowLane[] = [
+  {
+    role: "soprano",
+    short: "S",
+    label: "Soprano",
+    colorVar: "var(--v-soprano)",
+    topY: 26,
+    centerY: 36,
+    pulseDelay: "0s",
+    // F#4, F#4, G4, A4 | A4, G4, F#4, E4 (treble)
+    noteOffsets: [17.5, 17.5, 15, 12.5, 12.5, 15, 17.5, 20],
+  },
+  {
+    role: "alto",
+    short: "A",
+    label: "Alto",
+    colorVar: "var(--v-alto)",
+    topY: 86,
+    centerY: 96,
+    pulseDelay: "0.55s",
+    // D4, D4, D4, D4 | D4, D4, D4, C#4 (treble)
+    noteOffsets: [22.5, 22.5, 22.5, 22.5, 22.5, 22.5, 22.5, 25],
+  },
+  {
+    role: "tenor",
+    short: "T",
+    label: "Tenor",
+    colorVar: "var(--v-tenor)",
+    topY: 146,
+    centerY: 156,
+    pulseDelay: "1.1s",
+    // A3, A3, B3, A3 | A3, B3, A3, A3 (treble-8vb)
+    noteOffsets: [12.5, 12.5, 10, 12.5, 12.5, 10, 12.5, 12.5],
+  },
+  {
+    role: "bass",
+    short: "B",
+    label: "Bass",
+    colorVar: "var(--v-bass)",
+    topY: 206,
+    centerY: 216,
+    pulseDelay: "1.65s",
+    // D3, D3, B2, F#2 | F#2, G2, A2, A2 (bass)
+    noteOffsets: [10, 10, 15, 22.5, 22.5, 20, 17.5, 17.5],
+  },
 ];
+
+const NOTE_XS: readonly number[] = [250, 290, 330, 370, 422, 462, 502, 542];
+const BARLINE_XS: readonly number[] = [226, 396, 574];
+const STAFF_LINE_SPACING = 5;
 
 const TEMPLATE_ITEMS: readonly { readonly label: string; readonly action: EditorAction }[] = [
   { label: "SATB Choir", action: { type: "SelectPreset", preset: "satb-choir" } },
@@ -38,78 +88,217 @@ const TEMPLATE_ITEMS: readonly { readonly label: string; readonly action: Editor
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-function buildPreviewSvg(): SVGSVGElement {
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("class", "jiwa-hero-preview-svg");
-  svg.setAttribute("viewBox", "0 0 420 220");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Miniature four-staff SATB preview of Ode to Joy");
+function svgEl<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string>,
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    node.setAttribute(key, value);
+  }
+  return node;
+}
 
-  const staffYs = [24, 72, 120, 168];
-  const voiceColors = ["var(--v-soprano)", "var(--v-alto)", "var(--v-tenor)", "var(--v-bass)"];
-  const noteXs = [64, 124, 184, 244, 304, 364];
-  const noteOffsets = [
-    [6, 12, 6, 0, 6, 12],
-    [12, 18, 12, 12, 18, 12],
-    [18, 12, 18, 12, 6, 12],
-    [24, 18, 12, 18, 24, 18],
-  ];
+function buildHubAndFeeder(): SVGGElement {
+  const hub = svgEl("g", { class: "jiwa-flow-hub", "aria-hidden": "true" });
 
-  const glow = document.createElementNS(SVG_NS, "rect");
-  glow.setAttribute("x", "104");
-  glow.setAttribute("y", "14");
-  glow.setAttribute("width", "44");
-  glow.setAttribute("height", "190");
-  glow.setAttribute("rx", "4");
-  glow.setAttribute("fill", "var(--accent-spark)");
-  glow.setAttribute("fill-opacity", "0.11");
-  svg.appendChild(glow);
+  hub.appendChild(svgEl("path", {
+    class: "jiwa-flow-feeder",
+    d: "M 44 228 C 28 200, 32 172, 46 150",
+    "stroke-dasharray": "2 4",
+    "vector-effect": "non-scaling-stroke",
+    fill: "none",
+  }));
+  hub.appendChild(svgEl("circle", {
+    class: "jiwa-flow-feeder-dot",
+    cx: "44",
+    cy: "228",
+    r: "3.5",
+  }));
+  const mcpLabel = svgEl("text", {
+    class: "jiwa-flow-hub-label",
+    x: "44",
+    y: "244",
+    "text-anchor": "middle",
+  });
+  mcpLabel.textContent = "MCP";
+  hub.appendChild(mcpLabel);
 
-  const caret = document.createElementNS(SVG_NS, "line");
-  caret.setAttribute("x1", "124");
-  caret.setAttribute("y1", "14");
-  caret.setAttribute("x2", "124");
-  caret.setAttribute("y2", "204");
-  caret.setAttribute("stroke", "var(--accent-cta)");
-  caret.setAttribute("stroke-width", "2");
-  svg.appendChild(caret);
+  hub.appendChild(svgEl("circle", {
+    class: "jiwa-flow-hub-ring",
+    cx: "52",
+    cy: "128",
+    r: "22",
+    "vector-effect": "non-scaling-stroke",
+  }));
+  hub.appendChild(svgEl("path", {
+    class: "jiwa-flow-hub-glyph",
+    d: "M 48 114 L 48 123 A 4 4 0 0 0 56 123 L 56 114 M 52 127 L 52 132",
+    fill: "none",
+    "stroke-linecap": "round",
+    "vector-effect": "non-scaling-stroke",
+  }));
+  const astLabel = svgEl("text", {
+    class: "jiwa-flow-hub-label",
+    x: "52",
+    y: "143",
+    "text-anchor": "middle",
+  });
+  astLabel.textContent = "AST";
+  hub.appendChild(astLabel);
 
-  for (let s = 0; s < staffYs.length; s++) {
-    const baseY = staffYs[s] ?? 24;
-    const offsets = noteOffsets[s] ?? [];
-    const fillColor = voiceColors[s] ?? "var(--v-soprano)";
-    for (let l = 0; l < 5; l++) {
-      const line = document.createElementNS(SVG_NS, "line");
-      line.setAttribute("x1", "20");
-      line.setAttribute("y1", String(baseY + l * 6));
-      line.setAttribute("x2", "400");
-      line.setAttribute("y2", String(baseY + l * 6));
-      line.setAttribute("stroke", "#94A3B8");
-      line.setAttribute("stroke-width", "1");
-      svg.appendChild(line);
-    }
+  return hub;
+}
 
-    const barMid = document.createElementNS(SVG_NS, "line");
-    barMid.setAttribute("x1", "214");
-    barMid.setAttribute("y1", String(baseY));
-    barMid.setAttribute("x2", "214");
-    barMid.setAttribute("y2", String(baseY + 24));
-    barMid.setAttribute("stroke", "#64748B");
-    barMid.setAttribute("stroke-width", "1");
-    svg.appendChild(barMid);
+function buildConduitPair(
+  lane: VoiceFlowLane,
+  onSelectVoice: (role: HeroVoiceRole) => void,
+): [SVGPathElement, SVGPathElement] {
+  const d = `M 74 128 C 134 128, 148 ${lane.centerY}, 212 ${lane.centerY}`;
+  const conduit = svgEl("path", {
+    class: "jiwa-flow-conduit",
+    "data-voice": lane.role,
+    d,
+    "vector-effect": "non-scaling-stroke",
+    fill: "none",
+    stroke: lane.colorVar,
+  });
+  conduit.addEventListener("click", () => onSelectVoice(lane.role));
 
-    for (let n = 0; n < noteXs.length; n++) {
-      const head = document.createElementNS(SVG_NS, "ellipse");
-      head.setAttribute("cx", String(noteXs[n] ?? 64));
-      head.setAttribute("cy", String(baseY + (offsets[n] ?? 6)));
-      head.setAttribute("rx", "5.5");
-      head.setAttribute("ry", "4");
-      head.setAttribute("fill", fillColor);
-      svg.appendChild(head);
-    }
+  const pulse = svgEl("path", {
+    class: `jiwa-flow-pulse jiwa-flow-pulse--${lane.role}`,
+    "data-voice": lane.role,
+    d,
+    pathLength: "100",
+    "vector-effect": "non-scaling-stroke",
+    fill: "none",
+    stroke: lane.colorVar,
+  });
+  pulse.style.setProperty("--pulse-delay", lane.pulseDelay);
+  return [conduit, pulse];
+}
+
+function buildVoiceStaff(
+  lane: VoiceFlowLane,
+  onSelectVoice: (role: HeroVoiceRole) => void,
+): SVGGElement {
+  const group = svgEl("g", {
+    class: "jiwa-flow-staff",
+    "data-voice": lane.role,
+    role: "button",
+    tabindex: "0",
+    "aria-label": `Spotlight ${lane.label} voice`,
+    "aria-pressed": "false",
+  });
+
+  group.appendChild(svgEl("rect", {
+    class: "jiwa-flow-staff-hit",
+    x: "208",
+    y: String(lane.topY - 8),
+    width: "376",
+    height: "44",
+    fill: "transparent",
+  }));
+
+  const monogram = svgEl("text", {
+    class: "jiwa-flow-voice-tag",
+    x: "217",
+    y: String(lane.centerY + 3.5),
+    "text-anchor": "end",
+    fill: lane.colorVar,
+  });
+  monogram.textContent = lane.short;
+  group.appendChild(monogram);
+
+  for (let i = 0; i < 5; i++) {
+    const y = String(lane.topY + i * STAFF_LINE_SPACING);
+    group.appendChild(svgEl("line", {
+      class: "jiwa-flow-staff-line",
+      x1: "226",
+      y1: y,
+      x2: "574",
+      y2: y,
+      "vector-effect": "non-scaling-stroke",
+    }));
   }
 
-  return svg;
+  for (const bx of BARLINE_XS) {
+    group.appendChild(svgEl("line", {
+      class: "jiwa-flow-barline",
+      x1: String(bx),
+      y1: String(lane.topY),
+      x2: String(bx),
+      y2: String(lane.topY + 4 * STAFF_LINE_SPACING),
+      "vector-effect": "non-scaling-stroke",
+    }));
+  }
+
+  NOTE_XS.forEach((nx, idx) => {
+    const ny = lane.topY + (lane.noteOffsets[idx] ?? 10);
+    const ripple = svgEl("circle", {
+      class: "jiwa-flow-ripple",
+      cx: String(nx),
+      cy: String(ny),
+      r: "5.5",
+      stroke: lane.colorVar,
+    });
+    ripple.style.setProperty("--beat-delay", `${(idx * 0.5).toFixed(2)}s`);
+    group.appendChild(ripple);
+    group.appendChild(svgEl("ellipse", {
+      class: "jiwa-flow-note",
+      cx: String(nx),
+      cy: String(ny),
+      rx: "4.6",
+      ry: "3.3",
+      fill: lane.colorVar,
+    }));
+  });
+
+  group.addEventListener("click", () => onSelectVoice(lane.role));
+  group.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      onSelectVoice(lane.role);
+    }
+  });
+  return group;
+}
+
+function buildVoiceFlowSvg(onSelectVoice: (role: HeroVoiceRole) => void): {
+  svg: SVGSVGElement;
+  staves: Map<HeroVoiceRole, SVGGElement>;
+} {
+  const svg = svgEl("svg", {
+    class: "jiwa-hero-preview-svg jiwa-hero-voice-flow",
+    "data-testid": "hero-voice-flow-svg",
+    "data-playing": "false",
+    viewBox: "0 0 600 264",
+    role: "img",
+    "aria-label": "Interactive 1-to-4 SATB harmonic voice-flow stage for Ode to Joy",
+  });
+
+  svg.appendChild(svgEl("rect", {
+    class: "jiwa-flow-playhead",
+    x: "242",
+    y: "16",
+    width: "16",
+    height: "224",
+    rx: "4",
+    "aria-hidden": "true",
+  }));
+
+  svg.appendChild(buildHubAndFeeder());
+
+  const staves = new Map<HeroVoiceRole, SVGGElement>();
+  for (const lane of VOICE_FLOW_LANES) {
+    const [conduit, pulse] = buildConduitPair(lane, onSelectVoice);
+    svg.append(conduit, pulse);
+    const staff = buildVoiceStaff(lane, onSelectVoice);
+    staves.set(lane.role, staff);
+    svg.appendChild(staff);
+  }
+
+  return { svg, staves };
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, testId?: string): HTMLElementTagNameMap[K] {
@@ -120,15 +309,17 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 }
 
 /**
- * Figma/MuseScore Studio Home landing screen featuring Beethoven's 16-bar Ode to Joy
- * hero audition card and 3 grouped start cards (Templates, Import, AI & MCP).
- * Preserves .jiwa-empty-picker class and 1-arg constructor compatibility.
+ * Unboxed archival Studio Home landing screen featuring Beethoven's 16-bar Ode to Joy
+ * hero audition bar, interactive 1->4 SATB harmonic voice-flow SVG stage, and 3 grouped
+ * start cards (Templates, Import, AI & MCP). Preserves 1-arg constructor compatibility.
  */
 export class EmptyPresetView {
   public readonly root: HTMLElement;
   private readonly playBtn: HTMLButtonElement;
+  private readonly flowSvg: SVGSVGElement;
   private readonly waveBars: HTMLSpanElement[] = [];
   private readonly voiceButtons = new Map<HeroVoiceRole, HTMLButtonElement>();
+  private readonly voiceStaves: Map<HeroVoiceRole, SVGGElement>;
   private readonly audition?: HeroAuditionCallbacks;
 
   public constructor(dispatch: (action: EditorAction) => void, audition?: HeroAuditionCallbacks) {
@@ -138,9 +329,6 @@ export class EmptyPresetView {
 
     const hero = el("section", "jiwa-hero");
     const left = el("div", "jiwa-hero-left");
-
-    const eyebrow = el("span", "jiwa-hero-eyebrow");
-    eyebrow.textContent = "Offline Choral Studio";
 
     const title = el("h1", "jiwa-hero-title");
     title.textContent = "Ode to Joy";
@@ -158,7 +346,7 @@ export class EmptyPresetView {
 
     const waveform = el("div", "jiwa-hero-waveform", "hero-waveform");
     waveform.setAttribute("aria-hidden", "true");
-    const waveColors = ["var(--v-soprano)", "var(--v-alto)", "var(--v-tenor)", "var(--v-bass)"];
+    const waveColors = VOICE_FLOW_LANES.map((lane) => lane.colorVar);
     for (let i = 0; i < 12; i++) {
       const bar = el("span", "jiwa-hero-wave-bar");
       bar.style.background = waveColors[i % waveColors.length] ?? "var(--v-soprano)";
@@ -168,7 +356,7 @@ export class EmptyPresetView {
     }
 
     const voiceRow = el("div", "jiwa-hero-voice-row");
-    for (const v of VOICE_META) {
+    for (const v of VOICE_FLOW_LANES) {
       const vb = el("button", "jiwa-btn jiwa-hero-voice-btn", `hero-audition-${v.role}`);
       vb.type = "button";
       vb.setAttribute("aria-label", `Spotlight ${v.label}`);
@@ -188,7 +376,7 @@ export class EmptyPresetView {
     openDemoBtn.addEventListener("click", () => dispatch({ type: "LoadDemoRequested" }));
     ctaRow.appendChild(openDemoBtn);
 
-    left.append(eyebrow, title, subtitle, auditionCard, ctaRow);
+    left.append(title, subtitle, auditionCard, ctaRow);
 
     const previewCard = el("div", "jiwa-hero-preview-card", "hero-preview-card");
     const previewHeader = el("div", "jiwa-hero-preview-header");
@@ -198,8 +386,12 @@ export class EmptyPresetView {
     previewMeta.textContent = "16 bars · SATB · D Major";
     previewHeader.append(previewTitle, previewMeta);
 
+    const { svg, staves } = buildVoiceFlowSvg((role) => this.audition?.toggleVoice(role));
+    this.flowSvg = svg;
+    this.voiceStaves = staves;
+
     const legend = el("div", "jiwa-hero-legend");
-    for (const v of VOICE_META) {
+    for (const v of VOICE_FLOW_LANES) {
       const item = el("span", "jiwa-hero-legend-item");
       const swatch = el("span", "jiwa-hero-legend-swatch");
       swatch.style.background = v.colorVar;
@@ -208,7 +400,7 @@ export class EmptyPresetView {
       item.append(swatch, text);
       legend.appendChild(item);
     }
-    previewCard.append(previewHeader, buildPreviewSvg(), legend);
+    previewCard.append(previewHeader, this.flowSvg, legend);
     hero.append(left, previewCard);
 
     const grid = el("div", "jiwa-studio-home-grid");
@@ -256,7 +448,7 @@ export class EmptyPresetView {
     connectAgentBtn.type = "button";
     connectAgentBtn.textContent = "Connect Agent (MCP)";
     connectAgentBtn.addEventListener("click", () => dispatch({ type: "OpenAgentBridge", initialTab: "mcp" }));
-    agentActions.append(connectAgentBtn);
+    agentActions.appendChild(connectAgentBtn);
     agentCard.append(agentHeading, agentDesc, agentActions);
 
     grid.append(templatesCard, importCard, agentCard);
@@ -279,11 +471,19 @@ export class EmptyPresetView {
     const active = state.playing;
     this.playBtn.setAttribute("aria-pressed", String(active));
     this.playBtn.textContent = state.loading ? "Loading…" : active ? "■ Stop" : "▶ Audition";
+    this.flowSvg.setAttribute("data-playing", String(active));
+    if (state.spotlight) {
+      this.flowSvg.setAttribute("data-spotlight", state.spotlight);
+    } else {
+      this.flowSvg.removeAttribute("data-spotlight");
+    }
     for (const bar of this.waveBars) {
       bar.classList.toggle("is-playing", active);
     }
     for (const [role, btn] of this.voiceButtons.entries()) {
-      btn.setAttribute("aria-pressed", String(state.spotlight === role));
+      const pressed = String(state.spotlight === role);
+      btn.setAttribute("aria-pressed", pressed);
+      this.voiceStaves.get(role)?.setAttribute("aria-pressed", pressed);
     }
   }
 }
