@@ -1,15 +1,14 @@
 import "./styles/editor.css";
 import type { EngraverLayoutMode, EnsemblePreset } from "./contracts";
-import { WasmMcpClient, WasmScoreCoreClient } from "./core-client";
-import { BrowserAgentBridgeAdapter } from "./editor/adapters/browserAgentBridgeAdapter";
+import { WasmScoreCoreClient } from "./core-client/wasmClient";
 import { BrowserBarReviewStore } from "./editor/adapters/browserBarReviewStore";
 import { BrowserFileAdapter } from "./editor/adapters/browserFileAdapter";
-import { ByokComposeAdapter } from "./editor/adapters/byokComposeAdapter";
 import { EditorShell, type EditorConfig } from "./editor/adapters/editorShell";
+import { LazyAgentBridgeAdapter } from "./editor/adapters/lazyAgentBridgeAdapter";
 import { StudioMoodAdapter } from "./editor/adapters/studioMoodAdapter";
 import { TimbreStorageAdapter } from "./editor/adapters/timbreStorageAdapter";
 import { createVerovioEngraver } from "./engraver";
-import { createWebAudioPlaybackRuntime } from "./playback";
+import { createLiveWebAudioPlaybackRuntime } from "./playback/liveRuntime";
 
 interface AppBootstrapConfig extends EditorConfig {
   readonly forceSynth: boolean;
@@ -48,9 +47,12 @@ async function bootstrap(): Promise<void> {
 
   const config = parseConfig();
   const core = new WasmScoreCoreClient();
-  const mcp = new WasmMcpClient();
-  const byok = new ByokComposeAdapter();
-  const agentBridge = new BrowserAgentBridgeAdapter(mcp, byok);
+  const agentBridge = new LazyAgentBridgeAdapter({
+    loadMcpBridge: async () => {
+      const { WasmMcpClient } = await import("./core-client/wasmMcpClient");
+      return new WasmMcpClient();
+    },
+  });
   const barReview = new BrowserBarReviewStore();
   Object.defineProperty(window, "__jiwaExtensions", {
     value: Object.freeze({ barReview: barReview.createFrozenExtensionSurface() }),
@@ -58,7 +60,7 @@ async function bootstrap(): Promise<void> {
     enumerable: true,
   });
   const engraver = createVerovioEngraver();
-  const { player: playback, stemExporter } = createWebAudioPlaybackRuntime({
+  const { player: playback, loadStemExporter } = createLiveWebAudioPlaybackRuntime({
     forceSynth: config.forceSynth,
   });
 
@@ -78,7 +80,7 @@ async function bootstrap(): Promise<void> {
     pbQuality: playback,
     pbDispose: playback,
     files: new BrowserFileAdapter(),
-    stemExporter,
+    loadStemExporter,
     timbreStorage: new TimbreStorageAdapter(),
     agentBridge,
     barReview,

@@ -36,31 +36,25 @@ import type {
   UiInteractionPort,
 } from "../domain/ports";
 import { RequiresDirtyDiscardConfirmSpec } from "../domain/specifications";
-import { AgentBridgeModalView } from "./agentBridgeModalView";
-import { ArrangeLeftDockView } from "./arrangeLeftDockView";
-import { ArrangeRightInspectorView } from "./arrangeRightInspectorView";
 import { BarReviewOverlayView } from "./barReviewOverlayView";
-import { ChoralLinterRailView } from "./choralLinterRailView";
 import { ChromeHeaderView } from "./chromeHeaderView";
-import { CommandPaletteView } from "./commandPaletteView";
 import { createDemoLoader, type DemoLoaderPort } from "./demoLoader";
-import { CursorMicroHudView } from "./cursorMicroHudView";
 import { DomFocusAdapter, NativeControlKeyGuard } from "./domFocusAdapter";
-import { EmptyPresetView, HeroAuditionCadence, type HeroAuditionCallbacks, type HeroVoiceRole } from "./emptyPresetView";
-import { GhostDiffBarView } from "./ghostDiffBarView";
 import { ImportErrorBannerView } from "./importErrorBannerView";
 import { ImportWarningBannerView } from "./importWarningBannerView";
-import { MiniDslStripView } from "./miniDslStripView";
-import { RehearseDockView } from "./rehearseDockView";
+import { isWarmableAgentBridge } from "./lazyAgentBridgeAdapter";
 import {
-  ShareSheetView,
-  StemExportTarget,
+  createLazyPanelAnchors,
+  LazyStudioPanels,
+  type EditorPlaybackQualityPort,
+  type LazyPanelLoaderMap,
+  type LazyPanelSlotName,
   type ShareSheetStemExportSlot,
-} from "./shareSheetView";
+  type StemExportTargetLike,
+} from "./lazyStudioPanels";
+import { RehearseDockView } from "./rehearseDockView";
 import { SheetViewport } from "./sheetViewport";
-import { ShortcutModalView } from "./shortcutModalView";
 import { StudioMoodAdapter, type StudioMoodController } from "./studioMoodAdapter";
-import { type EditorPlaybackQualityPort, TimbrePanelView } from "./timbrePanelView";
 import { buildRehearsalShareUrl } from "../domain/rehearsalState";
 
 export interface EditorConfig {
@@ -99,11 +93,14 @@ export interface EditorShellDeps {
   readonly pbDispose?: { dispose(): void };
   readonly files: BrowserFilePort;
   readonly stemExporter?: StemExportPort;
+  readonly loadStemExporter?: () => Promise<StemExportPort>;
   readonly timbreStorage?: TimbreStoragePort;
   readonly agentBridge?: AgentBridgePort;
   readonly barReview?: BarReviewOverlayPort;
   readonly studioMood?: StudioMoodController;
   readonly demoLoader?: DemoLoaderPort;
+  readonly panelLoaders?: Partial<LazyPanelLoaderMap>;
+  readonly onPanelLoadError?: (slot: LazyPanelSlotName, error: unknown) => void;
   readonly ui?: UiInteractionPort;
   readonly config?: EditorConfig;
 }
@@ -251,22 +248,10 @@ export class EditorShell {
   private header!: ChromeHeaderView;
   private banner!: ImportErrorBannerView;
   private warningBanner!: ImportWarningBannerView;
-  private tokenView!: import("./onCanvasTokenView").OnCanvasTokenView;
-  private emptyView!: EmptyPresetView;
   private viewport!: SheetViewport;
-  private leftDock!: ArrangeLeftDockView;
-  private rightInspector!: ArrangeRightInspectorView;
-  private linterRail!: ChoralLinterRailView;
-  private microHud!: CursorMicroHudView;
-  private dslStrip!: MiniDslStripView;
   private rehearseDock!: RehearseDockView;
-  private timbrePanel!: TimbrePanelView;
-  private shareSheet!: ShareSheetView;
-  private palette!: CommandPaletteView;
-  private shortcutModal!: ShortcutModalView;
-  private agentModal!: AgentBridgeModalView;
-  private ghostDiffBar!: GhostDiffBarView;
   private barReviewView!: BarReviewOverlayView;
+  private lazyPanels!: LazyStudioPanels;
   private ui!: UiInteractionPort;
 
   private readonly audition = new GhostAuditionCoordinator();
@@ -277,18 +262,19 @@ export class EditorShell {
   private rendered: RenderedScore | null = null;
   private cachedPlan: PlaybackPlan | null = null;
   private planLoadedInPlayback = false;
+  private resolvedStemExporter: StemExportPort | null;
   private stemBusyTarget: string | null = null;
   private stemStatusText = "";
   private renderRafId: number | null = null;
   private pendingRenderLayout: EngraverLayoutMode | null = null;
   private overflowTimer: ReturnType<typeof setTimeout> | null = null;
-  private heroAuditionTimers: ReturnType<typeof setTimeout>[] = [];
   private readonly studioMood: StudioMoodController;
   private unsubs: (() => void)[] = [];
   private disposed = false;
 
   public constructor(deps: EditorShellDeps) {
     this.deps = deps;
+    this.resolvedStemExporter = deps.stemExporter ?? null;
     this.config = deps.config ?? {};
     this.demoLoader = deps.demoLoader ?? createDemoLoader();
     this.studioMood = deps.studioMood ?? new StudioMoodAdapter();
@@ -304,6 +290,10 @@ export class EditorShell {
 
   public getMetrics(): Readonly<EditorMetrics> {
     return Object.freeze({ ...this.metrics });
+  }
+
+  public whenPanelsSettled(): Promise<void> {
+    return this.lazyPanels ? this.lazyPanels.whenSettled() : Promise.resolve();
   }
 
   public async mount(container: HTMLElement): Promise<void> {
@@ -323,8 +313,6 @@ export class EditorShell {
     });
     this.ui = this.deps.ui ?? new DomFocusAdapter(this.viewport.root);
 
-    const { OnCanvasTokenView } = await import("./onCanvasTokenView");
-    if (this.disposed) return;
     this.header = new ChromeHeaderView({
       dispatch,
       focusCanvas: () => this.ui.focusCanvas(),
@@ -333,78 +321,55 @@ export class EditorShell {
     });
     this.banner = new ImportErrorBannerView(dispatch);
     this.warningBanner = new ImportWarningBannerView(dispatch);
-    this.tokenView = new OnCanvasTokenView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
-    this.emptyView = new EmptyPresetView(dispatch, this.createHeroAuditionController());
-    this.leftDock = new ArrangeLeftDockView({ dispatch, focusCanvas: () => this.ui.focusCanvas() });
-    this.linterRail = new ChoralLinterRailView({ dispatch });
-    this.microHud = new CursorMicroHudView();
-    this.dslStrip = new MiniDslStripView({ dispatch });
     this.rehearseDock = new RehearseDockView({
       dispatch,
       onUnlockAudio: () => this.deps.pbCtrl.unlock(),
     });
-    const pbQuality = this.deps.pbQuality;
-    this.timbrePanel = new TimbrePanelView(
-      pbQuality
-        ? {
-            dispatch,
-            getQualityMode: () => pbQuality.getQualityMode(),
-            onSelectQualityMode: (mode) => pbQuality.setQualityMode(mode),
-          }
-        : { dispatch },
-    );
-    if (pbQuality) {
-      this.timbrePanel.syncQualityMode(pbQuality.getQualityMode());
-      this.unsubs.push(pbQuality.onQualityModeChange((mode) => this.timbrePanel.syncQualityMode(mode)));
-    }
-    this.shareSheet = new ShareSheetView({
-      dispatch,
-      getStemExportSlot: () => this.resolveStemExportSlot(),
-    });
-    this.palette = new CommandPaletteView(dispatch);
-    this.shortcutModal = new ShortcutModalView(dispatch);
-    this.agentModal = new AgentBridgeModalView({
-      dispatch,
-      onByokSend: (config) => dispatch({ type: "RequestByokCompose", config }),
-      onCopyError: (copyableText) => this.copyTextSafely(copyableText, "Validation error copied."),
-      onCopyText: (text, label) => this.copyTextSafely(text, `${label} copied.`),
-    });
-    this.ghostDiffBar = new GhostDiffBarView({ dispatch });
 
+    const anchors = createLazyPanelAnchors();
     const app = document.createElement("div");
     app.className = "jiwa-app";
-    this.rightInspector = new ArrangeRightInspectorView({
-      dispatch,
-      focusCanvas: () => this.ui.focusCanvas(),
-      linterRail: this.linterRail,
-      timbrePanel: this.timbrePanel,
-      floatingHost: app,
-    });
 
     const workspace = document.createElement("div");
     workspace.className = "jiwa-workspace";
-    workspace.append(this.tokenView.root, this.emptyView.root, this.viewport.root);
+    workspace.append(anchors.tokenView, anchors.emptyPreset, this.viewport.root);
 
     const main = document.createElement("main");
     main.className = "jiwa-main";
-    main.append(this.leftDock.root, workspace, this.rightInspector.root);
+    main.append(anchors.leftDock, workspace, anchors.rightInspector);
 
     app.append(
       this.header.root,
       this.banner.root,
       this.warningBanner.root,
       main,
-      this.microHud.root,
-      this.dslStrip.root,
+      anchors.microHud,
+      anchors.dslStrip,
       this.rehearseDock.root,
-      this.timbrePanel.root,
-      this.shareSheet.root,
-      this.palette.root,
-      this.shortcutModal.root,
-      this.ghostDiffBar.root,
+      anchors.timbrePanel,
+      anchors.shareSheet,
+      anchors.commandPalette,
+      anchors.shortcutModal,
+      anchors.ghostDiffBar,
       this.barReviewView.popoverRoot,
-      this.agentModal.root,
+      anchors.agentModal,
     );
+
+    this.lazyPanels = new LazyStudioPanels({
+      dispatch,
+      focusCanvas: () => this.ui.focusCanvas(),
+      getLatestSnapshot: () => this.session.snapshot(),
+      getStemExportSlot: () => this.resolveStemExportSlot(),
+      copyTextSafely: (text, msg) => this.copyTextSafely(text, msg),
+      floatingHost: app,
+      anchors,
+      pbCtrl: this.deps.pbCtrl,
+      pbAudition: this.deps.pbAudition,
+      pbQuality: this.deps.pbQuality,
+      loaders: this.deps.panelLoaders,
+      onLoadError: this.deps.onPanelLoadError,
+    });
+
     container.replaceChildren(app);
     this.renderViews(this.session.snapshot());
 
@@ -481,6 +446,8 @@ export class EditorShell {
         this.dispatch({ type: "SetBarReviews", items: initialReviews });
       }
     }
+    if (this.disposed) return;
+    await this.whenPanelsSettled();
   }
 
   public dispatch(action: EditorAction): void {
@@ -534,7 +501,10 @@ export class EditorShell {
     this.disposed = true;
     this.loadEpoch.markDisposed();
     this.teardownGhostDiffAudio();
-    this.clearHeroAuditionTimers();
+    this.lazyPanels?.dispose();
+    if (isWarmableAgentBridge(this.deps.agentBridge)) {
+      this.deps.agentBridge.dispose?.();
+    }
     if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(this.renderRafId);
     }
@@ -546,39 +516,6 @@ export class EditorShell {
     this.deps.pbDispose?.dispose();
     this.deps.coreLife.dispose();
     this.deps.engraver.dispose();
-  }
-
-  private createHeroAuditionController(): HeroAuditionCallbacks {
-    return {
-      playProgression: (onEnded) => {
-        this.clearHeroAuditionTimers();
-        this.deps.pbCtrl.unlock();
-        for (const step of HeroAuditionCadence.steps()) {
-          const timer = setTimeout(() => {
-            if (this.disposed) return;
-            this.deps.pbAudition.auditionChord(step.pitches, "soprano");
-          }, step.delayMs);
-          this.heroAuditionTimers.push(timer);
-        }
-        const endTimer = setTimeout(() => {
-          this.clearHeroAuditionTimers();
-          if (!this.disposed) onEnded();
-        }, HeroAuditionCadence.totalDurationMs());
-        this.heroAuditionTimers.push(endTimer);
-      },
-      stop: () => this.clearHeroAuditionTimers(),
-      playVoice: (role: HeroVoiceRole) => {
-        this.deps.pbCtrl.unlock();
-        this.deps.pbAudition.auditionChord(HeroAuditionCadence.voicePreview(role), role);
-      },
-    };
-  }
-
-  private clearHeroAuditionTimers(): void {
-    for (const timer of this.heroAuditionTimers) {
-      clearTimeout(timer);
-    }
-    this.heroAuditionTimers = [];
   }
 
   private recordCoreCall(): void {
@@ -862,9 +799,9 @@ export class EditorShell {
           this.ui.focusCanvas();
           break;
         case "FocusScopeElement":
-          if (eff.scope === "MiniDslStrip") this.dslStrip.focus(eff.stripMode ?? "note");
-          else if (eff.scope === "CommandPalette") this.palette.focus();
-          else if (eff.scope === "AgentModal") this.agentModal.focus();
+          if (eff.scope === "MiniDslStrip" || eff.scope === "CommandPalette" || eff.scope === "AgentModal") {
+            this.lazyPanels.requestFocus(eff.scope, eff.stripMode ?? "note");
+          }
           break;
         case "CopyAgentPrompt":
           this.copyTextSafely(eff.packet.text, "Prompt copied.");
@@ -877,14 +814,11 @@ export class EditorShell {
             });
             break;
           }
-          const res = this.deps.agentBridge.validateReply({
-            currentScore: eff.currentScore,
-            proposal: eff.proposal,
-            activeRulePack: eff.activeRulePack,
-            customRulePackJson: eff.customRulePackJson,
-          });
-          if (res.ok) this.dispatch({ type: "AgentValidationSucceeded", result: res });
-          else this.dispatch({ type: "AgentValidationFailed", error: res.error });
+          if (isWarmableAgentBridge(this.deps.agentBridge) && !this.deps.agentBridge.isLoaded()) {
+            void this.validateAgentReplyWhenReady(eff);
+            break;
+          }
+          this.runSyncAgentValidation(eff);
           break;
         }
         case "ComposeWithByok":
@@ -1110,8 +1044,34 @@ export class EditorShell {
     return this.cachedPlan;
   }
 
+  private runSyncAgentValidation(eff: Extract<EditorEffect, { type: "ValidateAgentReply" }>): void {
+    if (!this.deps.agentBridge) return;
+    const res = this.deps.agentBridge.validateReply({
+      currentScore: eff.currentScore,
+      proposal: eff.proposal,
+      activeRulePack: eff.activeRulePack,
+      customRulePackJson: eff.customRulePackJson,
+    });
+    if (res.ok) this.dispatch({ type: "AgentValidationSucceeded", result: res });
+    else this.dispatch({ type: "AgentValidationFailed", error: res.error });
+  }
+
+  private async validateAgentReplyWhenReady(
+    eff: Extract<EditorEffect, { type: "ValidateAgentReply" }>,
+  ): Promise<void> {
+    const bridge = this.deps.agentBridge;
+    if (!isWarmableAgentBridge(bridge)) return;
+    try {
+      await bridge.ensureLoaded();
+    } catch {
+      // ensureLoaded records lastLoadError; delegate below surfaces typed ErrBridgeLoadFailed.
+    }
+    if (this.disposed || this.session.snapshot().score !== eff.currentScore) return;
+    this.runSyncAgentValidation(eff);
+  }
+
   private resolveStemExportSlot(): ShareSheetStemExportSlot | null {
-    if (!this.deps.stemExporter) return null;
+    if (!this.resolvedStemExporter && !this.deps.loadStemExporter) return null;
     return {
       enabled: true,
       busyTarget: this.stemBusyTarget,
@@ -1122,22 +1082,31 @@ export class EditorShell {
   }
 
   private handleStemExport(partId: string | null, slug: string | null): void {
-    if (this.disposed || !this.deps.stemExporter || this.stemBusyTarget !== null) return;
+    if (this.disposed || (!this.resolvedStemExporter && !this.deps.loadStemExporter) || this.stemBusyTarget !== null) {
+      return;
+    }
     const snap = this.session.snapshot();
     if (!snap.score) return;
 
-    const target = partId === null
-      ? StemExportTarget.full(snap.score.metadata.title)
-      : StemExportTarget.part(snap.score.metadata.title, partId, slug ?? partId);
+    const target = this.lazyPanels.createStemExportTarget(snap.score.metadata.title, partId, slug);
+    if (!target) return;
 
     this.stemBusyTarget = target.busyKey();
     this.stemStatusText = `Rendering ${target.filename()}...`;
-    this.shareSheet.render(snap);
+    this.lazyPanels.renderShareSheetIfLoaded(snap);
 
+    if (this.resolvedStemExporter !== null) {
+      this.executeStemExport(this.resolvedStemExporter, target, snap);
+      return;
+    }
+    void this.runAsyncStemExport(target, snap);
+  }
+
+  private executeStemExport(exporter: StemExportPort, target: StemExportTargetLike, snap: EditorSnapshot): void {
     try {
       const plan = this.ensureCachedPlan();
       const req = target.toExportRequest(plan, snap.rehearsal);
-      const res = this.deps.stemExporter.renderStem(req);
+      const res = exporter.renderStem(req);
       this.deps.files.downloadTextFile(target.filename(), res.wavBytes, "audio/wav");
       this.stemStatusText = target.downloadedStatus();
     } catch (err: unknown) {
@@ -1146,7 +1115,31 @@ export class EditorShell {
         : "Export failed.";
     } finally {
       this.stemBusyTarget = null;
-      this.shareSheet.render(this.session.snapshot());
+      this.lazyPanels.renderShareSheetIfLoaded(this.session.snapshot());
+    }
+  }
+
+  private async runAsyncStemExport(target: StemExportTargetLike, snap: EditorSnapshot): Promise<void> {
+    try {
+      const exporter = await this.deps.loadStemExporter!();
+      if (this.disposed) return;
+      this.resolvedStemExporter = exporter;
+      const plan = this.ensureCachedPlan();
+      const req = target.toExportRequest(plan, snap.rehearsal);
+      const res = exporter.renderStem(req);
+      if (this.disposed) return;
+      this.deps.files.downloadTextFile(target.filename(), res.wavBytes, "audio/wav");
+      this.stemStatusText = target.downloadedStatus();
+    } catch (err: unknown) {
+      if (this.disposed) return;
+      this.stemStatusText = err instanceof Error && err.message
+        ? `Export failed: ${err.message}`
+        : "Export failed.";
+    } finally {
+      if (!this.disposed) {
+        this.stemBusyTarget = null;
+        this.lazyPanels.renderShareSheetIfLoaded(this.session.snapshot());
+      }
     }
   }
 
@@ -1227,19 +1220,12 @@ export class EditorShell {
     this.header.render(snap);
     this.banner.render(snap);
     this.warningBanner.render(snap);
-    this.tokenView.render(snap);
     this.viewport.renderScoreHeader(snap);
     this.viewport.renderBarReviews(snap);
-    this.emptyView.render(snap);
-    this.leftDock.render(snap);
-    this.rightInspector.render(snap);
-    this.microHud.render(snap);
-    this.dslStrip.render(snap);
     this.rehearseDock.render(snap);
-    this.shareSheet.render(snap);
-    this.palette.render(snap);
-    this.shortcutModal.render(snap);
-    this.ghostDiffBar.render(snap);
-    this.agentModal.render(snap);
+    if (snap.agentModalOpen && isWarmableAgentBridge(this.deps.agentBridge) && !this.deps.agentBridge.isLoaded()) {
+      void this.deps.agentBridge.ensureLoaded().catch(() => undefined);
+    }
+    this.lazyPanels.render(snap);
   }
 }

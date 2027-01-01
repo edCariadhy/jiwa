@@ -11,6 +11,30 @@ function fileContentHash(relPath: string): string {
   return createHash("sha256").update(readFileSync(abs)).digest("hex").slice(0, 12);
 }
 
+const SHARE_STEM_RE = /\/src\/playback\/core\/(stemExporter|naturalStemRenderer)(\.|$)|\/src\/editor\/adapters\/shareSheetView(\.|$)/;
+const AGENT_RE = /\/src\/core-client\/(wasmMcpClient|mcpTypes)(\.|$)|\/src\/editor\/adapters\/(agentBridgeModalView|browserAgentBridgeAdapter|byokComposeAdapter)(\.|$)/;
+const ARRANGE_RE = /\/src\/editor\/adapters\/(arrangeLeftDockView|arrangeNotationPaletteView|arrangeRightInspectorView|choralLinterRailView|ghostDiffBarView|miniDslStripView|cursorMicroHudView|onCanvasTokenView)(\.|$)/;
+const TIMBRE_RE = /\/src\/editor\/adapters\/timbrePanelView(\.|$)/;
+const MODALS_RE = /\/src\/editor\/adapters\/(commandPaletteView|shortcutModalView|emptyPresetView)(\.|$)/;
+
+/**
+ * Pure priority classifier partitioning web/src into an acyclic 10-chunk DAG.
+ * Never returns "index" so Rollup emits the entry chunk natively.
+ */
+function classifyManualChunk(rawId: string): string | undefined {
+  const id = rawId.replace(/\\/g, "/");
+  if (id.includes("/src/contracts/")) return "contracts";
+  if (SHARE_STEM_RE.test(id)) return "share-stem";
+  if (AGENT_RE.test(id)) return "agent";
+  if (ARRANGE_RE.test(id)) return "arrange";
+  if (TIMBRE_RE.test(id)) return "timbre";
+  if (MODALS_RE.test(id)) return "modals";
+  if (id.includes("/src/engraver/")) return "engraver";
+  if (id.includes("/src/playback/")) return "playback";
+  if (id.includes("/src/editor/domain/")) return "editor-domain";
+  return undefined;
+}
+
 export default defineConfig({
   base: "./",
   define: {
@@ -25,7 +49,7 @@ export default defineConfig({
     target: "es2022",
     rollupOptions: {
       output: {
-        manualChunks: undefined
+        manualChunks: classifyManualChunk
       }
     }
   },

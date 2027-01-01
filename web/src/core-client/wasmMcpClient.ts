@@ -15,7 +15,12 @@ import {
   type WasmMcpClientOptions,
 } from "./mcpTypes";
 
-const UTF8_ENCODER = new TextEncoder();
+let cachedUtf8Encoder: TextEncoder | null = null;
+
+function getUtf8Encoder(): TextEncoder {
+  cachedUtf8Encoder ??= new TextEncoder();
+  return cachedUtf8Encoder;
+}
 
 interface RawJiwaMcpGlobal {
   handleMcpRequest(rawJson: string): string;
@@ -125,7 +130,7 @@ export class McpPayloadPolicy {
   }
 
   public measureUtf8Bytes(raw: string): number {
-    return UTF8_ENCODER.encode(raw).byteLength;
+    return getUtf8Encoder().encode(raw).byteLength;
   }
 
   public validateFrame(raw: string): McpProtocolError | null {

@@ -324,13 +324,15 @@ describe("EditorShell Integration (EUI-8)", () => {
     await shell.mount(root);
     shell.flushPendingRender();
 
+    expect(root.querySelector('[data-testid="share-sheet"]')).toBeNull();
+    expect(root.querySelector('.jiwa-header [data-testid="share-sheet"]')).toBeNull();
+
+    // Open Share Sheet via header trigger — lazy loads into .jiwa-app with active audio slot
+    (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    await shell.whenPanelsSettled();
     const sheet = root.querySelector('[data-testid="share-sheet"]') as HTMLElement;
     expect(sheet).not.toBeNull();
     expect(sheet.parentElement?.className).toBe("jiwa-app");
-    expect(root.querySelector('.jiwa-header [data-testid="share-sheet"]')).toBeNull();
-
-    // Open Share Sheet via header trigger — active audio slot visible when stemExporter is injected
-    (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
     expect(sheet.hidden).toBe(false);
     const audioSlot = sheet.querySelector('[data-testid="share-audio-slot"]') as HTMLElement;
     expect(audioSlot.hidden).toBe(false);
@@ -384,6 +386,7 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(playback.loadPlanCount).toBe(0);
 
     (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    await shell.whenPanelsSettled();
     (root.querySelector('[data-testid="export-stem-full"]') as HTMLButtonElement).click();
 
     // Lazy compile ran once without triggering loadPlan/sample prefetch (FX-05a, M5.1)
@@ -444,6 +447,7 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(shell.snapshot().rehearsal.mixState.mutedPartIds).toContain("p_a");
 
     (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    await shell.whenPanelsSettled();
     const sheet = root.querySelector('[data-testid="share-sheet"]') as HTMLElement;
     const audioSlot = sheet.querySelector('[data-testid="share-audio-slot"]') as HTMLElement;
     const fullBtn = sheet.querySelector('[data-testid="export-stem-full"]') as HTMLButtonElement;
@@ -498,6 +502,7 @@ describe("EditorShell Integration (EUI-8)", () => {
     const bare = createShell({ initialPreset: "satb-choir", withStemExporter: false });
     await bare.shell.mount(bareRoot);
     (bareRoot.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    await bare.shell.whenPanelsSettled();
     const hiddenSlot = bareRoot.querySelector('[data-testid="share-audio-slot"]') as HTMLElement;
     expect(hiddenSlot.hidden).toBe(true);
     expect(hiddenSlot.querySelectorAll("button")).toHaveLength(0);
@@ -584,6 +589,7 @@ describe("EditorShell Integration (EUI-8)", () => {
     shell.flushPendingRender();
 
     (root.querySelector('[data-testid="agent-bridge-btn"]') as HTMLButtonElement).click();
+    await shell.whenPanelsSettled();
     expect(shell.snapshot().focusScope).toBe("AgentModal");
 
     const instructionInput = root.querySelector('[data-testid="agent-instruction-input"]') as HTMLInputElement;
@@ -632,6 +638,7 @@ describe("EditorShell Integration (EUI-8)", () => {
 
     // Open modal & submit valid Command[] proposal
     shell.dispatch({ type: "OpenAgentBridge" });
+    await shell.whenPanelsSettled();
     shell.dispatch({ type: "SubmitAgentReply", rawText: '[{"type":"SetTempo","bpm":112}]' });
     expect(shell.snapshot().ghostDiff).not.toBeNull();
     expect(agentBridge.validateCalls).toHaveLength(1);
@@ -804,16 +811,18 @@ describe("EditorShell Integration (EUI-8)", () => {
     const leftDock = root.querySelector('[data-testid="arrange-left-dock"]') as HTMLElement;
     const inspector = root.querySelector('[data-testid="arrange-right-inspector"]') as HTMLElement;
     const linterRail = root.querySelector(".jiwa-linter-rail") as HTMLElement;
-    const timbrePanel = root.querySelector('[data-testid="timbre-panel"]') as HTMLElement;
 
-    // Arrange default: left dock & inspector visible, Rules tab active, Timbre docked inside inspector
+    // Arrange default: left dock & inspector visible, Timbre remains deferred until opened
     expect(leftDock.hidden).toBe(false);
     expect(inspector.hidden).toBe(false);
-    expect(inspector.contains(timbrePanel)).toBe(true);
-    expect(timbrePanel.classList.contains("jiwa-timbre-panel--docked")).toBe(true);
+    expect(root.querySelector('[data-testid="timbre-panel"]')).toBeNull();
 
-    // Header timbre-trigger switches inspector to Sound & Timbre in-flow
+    // Header timbre-trigger lazy-loads Timbre and docks it inside Sound & Timbre in-flow
     (root.querySelector('[data-testid="timbre-trigger"]') as HTMLButtonElement).click();
+    await shell.whenPanelsSettled();
+    const timbrePanel = root.querySelector('[data-testid="timbre-panel"]') as HTMLElement;
+    expect(timbrePanel).not.toBeNull();
+    expect(inspector.contains(timbrePanel)).toBe(true);
     expect(inspector.querySelector('[data-testid="inspector-tab-sound"]')?.getAttribute("aria-selected")).toBe("true");
     expect(timbrePanel.hidden).toBe(false);
     expect(timbrePanel.classList.contains("jiwa-timbre-panel--docked")).toBe(true);
@@ -884,6 +893,10 @@ describe("EditorShell Integration (EUI-8)", () => {
     await shell.mount(root);
     shell.flushPendingRender();
 
+    expect(root.querySelector('[data-testid="playback-quality-select"]')).toBeNull();
+    shell.dispatch({ type: "ToggleTimbrePanel", open: true });
+    await shell.whenPanelsSettled();
+
     const select = root.querySelector('[data-testid="playback-quality-select"]') as HTMLSelectElement;
     expect(select).not.toBeNull();
     expect(select.value).toBe("studio-samples");
@@ -938,7 +951,7 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(shell.snapshot().score?.parts).toHaveLength(4);
     expect(shell.snapshot().substate).toBe("Navigate");
     expect(shell.snapshot().errorBanner).toBeNull();
-    expect((root.querySelector('[data-testid="hero-screen"]') as HTMLElement).hidden).toBe(true);
+    expect(root.querySelector('[data-testid="hero-screen"]')).toBeNull();
     expect(focusSpy).toHaveBeenCalled();
 
     shell.dispose();

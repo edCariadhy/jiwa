@@ -790,6 +790,7 @@ describe("TU4-04: EditorShell timbre hydration, persistence, audition & keyboard
 
     // Open drawer & save a new custom preset -> PersistCustomTimbres runs
     shell.dispatch({ type: "ToggleTimbrePanel", open: true });
+    await shell.whenPanelsSettled();
     core.score = {
       ...core.score,
       customTimbres: [{ id: "bright-soprano", name: "Bright Soprano", basePresetId: "choir-aah", shape: { brightnessPct: 88 } }],
