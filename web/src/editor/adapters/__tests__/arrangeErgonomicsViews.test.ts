@@ -280,6 +280,10 @@ describe("Wave 2 Arrange Studio Ergonomics Views", () => {
     for (const key of ["6", "5", "4", "3", "2", "1", "7", ".", "R", "Y", "Shift+Y", "/", "P", "Shift+N", "V", "Shift+V", "Q", "X", "I", "Shift+I", "[", "]", "Shift+P", "Shift+S", "U", "Shift+U", "Shift+T", "H", "Shift+R", "O", "Shift+O", "T", "S", "<", ">", "L", "`", "Cmd+B", "{", "}", ";", "Shift+L", "'"]) {
       expect(kbdTexts).toContain(key);
     }
+    expect(palette.root.querySelector(".jiwa-notation-grid--dynamics-6")).not.toBeNull();
+    expect(palette.root.querySelector(".jiwa-notation-grid--compact-4")).not.toBeNull();
+    expect(palette.root.querySelector(".jiwa-notation-grid--compact-3")).not.toBeNull();
+    expect(palette.root.querySelector('[data-tool-id="art-staccato"]')?.getAttribute("title")).toBe("Staccato (Shift+S)");
 
     const session = EditorSessionFactory.createBooting();
     session.applyAction({ type: "BootSucceeded", score: makeSatbScore(), history: HIST, diagnostics: [] });
