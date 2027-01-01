@@ -3,6 +3,26 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vitest/config";
 
+export const VEROVIO_VENDOR_FILES = [
+  "public/vendor/verovio/verovio-wasm.wasm",
+  "public/vendor/verovio/verovio-wasm.js",
+  "public/vendor/verovio/verovio-toolkit.mjs",
+] as const;
+
+export function filesContentHash(relPaths: readonly string[], rootDir: string = __dirname): string {
+  const hash = createHash("sha256");
+  for (const relPath of relPaths) {
+    const abs = resolve(rootDir, relPath);
+    if (!existsSync(abs)) {
+      return "dev";
+    }
+    hash.update(`${relPath}\0`);
+    hash.update(readFileSync(abs));
+    hash.update("\0");
+  }
+  return hash.digest("hex").slice(0, 12);
+}
+
 function fileContentHash(relPath: string): string {
   const abs = resolve(__dirname, relPath);
   if (!existsSync(abs)) {
@@ -41,6 +61,7 @@ export default defineConfig({
     __JIWA_WASM_HASH__: JSON.stringify(fileContentHash("public/jiwa-core.wasm")),
     __JIWA_WASM_EXEC_HASH__: JSON.stringify(fileContentHash("public/wasm_exec.js")),
     __JIWA_DEMO_HASH__: JSON.stringify(fileContentHash("public/demos/ode-to-joy.jiwa.json")),
+    __JIWA_VEROVIO_HASH__: JSON.stringify(filesContentHash(VEROVIO_VENDOR_FILES)),
   },
   build: {
     outDir: "dist",

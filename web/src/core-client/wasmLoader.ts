@@ -1,3 +1,4 @@
+import { CacheableResponsePolicy, fetchImmutableCachedAsset } from "./assetCache";
 import type { WasmCallArg, WasmCommandBridge, WasmMethod, WasmRuntimeConfig, WasmRuntimeLoader } from "./types";
 
 declare const __JIWA_WASM_HASH__: string | undefined;
@@ -82,16 +83,29 @@ class GlobalWasmCommandBridge implements WasmCommandBridge {
   }
 }
 
+export interface BrowserWasmLoaderConfig extends WasmRuntimeConfig {
+  readonly fetchImpl?: typeof fetch;
+  readonly cachesImpl?: CacheStorage | null;
+  readonly baseUrl?: string;
+}
+
 export class BrowserWasmLoader implements WasmRuntimeLoader {
   private readonly wasmUrl: string;
   private readonly wasmExecUrl: string;
+  private readonly fetchImpl?: typeof fetch;
+  private readonly cachesImpl?: CacheStorage | null;
+  private readonly baseUrl?: string;
+  private readonly responsePolicy = new CacheableResponsePolicy();
   private bridge: WasmCommandBridge | null = null;
   private activeGo: GoRuntimeTimers | null = null;
   private loadPromise: Promise<WasmCommandBridge> | null = null;
 
-  public constructor(config: WasmRuntimeConfig = {}) {
+  public constructor(config: BrowserWasmLoaderConfig = {}) {
     this.wasmUrl = config.wasmUrl ?? defaultWasmUrl();
     this.wasmExecUrl = config.wasmExecUrl ?? defaultWasmExecUrl();
+    this.fetchImpl = config.fetchImpl;
+    this.cachesImpl = config.cachesImpl;
+    this.baseUrl = config.baseUrl;
   }
 
   public async load(): Promise<WasmCommandBridge> {
@@ -126,23 +140,16 @@ export class BrowserWasmLoader implements WasmRuntimeLoader {
 
     const go = new GoCtor();
     this.activeGo = go;
-    const response = await fetch(this.wasmUrl);
+    const response = await fetchImmutableCachedAsset(this.wasmUrl, {
+      fetchImpl: this.fetchImpl,
+      cachesImpl: this.cachesImpl,
+      baseUrl: this.baseUrl,
+    });
     if (!response.ok) {
       throw new Error(`Failed to fetch ${this.wasmUrl}: HTTP ${response.status}`);
     }
 
-    let instantiated: WebAssembly.WebAssemblyInstantiatedSource;
-    if (typeof WebAssembly.instantiateStreaming === "function") {
-      try {
-        instantiated = await WebAssembly.instantiateStreaming(response.clone(), go.importObject);
-      } catch {
-        const bytes = await response.arrayBuffer();
-        instantiated = await WebAssembly.instantiate(bytes, go.importObject);
-      }
-    } else {
-      const bytes = await response.arrayBuffer();
-      instantiated = await WebAssembly.instantiate(bytes, go.importObject);
-    }
+    const instantiated = await this.instantiateWasm(response, go.importObject);
 
     void go.run(instantiated.instance).finally(() => {
       clearGoRuntimeTimeouts(go);
@@ -155,6 +162,24 @@ export class BrowserWasmLoader implements WasmRuntimeLoader {
     const bridge = new GlobalWasmCommandBridge();
     this.bridge = bridge;
     return bridge;
+  }
+
+  private async instantiateWasm(
+    response: Response,
+    importObject: WebAssembly.Imports,
+  ): Promise<WebAssembly.WebAssemblyInstantiatedSource> {
+    if (
+      typeof WebAssembly.instantiateStreaming === "function" &&
+      this.responsePolicy.supportsStreamingWasm(response)
+    ) {
+      try {
+        return await WebAssembly.instantiateStreaming(response.clone(), importObject);
+      } catch {
+        // Fall back to buffered instantiation below when streaming fails.
+      }
+    }
+    const bytes = await response.arrayBuffer();
+    return WebAssembly.instantiate(bytes, importObject);
   }
 
   private async ensureWasmExecLoaded(): Promise<void> {

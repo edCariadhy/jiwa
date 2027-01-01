@@ -9,6 +9,7 @@ import { StudioMoodAdapter } from "./editor/adapters/studioMoodAdapter";
 import { TimbreStorageAdapter } from "./editor/adapters/timbreStorageAdapter";
 import { createVerovioEngraver } from "./engraver";
 import { createLiveWebAudioPlaybackRuntime } from "./playback/liveRuntime";
+import { ServiceWorkerRegistrar, runProgressiveMount } from "./progressiveBoot";
 
 interface AppBootstrapConfig extends EditorConfig {
   readonly forceSynth: boolean;
@@ -88,7 +89,8 @@ async function bootstrap(): Promise<void> {
     config,
   });
 
-  await shell.mount(appRoot);
+  await runProgressiveMount(appRoot, (root) => shell.mount(root), document);
+  new ServiceWorkerRegistrar({ isDev: import.meta.env.DEV }).schedule();
 }
 
 void bootstrap();
