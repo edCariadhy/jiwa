@@ -759,4 +759,90 @@ describe("SvgDomGeometryExtractor (Page-CTM & Per-Staff Cached)", () => {
       (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
     }
   });
+
+  it("excludes child g.verse lyric boxes from note/chord event bboxes and queries live CTM for volta-start mNum", () => {
+    const svgMarkup = `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 300" width="800" height="300">
+        <g class="page-margin">
+          <g class="system">
+            <g class="ending systemMilestone"><g class="voltaBracket"></g></g>
+            <g id="m_volta" class="measure" data-n="11">
+              <g id="mnum_11" class="mNum"><text x="100" y="30">11</text></g>
+              <g class="staff" data-n="1">
+                <path d="M80 60 L400 60" />
+                <path d="M80 140 L400 140" />
+                <g class="layer" data-n="1">
+                  <g id="ev_sung" class="note">
+                    <g class="notehead nh_sung"></g>
+                    <g class="stem st_sung"></g>
+                    <g class="verse v1"><g class="syl"><text>De-</text></g></g>
+                    <g class="verse v2"><g class="syl"><text>serve</text></g></g>
+                  </g>
+                </g>
+              </g>
+              <g class="barLine"><path d="M398 60 L398 140" /></g>
+            </g>
+          </g>
+        </g>
+      </svg>
+    `;
+
+    const prevDOMPoint = (globalThis as { DOMPoint?: unknown }).DOMPoint;
+    (globalThis as { DOMPoint?: unknown }).DOMPoint = class {
+      constructor(public x: number, public y: number) {}
+      matrixTransform(m: FakeMatrix) {
+        return { x: m.a * this.x + m.c * this.y + m.e, y: m.b * this.x + m.d * this.y + m.f };
+      }
+    };
+
+    try {
+      const extractor = new SvgDomGeometryExtractor();
+      const rootCtm = makeMatrix(1, 1, 0, 0);
+      const marginCtm = makeMatrix(1, 1, 0, 0);
+      const shiftedMNumCtm = makeMatrix(1, 1, 0, -24);
+      const origSvgProto = SVGElement.prototype as unknown as Record<string, unknown>;
+      const prevGetBBox = origSvgProto.getBBox;
+      const prevGetScreenCTM = origSvgProto.getScreenCTM;
+
+      origSvgProto.getScreenCTM = function (this: SVGElement) {
+        if (this.tagName.toLowerCase() === "svg") return rootCtm;
+        if (this.id === "mnum_11") return shiftedMNumCtm;
+        return marginCtm;
+      };
+      origSvgProto.getBBox = function (this: SVGElement): FakeBox {
+        if (this.id === "m_volta") return { x: 80, y: 30, width: 320, height: 220 };
+        if (this.id === "mnum_11") return { x: 95, y: 36, width: 16, height: 12 };
+        if (this.id === "ev_sung") return { x: 140, y: 70, width: 42, height: 160 }; // inflated by 2 verses below
+        if (this.classList.contains("nh_sung")) return { x: 140, y: 86, width: 14, height: 10 };
+        if (this.classList.contains("st_sung")) return { x: 140, y: 92, width: 2, height: 34 };
+        if (this.classList.contains("v1")) return { x: 136, y: 175, width: 30, height: 16 };
+        if (this.classList.contains("v2")) return { x: 134, y: 205, width: 42, height: 16 };
+        if (this.classList.contains("staff")) return { x: 80, y: 60, width: 320, height: 80 };
+        if (this.tagName.toLowerCase() === "path") {
+          const d = this.getAttribute("d") ?? "";
+          return { x: 80, y: d.includes("140") ? 140 : 60, width: 320, height: 0 };
+        }
+        return { x: 398, y: 60, width: 2, height: 80 };
+      };
+
+      try {
+        const raw = extractor.extractPageGeometry(0, svgMarkup, 0);
+        const ev = raw.events.find((e) => e.eventId === "ev_sung")!;
+        // Tight union of notehead (86..96) + stem (92..126) = y 86..126 (height 40), excluding verses at y=175..221!
+        expect(ev.bbox.y).toBeCloseTo(86, 5);
+        expect(ev.bbox.height).toBeCloseTo(40, 5);
+        expect(ev.bbox.y + ev.bbox.height).toBeLessThan(150);
+
+        const m = raw.measures.find((item) => item.measureId === "m_volta")!;
+        // Volta-start mNum used live shifted CTM (36 - 24 = 12)
+        expect(m.mNumBBox?.y).toBeCloseTo(12, 5);
+        extractor.dispose();
+      } finally {
+        origSvgProto.getBBox = prevGetBBox;
+        origSvgProto.getScreenCTM = prevGetScreenCTM;
+      }
+    } finally {
+      (globalThis as { DOMPoint?: unknown }).DOMPoint = prevDOMPoint;
+    }
+  });
 });
