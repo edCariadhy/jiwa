@@ -17,8 +17,10 @@ const (
 	PrefixSlur    = "sl"
 	PrefixDynamic = "dyn"
 	PrefixHairpin = "hp"
-	PrefixTuplet  = "tup"
-	PrefixVolta   = "vol"
+	PrefixTuplet       = "tup"
+	PrefixVolta        = "vol"
+	PrefixDirection    = "dir"
+	PrefixDirectorNote = "dn"
 )
 
 // NodeID is a validated structural identifier matching ^[a-z]+_[1-9][0-9]*$.

@@ -148,7 +148,8 @@ func TestDslParserAndLyricStrip(t *testing.T) {
 			wantTok string
 		}{
 			{"g4:3 a4:4", 4, "g4:3"},
-			{"@fff c4:4", 1, "@fff"},
+			{"@ultra c4:4", 1, "@ultra"},
+			{"@rfz c4:4", 1, "@rfz"},
 		} {
 			_, err := parser.Parse(s, dsl.ParseRequest{
 				Input:     tc.input,
@@ -306,6 +307,69 @@ func TestDslParserAndLyricStrip(t *testing.T) {
 		}
 		if got := *evs[2].Pitch; got.Step != note.StepB || got.Alter != -1 {
 			t.Fatalf("expected scale degree 4 -> Bb in F major, got %+v", got)
+		}
+	})
+
+	t.Run("expanded dynamics and multi-note pointer isolation", func(t *testing.T) {
+		for _, tc := range []struct {
+			input string
+			want  score.DynamicLevel
+		}{
+			{"@sfz c4:4", score.DynSFZ},
+			{"@SFZ c4:4", score.DynSFZ},
+			{"@fp c4:4", score.DynFP},
+			{"@ppp c4:4", score.DynPPP},
+			{"@fff c4:4", score.DynFFF},
+		} {
+			s := score.New(score.Config{Measures: 1})
+			batch, err := parser.Parse(s, dsl.ParseRequest{
+				Input:     tc.input,
+				Mode:      "note",
+				StaffID:   s.Parts[0].Staves[0].StaffID,
+				MeasureID: s.MeasureMap[0].MeasureID,
+				VoiceID:   score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID),
+				Offset:    measure.MustFraction(0, 1),
+			})
+			if err != nil {
+				t.Fatalf("input %q failed: %v", tc.input, err)
+			}
+			next, _, _, _, _, err := s.Apply(batch)
+			if err != nil {
+				t.Fatalf("apply %q failed: %v", tc.input, err)
+			}
+			if len(next.Spans) != 1 || next.Spans[0].Level != tc.want {
+				t.Fatalf("input %q: got spans %+v, want level %s", tc.input, next.Spans, tc.want)
+			}
+		}
+
+		// Two distinct dynamics in one strip must not alias the loop variable pointer.
+		s := score.New(score.Config{Measures: 1})
+		batch, err := parser.Parse(s, dsl.ParseRequest{
+			Input:     "@ppp c4:4 @fff d4:4",
+			Mode:      "note",
+			StaffID:   s.Parts[0].Staves[0].StaffID,
+			MeasureID: s.MeasureMap[0].MeasureID,
+			VoiceID:   score.NodeID(s.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID),
+			Offset:    measure.MustFraction(0, 1),
+		})
+		if err != nil {
+			t.Fatalf("multi-dynamic parse failed: %v", err)
+		}
+		var dynLevels []score.DynamicLevel
+		for _, cmd := range batch.Commands {
+			if dc, ok := cmd.(score.SetDynamicCommand); ok && dc.Level != nil {
+				dynLevels = append(dynLevels, *dc.Level)
+			}
+		}
+		if len(dynLevels) != 2 || dynLevels[0] != score.DynPPP || dynLevels[1] != score.DynFFF {
+			t.Fatalf("expected [ppp fff] SetDynamicCommands, got %+v", dynLevels)
+		}
+		next, _, _, _, _, err := s.Apply(batch)
+		if err != nil {
+			t.Fatalf("multi-dynamic apply failed: %v", err)
+		}
+		if len(next.Spans) != 2 || next.Spans[0].Level != score.DynPPP || next.Spans[1].Level != score.DynFFF {
+			t.Fatalf("expected applied spans [ppp fff], got %+v", next.Spans)
 		}
 	})
 }

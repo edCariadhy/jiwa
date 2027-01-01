@@ -250,7 +250,7 @@ func (s *Score) applyRemoveVoice(c RemoveVoiceCommand) (*Score, Patch, []string,
 
 func (s *Score) applyAddSpan(c AddSpanCommand) (*Score, Patch, []string, string, bool, error) {
 	next := cloneScoreShallow(s)
-	sp := c.Span.Clone()
+	sp := c.Span.Clone().Normalize()
 	sp.SpanID = next.MintID(sp.Prefix())
 	beforeSpans := cloneSpans(s.Spans)
 	next.Spans = append(next.Spans, sp)

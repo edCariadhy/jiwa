@@ -244,8 +244,11 @@ func parseNoteDSL(s *score.Score, pIdx, sIdx, mIdx, vIdx int, startOffset measur
 		cmds = append(cmds, putCmd)
 
 		if pendingDyn != "" {
-			dynCmd := score.AddSpanCommand{
-				Span: score.Span{Kind: score.SpanDynamic, StaffID: staffID, StartEventID: score.NodeID(createdID), Level: pendingDyn},
+			lvl := pendingDyn
+			dynCmd := score.SetDynamicCommand{
+				StaffID:      staffID,
+				StartEventID: score.NodeID(createdID),
+				Level:        &lvl,
 			}
 			nextDyn, _, _, _, _, err := shadow.Apply(dynCmd)
 			if err != nil {

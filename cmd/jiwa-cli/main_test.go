@@ -1072,3 +1072,96 @@ func TestStdioFraming(t *testing.T) {
 		}
 	})
 }
+
+func TestCLIDynamicsDirectionsAndDirectorNotes(t *testing.T) {
+	initScript := `{"preset":"satb-choir","ops":[]}`
+	var initOut, initErr bytes.Buffer
+	if code := run([]string{"replay", "-"}, strings.NewReader(initScript), &initOut, &initErr); code != 0 {
+		t.Fatalf("SATB init replay failed: %s", initErr.String())
+	}
+	base, err := score.DecodeJSON(initOut.Bytes())
+	if err != nil {
+		t.Fatalf("DecodeJSON failed: %v", err)
+	}
+	p1 := string(base.Parts[0].PartID)
+	st1 := string(base.Parts[0].Staves[0].StaffID)
+	m1 := string(base.MeasureMap[0].MeasureID)
+	m2 := string(base.MeasureMap[1].MeasureID)
+	ev1 := base.Parts[0].Staves[0].Measures[0].Voices[0].Events[0].EventID
+	ev2 := base.Parts[0].Staves[0].Measures[1].Voices[0].Events[0].EventID
+
+	t.Run("replay validate all 13 dynamics, directions, director notes, and undo/redo", func(t *testing.T) {
+		ops := []string{}
+		for _, lvl := range []string{"ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "sfz", "sf", "fz", "fp", "sfp"} {
+			ops = append(ops, `{"op":"dispatch","command":{"type":"SetDynamic","staffId":"`+st1+`","startEventId":"`+ev1+`","level":"`+lvl+`"}}`)
+		}
+		ops = append(ops,
+			`{"op":"dispatch","command":{"type":"SetDynamic","staffId":"`+st1+`","startEventId":"`+ev1+`","level":null}}`,
+			`{"op":"dispatch","command":{"type":"SetDynamic","staffId":"`+st1+`","startEventId":"`+ev1+`","level":"sfz"}}`,
+			`{"op":"dispatch","command":{"type":"UpsertDirection","staffId":"`+st1+`","startEventId":"`+ev1+`","category":"tempo","text":"rit."}}`,
+			`{"op":"dispatch","command":{"type":"UpsertDirection","staffId":"`+st1+`","startEventId":"`+ev1+`","category":"expression","text":"dolce"}}`,
+			`{"op":"dispatch","command":{"type":"UpsertDirectorNote","measureId":"`+m1+`","text":"Breathe before bar 2"}}`,
+			`{"op":"dispatch","command":{"type":"UpsertDirectorNote","measureId":"`+m2+`","partId":"`+p1+`","text":"Soprano tuning"}}`,
+			`{"op":"dispatch","command":{"type":"DeleteMeasure","measureId":"`+m2+`"}}`,
+			`{"op":"undo"}`,
+			`{"op":"redo"}`,
+		)
+		_ = ev2
+		script := `{"preset":"satb-choir","ops":[` + strings.Join(ops, ",") + `]}`
+
+		var out, errBuf bytes.Buffer
+		if code := run([]string{"replay", "-"}, strings.NewReader(script), &out, &errBuf); code != 0 {
+			t.Fatalf("replay exited %d: %s", code, errBuf.String())
+		}
+		var valOut, valErr bytes.Buffer
+		if code := run([]string{"validate", "-"}, bytes.NewReader(out.Bytes()), &valOut, &valErr); code != 0 {
+			t.Fatalf("validate exited %d: %s", code, valErr.String())
+		}
+		got, err := score.DecodeJSON(out.Bytes())
+		if err != nil {
+			t.Fatalf("DecodeJSON output failed: %v", err)
+		}
+		if len(got.DirectorNotes) != 1 || got.DirectorNotes[0].MeasureID != score.NodeID(m1) {
+			t.Fatalf("expected 1 surviving director note on m1, got %+v", got.DirectorNotes)
+		}
+		if len(got.Spans) != 3 {
+			t.Fatalf("expected 1 dynamic + 2 co-located directions, got %+v", got.Spans)
+		}
+
+		// Compare Undo+Redo byte-exactness against pre-undo state.
+		noUndoScript := `{"preset":"satb-choir","ops":[` + strings.Join(ops[:len(ops)-2], ",") + `]}`
+		var baseOut, baseErr bytes.Buffer
+		if code := run([]string{"replay", "-"}, strings.NewReader(noUndoScript), &baseOut, &baseErr); code != 0 {
+			t.Fatalf("baseline replay failed: %s", baseErr.String())
+		}
+		if !bytes.Equal(baseOut.Bytes(), out.Bytes()) {
+			t.Fatalf("undo/redo JSON mismatch:\nbase: %s\ngot:  %s", baseOut.String(), out.String())
+		}
+	})
+
+	t.Run("negative commands exit non-zero with DomainError JSON", func(t *testing.T) {
+		cases := []struct {
+			cmd  string
+			want score.DomainErrorCode
+		}{
+			{`{"type":"SetDynamic","staffId":"` + st1 + `","startEventId":"` + ev1 + `","level":"ultra-loud"}`, score.ErrInvalidSpan},
+			{`{"type":"UpsertDirection","staffId":"` + st1 + `","startEventId":"` + ev1 + `","category":"tempo","text":"   "}`, score.ErrInvalidSpan},
+			{`{"type":"UpsertDirectorNote","measureId":"m_9999","text":"missing"}`, score.ErrInvalidTarget},
+		}
+		for _, tc := range cases {
+			script := `{"preset":"satb-choir","ops":[{"op":"dispatch","command":` + tc.cmd + `}]}`
+			var out, errBuf bytes.Buffer
+			code := run([]string{"replay", "-"}, strings.NewReader(script), &out, &errBuf)
+			if code == 0 {
+				t.Fatalf("expected non-zero exit for %s", tc.cmd)
+			}
+			var domErr score.DomainError
+			if err := json.Unmarshal(errBuf.Bytes(), &domErr); err != nil {
+				t.Fatalf("expected DomainError JSON on stderr, got %q (%v)", errBuf.String(), err)
+			}
+			if domErr.Code != tc.want {
+				t.Fatalf("cmd %s: got code %s, want %s", tc.cmd, domErr.Code, tc.want)
+			}
+		}
+	})
+}
