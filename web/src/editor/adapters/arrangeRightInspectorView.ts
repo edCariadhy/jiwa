@@ -1,5 +1,6 @@
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { EnsemblePartPolicy } from "../domain/ensemblePartPolicy";
+import { TimbreMultiPartPolicy } from "../domain/timbreMultiPartPolicy";
 import type { ChoralLinterRailView } from "./choralLinterRailView";
 
 export interface DockableTimbrePanel {
@@ -23,6 +24,7 @@ export class ArrangeRightInspectorViewModel {
   public readonly visible: boolean;
   public readonly activeTab: "rules" | "sound";
   public readonly activePartId: string | null;
+  public readonly hasMultiPartSelection: boolean;
   public readonly diagnosticCount: number;
 
   private constructor(snap: EditorSnapshot) {
@@ -31,6 +33,9 @@ export class ArrangeRightInspectorViewModel {
     this.activePartId = snap.score
       ? EnsemblePartPolicy.resolveActivePart(snap.score, snap.cursor, snap.selection)?.partId ?? null
       : null;
+    this.hasMultiPartSelection = snap.score
+      ? TimbreMultiPartPolicy.resolveSelectionPartIds(snap.score, snap.selection).length >= 2
+      : false;
     this.diagnosticCount = snap.diagnostics.length;
   }
 
@@ -47,6 +52,9 @@ export class ArrangeRightInspectorViewModel {
   }
 
   public buildSoundTabAction(): EditorAction {
+    if (this.hasMultiPartSelection) {
+      return { type: "ToggleTimbrePanel", open: true };
+    }
     return {
       type: "ToggleTimbrePanel",
       open: true,

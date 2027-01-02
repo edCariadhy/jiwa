@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import type { HistoryMeta, ScoreDTO } from "../../../contracts";
+import { CursorPosition } from "../../domain/cursor";
 import { EditorSessionFactory } from "../../domain/editorSession";
+import { Selection2D } from "../../domain/selection2d";
 import { ArrangeLeftDockView, ArrangeLeftDockViewModel } from "../arrangeLeftDockView";
 import { ArrangeNotationPaletteView, NotationPaletteViewModel } from "../arrangeNotationPaletteView";
 import { ArrangeRightInspectorView, ArrangeRightInspectorViewModel } from "../arrangeRightInspectorView";
@@ -419,5 +421,37 @@ describe("Wave 2 Arrange Studio Ergonomics Views", () => {
     session.applyAction({ type: "CloseTimbrePanel" });
     inspector.render(session.snapshot());
     expect(timbrePanel.root.hidden).toBe(true);
+  });
+
+  it("ArrangeRightInspectorView: omits partId on Sound & Timbre tab when Selection2D spans >= 2 parts (AC-8)", () => {
+    const dispatch = vi.fn();
+    const focusCanvas = vi.fn();
+    const floatingHost = document.createElement("div");
+    floatingHost.className = "jiwa-app";
+    const linterRail = new ChoralLinterRailView({ dispatch });
+    const timbrePanel = new TimbrePanelView({ dispatch });
+    floatingHost.appendChild(timbrePanel.root);
+
+    const inspector = new ArrangeRightInspectorView({
+      dispatch,
+      focusCanvas,
+      linterRail,
+      timbrePanel,
+      floatingHost,
+    });
+    floatingHost.appendChild(inspector.root);
+
+    const score = makeSatbScore();
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score, history: HIST, diagnostics: [] });
+    const sEv = CursorPosition.findEventById(score, "e_s1")!;
+    const aEv = CursorPosition.findEventById(score, "e_a1")!;
+    const multiSel = Selection2D.regionBlock(score, [0, 1], sEv, aEv);
+    const snap = { ...session.snapshot(), selection: multiSel };
+
+    expect(ArrangeRightInspectorViewModel.fromSnapshot(snap).hasMultiPartSelection).toBe(true);
+    inspector.render(snap);
+    (inspector.root.querySelector('[data-testid="inspector-tab-sound"]') as HTMLButtonElement).click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "ToggleTimbrePanel", open: true });
   });
 });
