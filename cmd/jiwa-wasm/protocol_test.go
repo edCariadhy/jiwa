@@ -1837,3 +1837,399 @@ func TestWasmProtocolAddPartAdjacentDivisi(t *testing.T) {
 		}
 	}
 }
+
+func mustDispatchOK(t *testing.T, h *BridgeHandler, cmdJSON string) (DispatchResponse, map[string]any) {
+	t.Helper()
+	raw := h.Dispatch(cmdJSON)
+	var resp DispatchResponse
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("unmarshal dispatch response: %v (raw=%s)", err, raw)
+	}
+	if !resp.Ok {
+		t.Fatalf("expected ok:true for %s, got %s", cmdJSON, raw)
+	}
+	var rawMap map[string]any
+	if err := json.Unmarshal([]byte(raw), &rawMap); err != nil {
+		t.Fatalf("unmarshal raw dispatch map: %v", err)
+	}
+	return resp, rawMap
+}
+
+func mustUndoRedoDelta(t *testing.T, h *BridgeHandler, op string) DispatchResponse {
+	t.Helper()
+	var raw string
+	if op == "undo" {
+		raw = h.Undo()
+	} else {
+		raw = h.Redo()
+	}
+	var resp DispatchResponse
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil || !resp.Ok || resp.Delta == nil {
+		t.Fatalf("%s expected ok delta response, got %s (%v)", op, raw, err)
+	}
+	return resp
+}
+
+func putQuarterNote(t *testing.T, h *BridgeHandler, mID, vID string, beatNum int64, step string, octave int) string {
+	t.Helper()
+	num, den := beatNum, int64(4)
+	switch {
+	case num == 0:
+		den = 1
+	case num%2 == 0:
+		num, den = num/2, den/2
+	}
+	cmd := fmt.Sprintf(
+		`{"type":"PutEvent","measureId":%q,"voiceId":%q,"offset":{"num":%d,"den":%d},"kind":"note","duration":{"num":1,"den":4},"pitch":{"step":%q,"alter":0,"octave":%d}}`,
+		mID, vID, num, den, step, octave,
+	)
+	resp, _ := mustDispatchOK(t, h, cmd)
+	if resp.CreatedEventID == "" {
+		t.Fatalf("PutEvent returned empty createdEventId for %s", cmd)
+	}
+	return resp.CreatedEventID
+}
+
+func rawJSONMap(t *testing.T, raw string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		t.Fatalf("unmarshal raw JSON map: %v (raw=%s)", err, raw)
+	}
+	return m
+}
+
+func countSpansOfKind(spans []score.Span, kind score.SpanKind) int {
+	n := 0
+	for _, sp := range spans {
+		if sp.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+func TestWasmProtocolExpressiveDirectionsDirectorNotesAndTimbre(t *testing.T) {
+	t.Run("SetDynamic lifecycle and undo redo", func(t *testing.T) {
+		h := NewBridgeHandler()
+		_, _ = mustDispatchOK(t, h, `{"type":"InitEnsemblePreset","preset":"string-quartet","measures":2}`)
+		snap := h.session.Snapshot()
+		m0 := string(snap.MeasureMap[0].MeasureID)
+		s0 := string(snap.Parts[0].Staves[0].StaffID)
+		v0 := snap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+		ev0 := putQuarterNote(t, h, m0, v0, 0, "G", 4)
+		beforeDynJSON := h.ExportJSON()
+
+		insResp, _ := mustDispatchOK(t, h, fmt.Sprintf(`{"type":"SetDynamic","staffId":%q,"startEventId":%q,"level":"sfz"}`, s0, ev0))
+		if insResp.Delta == nil || !insResp.Delta.SpansChanged || insResp.CreatedEventID == "" {
+			t.Fatalf("SetDynamic insert expected spansChanged delta & createdEventId, got %+v", insResp)
+		}
+		afterInsJSON := h.ExportJSON()
+		spans := h.session.Snapshot().Spans
+		if countSpansOfKind(spans, score.SpanDynamic) != 1 || spans[0].Level != score.DynSFZ {
+			t.Fatalf("expected single sfz dynamic span, got %+v", spans)
+		}
+
+		// Replace in-place with fp (no duplicate dynamic span).
+		repResp, _ := mustDispatchOK(t, h, fmt.Sprintf(`{"type":"SetDynamic","staffId":%q,"startEventId":%q,"level":"fp"}`, s0, ev0))
+		if repResp.Delta == nil || !repResp.Delta.SpansChanged {
+			t.Fatalf("SetDynamic replace expected spansChanged delta, got %+v", repResp)
+		}
+		spans = h.session.Snapshot().Spans
+		if countSpansOfKind(spans, score.SpanDynamic) != 1 || spans[0].Level != score.DynFP {
+			t.Fatalf("expected replaced single fp dynamic span, got %+v", spans)
+		}
+
+		// Clear with explicit JSON null.
+		clrResp, _ := mustDispatchOK(t, h, fmt.Sprintf(`{"type":"SetDynamic","staffId":%q,"startEventId":%q,"level":null}`, s0, ev0))
+		if clrResp.Delta == nil || !clrResp.Delta.SpansChanged {
+			t.Fatalf("SetDynamic clear expected spansChanged delta, got %+v", clrResp)
+		}
+		if countSpansOfKind(h.session.Snapshot().Spans, score.SpanDynamic) != 0 {
+			t.Fatalf("expected 0 dynamic spans after null clear, got %+v", h.session.Snapshot().Spans)
+		}
+
+		// Invalid dynamic level rejected byte-identically.
+		beforeReject := h.ExportJSON()
+		badRaw := h.Dispatch(fmt.Sprintf(`{"type":"SetDynamic","staffId":%q,"startEventId":%q,"level":"rfz"}`, s0, ev0))
+		var badResp DispatchResponse
+		if err := json.Unmarshal([]byte(badRaw), &badResp); err != nil || badResp.Ok || badResp.Error == nil {
+			t.Fatalf("expected error for invalid level rfz, got %s (%v)", badRaw, err)
+		}
+		if got := h.ExportJSON(); got != beforeReject {
+			t.Fatalf("score mutated after rejected SetDynamic(rfz)")
+		}
+
+		// Undo clear -> undo replace -> undo insert -> redo insert byte-exact.
+		u1 := mustUndoRedoDelta(t, h, "undo")
+		if !u1.Delta.SpansChanged || len(u1.AffectedMeasureIDs) != 0 {
+			t.Fatalf("Undo clear expected spansChanged with empty affectedMeasureIds, got %+v", u1)
+		}
+		u2 := mustUndoRedoDelta(t, h, "undo")
+		if !u2.Delta.SpansChanged || h.ExportJSON() != afterInsJSON {
+			t.Fatalf("Undo replace failed to restore afterInsJSON")
+		}
+		u3 := mustUndoRedoDelta(t, h, "undo")
+		if !u3.Delta.SpansChanged || h.ExportJSON() != beforeDynJSON {
+			t.Fatalf("Undo insert failed to restore beforeDynJSON")
+		}
+		r1 := mustUndoRedoDelta(t, h, "redo")
+		if !r1.Delta.SpansChanged || h.ExportJSON() != afterInsJSON {
+			t.Fatalf("Redo insert failed to restore afterInsJSON")
+		}
+	})
+
+	t.Run("UpsertDirection AddSpan direction and undo redo", func(t *testing.T) {
+		h := NewBridgeHandler()
+		_, _ = mustDispatchOK(t, h, `{"type":"InitEnsemblePreset","preset":"string-quartet","measures":2}`)
+		snap := h.session.Snapshot()
+		m0 := string(snap.MeasureMap[0].MeasureID)
+		s0 := string(snap.Parts[0].Staves[0].StaffID)
+		v0 := snap.Parts[0].Staves[0].Measures[0].Voices[0].VoiceID
+		ev0 := putQuarterNote(t, h, m0, v0, 0, "G", 4)
+		ev1 := putQuarterNote(t, h, m0, v0, 1, "A", 4)
+		ev2 := putQuarterNote(t, h, m0, v0, 2, "B", 4)
+
+		specs := []struct {
+			evID      string
+			cat       score.DirectionCategory
+			text      string
+			placement string
+			wantPlace score.DirectionPlacement
+		}{
+			{ev0, score.DirectionTechnique, "pizz.", "", score.DirectionAbove},
+			{ev0, score.DirectionExpression, "dolce", "", score.DirectionBelow},
+			{ev1, score.DirectionTempo, "rit.", "", score.DirectionAbove},
+			{ev0, score.DirectionRehearsal, "A", "", score.DirectionAbove},
+			{ev2, score.DirectionTechnique, "arco", "below", score.DirectionBelow},
+		}
+		var firstSpanID string
+		for i, sp := range specs {
+			placeField := ""
+			if sp.placement != "" {
+				placeField = fmt.Sprintf(`,"placement":%q`, sp.placement)
+			}
+			cmd := fmt.Sprintf(`{"type":"UpsertDirection","staffId":%q,"startEventId":%q,"category":%q,"text":%q%s}`, s0, sp.evID, sp.cat, sp.text, placeField)
+			resp, _ := mustDispatchOK(t, h, cmd)
+			if resp.Delta == nil || !resp.Delta.SpansChanged || resp.CreatedEventID == "" {
+				t.Fatalf("UpsertDirection[%d] expected spansChanged delta, got %+v", i, resp)
+			}
+			if i == 0 {
+				firstSpanID = resp.CreatedEventID
+			}
+			found := false
+			for _, got := range h.session.Snapshot().Spans {
+				if string(got.SpanID) == resp.CreatedEventID {
+					found = true
+					if got.Placement != sp.wantPlace || got.Category != sp.cat || got.Text != sp.text {
+						t.Fatalf("direction[%d] got=%+v, want cat=%s text=%s place=%s", i, got, sp.cat, sp.text, sp.wantPlace)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("direction[%d] span %s missing from score", i, resp.CreatedEventID)
+			}
+		}
+
+		// Update first direction in-place by spanId.
+		beforeUpd := h.ExportJSON()
+		updResp, _ := mustDispatchOK(t, h, fmt.Sprintf(`{"type":"UpsertDirection","spanId":%q,"staffId":%q,"startEventId":%q,"category":"technique","text":"pizz. (snap)","placement":"above"}`, firstSpanID, s0, ev0))
+		if updResp.Delta == nil || !updResp.Delta.SpansChanged || countSpansOfKind(h.session.Snapshot().Spans, score.SpanDirection) != 5 {
+			t.Fatalf("in-place UpsertDirection expected 5 spans and spansChanged, got %+v", updResp)
+		}
+		afterUpd := h.ExportJSON()
+
+		// Insert via AddSpan direction variant.
+		addResp, _ := mustDispatchOK(t, h, fmt.Sprintf(`{"type":"AddSpan","span":{"kind":"direction","staffId":%q,"startEventId":%q,"category":"expression","text":"espr."}}`, s0, ev2))
+		if addResp.Delta == nil || !addResp.Delta.SpansChanged || countSpansOfKind(h.session.Snapshot().Spans, score.SpanDirection) != 6 {
+			t.Fatalf("AddSpan(direction) expected 6 spans, got %+v", addResp)
+		}
+
+		// Blank text rejected byte-identically.
+		beforeReject := h.ExportJSON()
+		badRaw := h.Dispatch(fmt.Sprintf(`{"type":"UpsertDirection","staffId":%q,"startEventId":%q,"category":"technique","text":"   "}`, s0, ev0))
+		var badResp DispatchResponse
+		if err := json.Unmarshal([]byte(badRaw), &badResp); err != nil || badResp.Ok || badResp.Error == nil {
+			t.Fatalf("expected error for blank direction text, got %s (%v)", badRaw, err)
+		}
+		if h.ExportJSON() != beforeReject {
+			t.Fatalf("score mutated after rejected blank UpsertDirection")
+		}
+
+		// Undo AddSpan -> Undo update -> Redo update byte-exact.
+		uAdd := mustUndoRedoDelta(t, h, "undo")
+		if !uAdd.Delta.SpansChanged || h.ExportJSON() != afterUpd {
+			t.Fatalf("Undo AddSpan(direction) failed to restore afterUpd")
+		}
+		uUpd := mustUndoRedoDelta(t, h, "undo")
+		if !uUpd.Delta.SpansChanged || len(uUpd.AffectedMeasureIDs) != 0 || h.ExportJSON() != beforeUpd {
+			t.Fatalf("Undo UpsertDirection update failed to restore beforeUpd")
+		}
+		rUpd := mustUndoRedoDelta(t, h, "redo")
+		if !rUpd.Delta.SpansChanged || h.ExportJSON() != afterUpd {
+			t.Fatalf("Redo UpsertDirection update failed to restore afterUpd")
+		}
+	})
+
+	t.Run("DirectorNote omitempty raw JSON, unrelated omission, and undo redo", func(t *testing.T) {
+		h := NewBridgeHandler()
+		_, _ = mustDispatchOK(t, h, `{"type":"InitEnsemblePreset","preset":"string-quartet","measures":2}`)
+		snap := h.session.Snapshot()
+		m0 := string(snap.MeasureMap[0].MeasureID)
+		p0 := string(snap.Parts[0].PartID)
+		beforeIns := h.ExportJSON()
+
+		// Insert bar-wide note (partId omitted).
+		insResp, _ := mustDispatchOK(t, h, fmt.Sprintf(`{"type":"UpsertDirectorNote","measureId":%q,"text":"Watch cutoff"}`, m0))
+		if insResp.Delta == nil || !insResp.Delta.DirectorNotesChanged || insResp.CreatedEventID == "" {
+			t.Fatalf("UpsertDirectorNote insert expected directorNotesChanged & createdEventId, got %+v", insResp)
+		}
+		noteID := insResp.CreatedEventID
+		if _, has := rawJSONMap(t, h.ExportJSON())["directorNotes"]; !has {
+			t.Fatalf("expected raw score JSON to contain directorNotes after insert")
+		}
+
+		// Promote same noteId to part-scoped note.
+		_, _ = mustDispatchOK(t, h, fmt.Sprintf(`{"type":"UpsertDirectorNote","noteId":%q,"measureId":%q,"partId":%q,"text":"Cue Violin I"}`, noteID, m0, p0))
+		notes := h.session.Snapshot().DirectorNotes
+		if len(notes) != 1 || string(notes[0].PartID) != p0 || notes[0].Text != "Cue Violin I" {
+			t.Fatalf("expected single promoted director note, got %+v", notes)
+		}
+		afterPromote := h.ExportJSON()
+
+		// Unrelated SetTempo omits both directorNotesChanged and directorNotes in raw delta JSON.
+		_, tempoRawMap := mustDispatchOK(t, h, `{"type":"SetTempo","bpm":96}`)
+		tempoDelta, ok := tempoRawMap["delta"].(map[string]any)
+		if !ok {
+			t.Fatalf("SetTempo expected delta object, got %+v", tempoRawMap)
+		}
+		if _, has := tempoDelta["directorNotesChanged"]; has {
+			t.Fatalf("unrelated SetTempo delta must omit directorNotesChanged, got %+v", tempoDelta)
+		}
+		if _, has := tempoDelta["directorNotes"]; has {
+			t.Fatalf("unrelated SetTempo delta must omit directorNotes, got %+v", tempoDelta)
+		}
+		_ = mustUndoRedoDelta(t, h, "undo") // revert SetTempo
+
+		// Remove last note -> delta sets directorNotesChanged:true and omits directorNotes; score JSON omits directorNotes.
+		remResp, remRawMap := mustDispatchOK(t, h, fmt.Sprintf(`{"type":"RemoveDirectorNote","noteId":%q}`, noteID))
+		if remResp.Delta == nil || !remResp.Delta.DirectorNotesChanged {
+			t.Fatalf("RemoveDirectorNote expected directorNotesChanged:true, got %+v", remResp)
+		}
+		remDelta, ok := remRawMap["delta"].(map[string]any)
+		if !ok {
+			t.Fatalf("RemoveDirectorNote expected delta object, got %+v", remRawMap)
+		}
+		if changed, _ := remDelta["directorNotesChanged"].(bool); !changed {
+			t.Fatalf("raw delta directorNotesChanged must be true, got %+v", remDelta)
+		}
+		if _, has := remDelta["directorNotes"]; has {
+			t.Fatalf("raw delta must omit directorNotes when empty, got %+v", remDelta)
+		}
+		if _, has := rawJSONMap(t, h.ExportJSON())["directorNotes"]; has {
+			t.Fatalf("raw score JSON must omit directorNotes after removing last note")
+		}
+		afterRemove := h.ExportJSON()
+
+		// Removing nonexistent noteId fails byte-identically.
+		badRaw := h.Dispatch(`{"type":"RemoveDirectorNote","noteId":"dn_9999"}`)
+		var badResp DispatchResponse
+		if err := json.Unmarshal([]byte(badRaw), &badResp); err != nil || badResp.Ok || badResp.Error == nil {
+			t.Fatalf("expected error for nonexistent noteId, got %s (%v)", badRaw, err)
+		}
+		if h.ExportJSON() != afterRemove {
+			t.Fatalf("score mutated after rejected RemoveDirectorNote")
+		}
+
+		// Undo remove -> Redo remove -> Undo promote -> Undo insert byte-exact.
+		uRem := mustUndoRedoDelta(t, h, "undo")
+		if !uRem.Delta.DirectorNotesChanged || len(uRem.AffectedMeasureIDs) != 0 || h.ExportJSON() != afterPromote {
+			t.Fatalf("Undo RemoveDirectorNote failed to restore afterPromote")
+		}
+		rRem := mustUndoRedoDelta(t, h, "redo")
+		if !rRem.Delta.DirectorNotesChanged || h.ExportJSON() != afterRemove {
+			t.Fatalf("Redo RemoveDirectorNote failed to restore afterRemove")
+		}
+		_ = mustUndoRedoDelta(t, h, "undo") // undo remove
+		_ = mustUndoRedoDelta(t, h, "undo") // undo promote
+		uIns := mustUndoRedoDelta(t, h, "undo")
+		if !uIns.Delta.DirectorNotesChanged || h.ExportJSON() != beforeIns {
+			t.Fatalf("Undo UpsertDirectorNote insert failed to restore beforeIns")
+		}
+	})
+
+	t.Run("DeleteMeasure over 16 bars prunes directorNote via delta", func(t *testing.T) {
+		h := NewBridgeHandler()
+		_, _ = mustDispatchOK(t, h, `{"type":"InitEnsemblePreset","preset":"string-quartet","measures":18}`)
+		snap := h.session.Snapshot()
+		m17 := string(snap.MeasureMap[16].MeasureID)
+		_, _ = mustDispatchOK(t, h, fmt.Sprintf(`{"type":"UpsertDirectorNote","measureId":%q,"text":"Temp bar 17 note"}`, m17))
+
+		delResp, delRawMap := mustDispatchOK(t, h, fmt.Sprintf(`{"type":"DeleteMeasure","measureId":%q}`, m17))
+		if delResp.FullScore != nil || delResp.Delta == nil {
+			t.Fatalf("DeleteMeasure on 18-bar score expected delta (not fullScore), got %+v", delResp)
+		}
+		if !delResp.Delta.MeasureOrderChanged || !delResp.Delta.DirectorNotesChanged {
+			t.Fatalf("expected measureOrderChanged && directorNotesChanged, got %+v", delResp.Delta)
+		}
+		if len(h.session.Snapshot().DirectorNotes) != 0 {
+			t.Fatalf("expected bar 17 director note pruned, got %+v", h.session.Snapshot().DirectorNotes)
+		}
+		delDelta := delRawMap["delta"].(map[string]any)
+		if _, has := delDelta["directorNotes"]; has {
+			t.Fatalf("pruned DeleteMeasure delta must omit directorNotes, got %+v", delDelta)
+		}
+		if _, has := rawJSONMap(t, h.ExportJSON())["directorNotes"]; has {
+			t.Fatalf("raw score JSON must omit directorNotes after pruning last note")
+		}
+	})
+
+	t.Run("CompilePlayback timbrePresetId switches and omitempty", func(t *testing.T) {
+		h := NewBridgeHandler()
+		_, _ = mustDispatchOK(t, h, `{"type":"InitEnsemblePreset","preset":"string-quartet","measures":2}`)
+		snap := h.session.Snapshot()
+		m1 := string(snap.MeasureMap[1].MeasureID)
+		p0 := string(snap.Parts[0].PartID)
+		s0 := string(snap.Parts[0].Staves[0].StaffID)
+		v0 := snap.Parts[0].Staves[0].Measures[1].Voices[0].VoiceID
+		b0 := putQuarterNote(t, h, m1, v0, 0, "G", 4)
+		b1 := putQuarterNote(t, h, m1, v0, 1, "A", 4)
+		b2 := putQuarterNote(t, h, m1, v0, 2, "B", 4)
+
+		_, _ = mustDispatchOK(t, h, fmt.Sprintf(`{"type":"UpsertDirection","staffId":%q,"startEventId":%q,"category":"technique","text":"pizz."}`, s0, b0))
+		_, _ = mustDispatchOK(t, h, fmt.Sprintf(`{"type":"UpsertDirection","staffId":%q,"startEventId":%q,"category":"technique","text":"arco"}`, s0, b2))
+
+		eventsByID := func(raw string) map[string]map[string]any {
+			var decoded struct {
+				Events []map[string]any `json:"events"`
+			}
+			if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+				t.Fatalf("unmarshal CompilePlayback JSON: %v", err)
+			}
+			out := make(map[string]map[string]any, len(decoded.Events))
+			for _, ev := range decoded.Events {
+				if id, ok := ev["eventId"].(string); ok {
+					out[id] = ev
+				}
+			}
+			return out
+		}
+
+		bowedEvents := eventsByID(h.CompilePlayback(`{"humanize":false}`))
+		for _, id := range []string{b0, b1} {
+			if got := bowedEvents[id]["timbrePresetId"]; got != "pizzicato-strings" {
+				t.Fatalf("bowed base %s timbrePresetId=%v, want pizzicato-strings", id, got)
+			}
+		}
+		if _, has := bowedEvents[b2]["timbrePresetId"]; has {
+			t.Fatalf("bowed base %s after arco must omit timbrePresetId, got %v", b2, bowedEvents[b2]["timbrePresetId"])
+		}
+
+		// Switch base part timbre to pizzicato-strings; arco now overrides to bowed-strings.
+		_, _ = mustDispatchOK(t, h, fmt.Sprintf(`{"type":"SetPartTimbre","partId":%q,"timbre":{"presetId":"pizzicato-strings"}}`, p0))
+		pizzEvents := eventsByID(h.CompilePlayback(`{"humanize":false}`))
+		if got := pizzEvents[b2]["timbrePresetId"]; got != "bowed-strings" {
+			t.Fatalf("pizzicato base %s after arco timbrePresetId=%v, want bowed-strings", b2, got)
+		}
+	})
+}

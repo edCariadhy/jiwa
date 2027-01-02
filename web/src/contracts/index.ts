@@ -6,6 +6,10 @@ export type {
   ChordEventDTO,
   ClefKind,
   CustomTimbrePreset,
+  DirectionCategory,
+  DirectionPlacement,
+  DirectionSpanDTO,
+  DirectorNoteDTO,
   DynamicLevel,
   EnsemblePreset,
   EventDTO,
@@ -53,6 +57,10 @@ export type {
   AddSpanPayload,
   Command,
   PitchInput,
+  RemoveDirectorNote,
+  SetDynamic,
+  UpsertDirection,
+  UpsertDirectorNote,
   VoicingTransformKind,
 } from "./commands";
 

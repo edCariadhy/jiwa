@@ -3,6 +3,8 @@ import type {
   BarlineStyle,
   ClefKind,
   CustomTimbrePreset,
+  DirectionCategory,
+  DirectionPlacement,
   DynamicLevel,
   EnsemblePreset,
   FermataKind,
@@ -54,7 +56,45 @@ export type AddSpanPayload =
       readonly startEventId: string;
       readonly endEventId: string;
       readonly direction: HairpinDirection;
+    }
+  | {
+      readonly kind: "direction";
+      readonly staffId: string;
+      readonly startEventId: string;
+      readonly category: DirectionCategory;
+      readonly text: string;
+      readonly placement?: DirectionPlacement;
     };
+
+export interface SetDynamic {
+  readonly type: "SetDynamic";
+  readonly staffId: string;
+  readonly startEventId: string;
+  readonly level: DynamicLevel | null;
+}
+
+export interface UpsertDirection {
+  readonly type: "UpsertDirection";
+  readonly spanId?: string;
+  readonly staffId: string;
+  readonly startEventId: string;
+  readonly category: DirectionCategory;
+  readonly text: string;
+  readonly placement?: DirectionPlacement;
+}
+
+export interface UpsertDirectorNote {
+  readonly type: "UpsertDirectorNote";
+  readonly noteId?: string;
+  readonly measureId: string;
+  readonly partId?: string;
+  readonly text: string;
+}
+
+export interface RemoveDirectorNote {
+  readonly type: "RemoveDirectorNote";
+  readonly noteId: string;
+}
 
 export type VoicingTransformKind =
   | "invert-up"
@@ -301,4 +341,8 @@ export type Command =
   | {
       readonly type: "DeleteCustomTimbre";
       readonly id: string;
-    };
+    }
+  | SetDynamic
+  | UpsertDirection
+  | UpsertDirectorNote
+  | RemoveDirectorNote;
