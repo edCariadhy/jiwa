@@ -492,7 +492,7 @@ describe("AC-4: two-stage activation & strict manifest validation", () => {
     // T4.2: empty events -> Stage 1 only, 0 asset fetches, 0 AudioContext lookups.
     const rEmpty = await engine.activate({ signal: new AbortController().signal, events: [] });
     expect(rEmpty).toEqual({ ok: true });
-    expect(loader.loadManifest).toHaveBeenCalledWith("cc0/manifest.json", expect.any(Object));
+    expect(loader.loadManifest).toHaveBeenCalledWith("cc0/manifest.json", expect.objectContaining({ bypassCache: true }));
     expect(loader.loadAsset).toHaveBeenCalledTimes(0);
     expect(session.getAudioContext).toHaveBeenCalledTimes(0);
 
@@ -510,6 +510,9 @@ describe("AC-4: two-stage activation & strict manifest validation", () => {
       "piano/c4-ff.ogg",
       "choir/a4-ah.ogg",
     ]);
+    for (const [, opts] of loader.loadAsset.mock.calls) {
+      expect(opts?.bypassCache).not.toBe(true);
+    }
 
     // T4.4: re-activate with cached zones -> 0 fetches, 0 extra AudioContext lookups.
     loader.loadAsset.mockClear();
@@ -838,24 +841,38 @@ describe("AC-7: DSP graph order, mix bus routing, calibrated hairpins, loops & v
     expect(fakeCtx.nodes[2]!.connectedTo[0]).toBe(mix.pianoInput);
     expect(fakeCtx.nodes[1]!.params.frequency!.some((c) => c.op === "linearRamp")).toBe(false);
 
-    // Optional vibrato LFO only when timbre enables it.
+    // Default choir-aah vibrato produces zero LFO oscillator and preserves Bass vocal formants.
     fakeCtx.allocOrder.length = 0;
-    const vibratoTimbre: PartTimbrePlan = {
+    fakeCtx.nodes.length = 0;
+    const defaultChoirTimbre: PartTimbrePlan = {
       partId: "soprano",
       presetId: "choir-aah",
       basePresetId: "choir-aah",
       instrument: "vocal",
       midiProgram: 53,
-      brightnessPct: 60,
-      attackMs: 40,
-      releaseMs: 200,
+      brightnessPct: 58,
+      attackMs: 45,
+      releaseMs: 260,
       vibratoDepthCents: 12,
       vibratoRateTenthsHz: 52,
-      warmthPct: 50,
+      warmthPct: 62,
       vowelMorphPct: 67,
     };
-    engine.scheduleNote(makeNoteCmd({ voiceId: "vv", timbre: vibratoTimbre }));
+    engine.scheduleNote(makeNoteCmd({ voiceId: "vv-default", midiPitch: 48, velocity: 80, endVelocity: 80, timbre: defaultChoirTimbre }));
+    expect(fakeCtx.allocOrder).toEqual(["source", "filter", "gain"]);
+    expect(fakeCtx.nodes[1]!.params.frequency!.find((c) => c.op === "set")!.value!).toBeGreaterThanOrEqual(2400);
+
+    // Explicitly elevated vibrato attaches LFO and ramps lfoGain smoothly from 0 to excess cents.
+    fakeCtx.allocOrder.length = 0;
+    fakeCtx.nodes.length = 0;
+    const elevatedVibratoTimbre: PartTimbrePlan = { ...defaultChoirTimbre, vibratoDepthCents: 30 };
+    engine.scheduleNote(makeNoteCmd({ voiceId: "vv-boost", timbre: elevatedVibratoTimbre }));
     expect(fakeCtx.allocOrder).toEqual(["source", "filter", "osc", "gain", "gain"]);
+    const lfoGainCalls = fakeCtx.nodes[3]!.params.gain!;
+    expect(lfoGainCalls[0]).toEqual({ op: "set", value: 0, time: 1.0 });
+    expect(lfoGainCalls[1]!.op).toBe("linearRamp");
+    expect(lfoGainCalls[1]!.value).toBeCloseTo(18, 6);
+    expect(lfoGainCalls[1]!.time).toBeGreaterThan(1.0);
 
     // Missing part bus falls back to masterNode; short buffer clamps loopEnd.
     const shortCtx = createFakeAudioContext({ durationSec: 2.0, sampleRate: 48000 });

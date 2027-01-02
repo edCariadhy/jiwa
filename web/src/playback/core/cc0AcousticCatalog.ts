@@ -318,34 +318,31 @@ export class Cc0NoteExpression {
     const startScale = velocityToBrightnessScale(velocity);
     const endScale = velocityToBrightnessScale(endVelocity);
 
+    const profile = StudioExpressionProfile.forFamily(family);
+    const baseHz = Math.max(MIN_LPF_HZ, profile.computeVelocityLpfHz(100, midiPitch));
+
     if (timbre) {
       const timbreVo = TimbreProfileVO.fromDTO(timbre);
-      const freq = 440 * Math.pow(2, (midiPitch - 69) / 12);
-      const lpf = timbreVo.computeBrightnessFilter(freq);
+      const anchorHz = clamp(baseHz * timbreVo.computeAcousticBrightnessScale(), MIN_LPF_HZ, MAX_LPF_HZ);
       const adsr = timbreVo.computeAdsr(durationSec);
       return new Cc0NoteExpression({
         startGain,
         endGain,
-        startCutoffHz: clamp(lpf.cutoffHz * startScale, MIN_LPF_HZ, MAX_LPF_HZ),
-        endCutoffHz: clamp(lpf.cutoffHz * endScale, MIN_LPF_HZ, MAX_LPF_HZ),
-        lpfQ: lpf.q,
+        startCutoffHz: clamp(anchorHz * startScale, MIN_LPF_HZ, MAX_LPF_HZ),
+        endCutoffHz: clamp(anchorHz * endScale, MIN_LPF_HZ, MAX_LPF_HZ),
+        lpfQ: profile.lpfQ,
         attackSec: adsr.attackSec,
         releaseSec: adsr.releaseSec,
         gainFloor: adsr.gainFloor,
-        vibrato: timbreVo.computeVibrato(),
+        vibrato: timbreVo.computeAcousticVibrato(),
       });
     }
-
-    const profile = StudioExpressionProfile.forFamily(family);
-    const baseMidHz = (profile.lpfMinHz + profile.lpfMaxHz) * 0.5;
-    const pitchBoost = clamp(Math.pow(2, (midiPitch - 60) / 36), 0.65, 1.65);
-    const baseCutoffHz = baseMidHz * pitchBoost;
 
     return new Cc0NoteExpression({
       startGain,
       endGain,
-      startCutoffHz: clamp(baseCutoffHz * startScale, MIN_LPF_HZ, MAX_LPF_HZ),
-      endCutoffHz: clamp(baseCutoffHz * endScale, MIN_LPF_HZ, MAX_LPF_HZ),
+      startCutoffHz: clamp(baseHz * startScale, MIN_LPF_HZ, MAX_LPF_HZ),
+      endCutoffHz: clamp(baseHz * endScale, MIN_LPF_HZ, MAX_LPF_HZ),
       lpfQ: profile.lpfQ,
       attackSec: profile.computeAttackSec(durationSec),
       releaseSec: profile.computeReleaseSec(),

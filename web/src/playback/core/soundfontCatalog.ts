@@ -160,26 +160,25 @@ export class SoundFontNoteExpression {
     const endGain = velocityToMusicalGain(endVelocity, 0.9);
     const baseHz = Math.max(200, profile.computeVelocityLpfHz(100, midiPitch));
     const timbreVo = timbre ? TimbreProfileVO.fromDTO(timbre) : undefined;
-    const freqHz = 440 * Math.pow(2, (midiPitch - 69) / 12);
-    const timbreCutoff = timbreVo ? timbreVo.computeBrightnessFilter(freqHz) : undefined;
-    const anchorHz = timbreCutoff ? Math.min(18_000, Math.max(baseHz, timbreCutoff.cutoffHz)) : baseHz;
+    const anchorHz = timbreVo
+      ? clamp(baseHz * timbreVo.computeAcousticBrightnessScale(), 200, 18_000)
+      : baseHz;
 
     const startCutoffHz = clamp(anchorHz * velocityToBrightnessScale(velocity), 200, 18_000);
     const endCutoffHz = clamp(anchorHz * velocityToBrightnessScale(endVelocity), 200, 18_000);
     const adsr = timbreVo ? timbreVo.computeAdsr(durationSec) : undefined;
     const attackSec = adsr ? adsr.attackSec : profile.computeAttackSec(durationSec);
     const releaseSec = adsr ? adsr.releaseSec : profile.computeReleaseSec();
-    const lpfQ = timbreCutoff ? timbreCutoff.q : profile.lpfQ;
 
     return new SoundFontNoteExpression(
       startGain,
       endGain,
       startCutoffHz,
       endCutoffHz,
-      lpfQ,
+      profile.lpfQ,
       attackSec,
       releaseSec,
-      timbreVo?.computeVibrato()
+      timbreVo?.computeAcousticVibrato() ?? undefined
     );
   }
 

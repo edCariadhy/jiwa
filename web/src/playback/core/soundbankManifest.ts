@@ -26,7 +26,7 @@ export type RemoteSoundbankEngineId = "studio-samples" | "cc0-acoustic" | "sound
 export type SoundbankAssetFormat = "ogg" | "wav" | "mp3" | "flac" | "sf2" | "sf3" | "json";
 
 const ALLOWED_ENGINES = new Set<string>(["studio-samples", "cc0-acoustic", "soundfont"]);
-const ALLOWED_LICENSES = new Set<string>(["CC0-1.0", "CC0", "MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0"]);
+const ALLOWED_LICENSES = new Set<string>(["CC0-1.0", "CC0", "CC-BY-4.0", "MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0"]);
 const ALLOWED_FORMATS = new Set<string>(["ogg", "wav", "mp3", "flac", "sf2", "sf3", "json"]);
 const ALLOWED_MIMES = new Set<string>([
   "audio/ogg", "audio/wav", "audio/x-wav", "audio/mpeg", "audio/flac",

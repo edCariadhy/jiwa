@@ -546,6 +546,105 @@ describe("AC-6: streaming progress, single-flight dedupe, ref-counted abort & er
     const bypassRes = await bypassPromise;
     expect(!bypassRes.ok && bypassRes.reason).toBe("disposed");
   });
+
+  it("refreshes manifests network-first with cache: no-cache on bypassCache: true and falls back to cache only on offline/timeout", async () => {
+    const fakeCache = createFakeCacheStorage();
+    const baseUrl = "https://cdn.example.org/banks/";
+    const manifestUrl = `${baseUrl}cc0/manifest.json`;
+    const v1 = { ...FX_MANIFEST_VALID, packId: "chamber-v1", license: "CC0-1.0" };
+    const v2 = { ...FX_MANIFEST_VALID, packId: "vocalset-v2", license: "CC-BY-4.0" };
+    const cache = await fakeCache.storage.open(DEFAULT_SOUNDBANK_CACHE_NAME);
+    await cache.put(manifestUrl, new Response(JSON.stringify(v1), { status: 200 }));
+
+    let seenInit: RequestInit | undefined;
+    const fetchV2 = vi.fn<typeof fetch>(async (_url, init) => {
+      seenInit = init;
+      return new Response(JSON.stringify(v2), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const loader = new LazySoundbankLoader({ baseUrl, fetchFn: fetchV2, cacheStorage: fakeCache.storage });
+    const refreshed = await loader.loadManifest("cc0/manifest.json", { bypassCache: true });
+    expect(refreshed.ok).toBe(true);
+    if (refreshed.ok) {
+      expect(refreshed.fromCache).toBe(false);
+      expect(refreshed.manifest.packId).toBe("vocalset-v2");
+      expect(refreshed.manifest.license).toBe("CC-BY-4.0");
+    }
+    expect(seenInit?.cache).toBe("no-cache");
+    expect(await (await cache.match(manifestUrl))?.text()).toContain("vocalset-v2");
+
+    // Offline fallback serves cached v2 with 1 network attempt.
+    const fetchOffline = vi.fn<typeof fetch>(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const offlineLoader = new LazySoundbankLoader({ baseUrl, fetchFn: fetchOffline, cacheStorage: fakeCache.storage });
+    const offlineRes = await offlineLoader.loadManifest("cc0/manifest.json", { bypassCache: true });
+    expect(fetchOffline).toHaveBeenCalledTimes(1);
+    expect(offlineRes.ok).toBe(true);
+    if (offlineRes.ok) {
+      expect(offlineRes.fromCache).toBe(true);
+      expect(offlineRes.manifest.packId).toBe("vocalset-v2");
+    }
+
+    // Timeout fallback serves cached v2 with 1 network attempt.
+    vi.useFakeTimers();
+    const fetchHang = vi.fn<typeof fetch>(() => new Promise<Response>(() => {}));
+    const timeoutLoader = new LazySoundbankLoader({ baseUrl, fetchFn: fetchHang, cacheStorage: fakeCache.storage });
+    const timeoutP = timeoutLoader.loadManifest("cc0/manifest.json", { bypassCache: true, timeoutMs: 25 });
+    await vi.advanceTimersByTimeAsync(30);
+    const timeoutRes = await timeoutP;
+    expect(fetchHang).toHaveBeenCalledTimes(1);
+    expect(timeoutRes.ok).toBe(true);
+    if (timeoutRes.ok) {
+      expect(timeoutRes.fromCache).toBe(true);
+      expect(timeoutRes.manifest.packId).toBe("vocalset-v2");
+    }
+    vi.useRealTimers();
+
+    // Offline with empty cache fails cleanly with 1 attempt.
+    const emptyCache = createFakeCacheStorage();
+    const emptyOffline = vi.fn<typeof fetch>(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const emptyLoader = new LazySoundbankLoader({ baseUrl, fetchFn: emptyOffline, cacheStorage: emptyCache.storage });
+    const emptyRes = await emptyLoader.loadManifest("cc0/manifest.json", { bypassCache: true });
+    expect(emptyOffline).toHaveBeenCalledTimes(1);
+    expect(!emptyRes.ok && emptyRes.reason).toBe("offline");
+
+    // Caller abort and dispose MUST NOT fall back to cache.
+    const abortAc = new AbortController();
+    const abortLoader = new LazySoundbankLoader({
+      baseUrl,
+      fetchFn: vi.fn<typeof fetch>(() => new Promise<Response>(() => {})),
+      cacheStorage: fakeCache.storage,
+    });
+    const abortP = abortLoader.loadManifest("cc0/manifest.json", { bypassCache: true, signal: abortAc.signal });
+    await Promise.resolve();
+    await Promise.resolve();
+    abortAc.abort();
+    const abortRes = await abortP;
+    expect(!abortRes.ok && abortRes.reason).toBe("aborted");
+
+    const disposeLoader = new LazySoundbankLoader({
+      baseUrl,
+      fetchFn: vi.fn<typeof fetch>(() => new Promise<Response>(() => {})),
+      cacheStorage: fakeCache.storage,
+    });
+    const dispP = disposeLoader.loadManifest("cc0/manifest.json", { bypassCache: true });
+    await Promise.resolve();
+    await Promise.resolve();
+    disposeLoader.dispose();
+    const dispRes = await dispP;
+    expect(!dispRes.ok && dispRes.reason).toBe("disposed");
+
+    // Binary assets without bypassCache remain cache-first.
+    const fetchAsset = vi.fn<typeof fetch>(async () => new Response(new Uint8Array([1, 2, 3, 4]), { status: 200 }));
+    const assetLoader = new LazySoundbankLoader({ baseUrl, fetchFn: fetchAsset, cacheStorage: fakeCache.storage });
+    const a1 = await assetLoader.loadAsset("v2/choir/c4.ogg");
+    const a2 = await assetLoader.loadAsset("v2/choir/c4.ogg");
+    expect(a1.ok && !a1.fromCache).toBe(true);
+    expect(a2.ok && a2.fromCache).toBe(true);
+    expect(fetchAsset).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("AC-7 & AC-8: 4-mode lazy registry, generation fencing, teardown & forceSynth", () => {

@@ -134,7 +134,10 @@ function buildVoiceGraph(ctx: AudioContext, buf: AudioBuffer, match: SoundFontZo
   let lfoGain: GainNode | null = null;
   if (expr.vibrato?.enabled && "detune" in source && source.detune != null) {
     lfo = ctx.createOscillator(); lfo.type = "sine"; lfo.frequency.setValueAtTime(expr.vibrato.rateHz, startSec);
-    lfoGain = ctx.createGain(); lfoGain.gain.setValueAtTime(expr.vibrato.depthCents, startSec);
+    lfoGain = ctx.createGain();
+    const onsetEnd = startSec + Math.min(0.25, Math.max(0.01, cmd.durationSec * 0.4));
+    lfoGain.gain.setValueAtTime(0, startSec);
+    lfoGain.gain.linearRampToValueAtTime(expr.vibrato.depthCents, onsetEnd);
     lfo.connect(lfoGain); lfoGain.connect(source.detune);
   }
   // Envelope GainNode allocated last to preserve createdGains.at(-1) invariant.
@@ -312,7 +315,7 @@ export class SoundfontEngine implements SoundEnginePlugin, VoiceRendererPort {
     } else {
       this.notifyLocalMeta(null);
       const mr = await this.deps.soundbankLoader.loadManifest(this.manifestPath, {
-        signal, engineId: "soundfont",
+        signal, engineId: "soundfont", bypassCache: true,
         onProgress: (ev) => emitProgress({ ...ev, fraction: ev.fraction === null ? null : ev.fraction * STAGE1_SHARE }),
       });
       if (!mr.ok) return fail(toFailureReason(mr.reason), mr.detail);

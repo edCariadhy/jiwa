@@ -554,7 +554,14 @@ describe("AC-5, AC-6, AC-7 & AC-8: SoundfontEngine precedence, zero-detach decod
       onProgress: (ev: SoundbankProgressEvent) => { if (ev.fraction !== null) progress.push(ev.fraction); },
     });
     expect(resRemote.ok).toBe(true);
+    expect(loader.loadManifest).toHaveBeenCalledWith(
+      "soundfont/manifest.json",
+      expect.objectContaining({ bypassCache: true })
+    );
     expect(loader.loadAsset).toHaveBeenCalledWith("general.sf3", expect.anything());
+    for (const [, opts] of (loader.loadAsset as ReturnType<typeof vi.fn>).mock.calls) {
+      expect(opts?.bypassCache).not.toBe(true);
+    }
     for (let i = 1; i < progress.length; i += 1) expect(progress[i]!).toBeGreaterThanOrEqual(progress[i - 1]!);
     expect(progress[progress.length - 1]).toBe(1);
 
@@ -670,8 +677,8 @@ describe("AC-5, AC-6, AC-7 & AC-8: SoundfontEngine precedence, zero-detach decod
     });
     const timbre: PartTimbrePlan = {
       partId: "soprano", presetId: "choir-aah", basePresetId: "choir-aah",
-      instrument: "vocal", midiProgram: 53, brightnessPct: 60, attackMs: 40,
-      releaseMs: 200, vibratoDepthCents: 0, vibratoRateTenthsHz: 0, warmthPct: 50, vowelMorphPct: 60,
+      instrument: "vocal", midiProgram: 53, brightnessPct: 58, attackMs: 45,
+      releaseMs: 260, vibratoDepthCents: 12, vibratoRateTenthsHz: 52, warmthPct: 62, vowelMorphPct: 67,
     };
     await engine.activate({ signal: new AbortController().signal, events: [makeEvent("vocal", 69)], partTimbres: [timbre] });
     engine.scheduleNote(makeNoteCmd({ timbre, velocity: 34, endVelocity: 114 }));
@@ -683,6 +690,17 @@ describe("AC-5, AC-6, AC-7 & AC-8: SoundfontEngine precedence, zero-detach decod
     expect(filterCalls.some((c) => c.op === "ramp" && (c.args[0] as number) > (filterCalls[0]!.args[0] as number))).toBe(true);
     expect(velocityToMusicalGain(114, 0.9)).toBeGreaterThan(velocityToMusicalGain(34, 0.9));
     expect(velocityToBrightnessScale(114)).toBeGreaterThan(velocityToBrightnessScale(34));
+
+    // Explicitly elevated vibrato attaches LFO and ramps lfoGain smoothly from 0 to excess cents.
+    audio.order.length = 0;
+    audio.createdGains.length = 0;
+    const boostedTimbre: PartTimbrePlan = { ...timbre, vibratoDepthCents: 30 };
+    engine.scheduleNote(makeNoteCmd({ voiceId: "v-boost", timbre: boostedTimbre, velocity: 80, endVelocity: 80 }));
+    expect(audio.order).toEqual(["source", "filter", "osc", "gain", "gain"]);
+    expect(audio.createdGains[0]!.gain.calls[0]).toEqual({ op: "set", args: [0, 1] });
+    expect(audio.createdGains[0]!.gain.calls[1]!.op).toBe("ramp");
+    expect((audio.createdGains[0]!.gain.calls[1]!.args[0] as number)).toBeCloseTo(18, 6);
+    expect((audio.createdGains[0]!.gain.calls[1]!.args[1] as number)).toBeGreaterThan(1);
 
     // Idempotent stop / deactivate retains cache / non-owning dispose does not dispose shared collaborators.
     engine.cancelVoicesFrom(0);
