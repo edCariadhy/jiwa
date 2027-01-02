@@ -18,6 +18,7 @@ type openWedgeEntry struct {
 // anchor spans and directions never leak across staves on grand-staff parts.
 type staffPendingSpans struct {
 	pendingDyn        []*score.DynamicLevel
+	pendingDirs       [][]pendingDirection
 	pendingWedgeStart []*score.HairpinDirection
 	pendingWedgeStop  []bool
 	lastPitchedID     []score.NodeID
@@ -27,6 +28,7 @@ type staffPendingSpans struct {
 func newStaffPendingSpans(staffCount int) *staffPendingSpans {
 	return &staffPendingSpans{
 		pendingDyn:        make([]*score.DynamicLevel, staffCount),
+		pendingDirs:       make([][]pendingDirection, staffCount),
 		pendingWedgeStart: make([]*score.HairpinDirection, staffCount),
 		pendingWedgeStop:  make([]bool, staffCount),
 		lastPitchedID:     make([]score.NodeID, staffCount),
@@ -78,6 +80,7 @@ func (sp *staffPendingSpans) attachToPitchedNote(st *measureParseState, staffIdx
 		})
 		sp.pendingDyn[staffIdx] = nil
 	}
+	sp.attachDirections(st, staffIdx, stID, eventID)
 	if dir := sp.pendingWedgeStart[staffIdx]; dir != nil {
 		if _, alreadyOpen := sp.openWedge[staffIdx]; alreadyOpen {
 			*st.warnings = append(*st.warnings, Warning{
@@ -118,6 +121,7 @@ func (sp *staffPendingSpans) flushMeasure(st *measureParseState) {
 			})
 			sp.pendingDyn[sIdx] = nil
 		}
+		sp.flushMeasureDirections(st, sIdx)
 	}
 }
 

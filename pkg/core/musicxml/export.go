@@ -36,6 +36,7 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 	slurStarts := make(map[string][]int)
 	slurEnds := make(map[string][]int)
 	dynAtEvent := make(map[string]score.DynamicLevel)
+	dirsAtEvent := make(map[string][]score.Span)
 	hpStarts := make(map[string]score.HairpinDirection)
 	hpEnds := make(map[string]bool)
 
@@ -64,6 +65,8 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 			slurEnds[string(sp.EndEventID)] = append(slurEnds[string(sp.EndEventID)], num)
 		case score.SpanDynamic:
 			dynAtEvent[string(sp.StartEventID)] = sp.Level
+		case score.SpanDirection:
+			dirsAtEvent[string(sp.StartEventID)] = append(dirsAtEvent[string(sp.StartEventID)], sp)
 		case score.SpanHairpin:
 			hpStarts[string(sp.StartEventID)] = sp.Direction
 			hpEnds[string(sp.EndEventID)] = true
@@ -139,6 +142,9 @@ func exportMusicXML(s *score.Score) ([]byte, error) {
 					for eIdx, ev := range v.Events {
 						if lvl, ok := dynAtEvent[ev.EventID]; ok {
 							writeDirectionXML(&buf, fmt.Sprintf("<dynamics><%s/></dynamics>", lvl), sIdx+1, multiStaff)
+						}
+						for _, dirSp := range dirsAtEvent[ev.EventID] {
+							writeTextDirectionXML(&buf, dirSp, sIdx+1, multiStaff)
 						}
 						if dir, ok := hpStarts[ev.EventID]; ok {
 							wType := "crescendo"

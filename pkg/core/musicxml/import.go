@@ -254,6 +254,9 @@ func parseXMLPart(s *score.Score, xp xmlPart, meta xmlScorePart, scan partPreSca
 						}
 					}
 				}
+				for _, pd := range (directionClassifier{}).DecodeDirection(dir, attrValue(item.Attrs, "placement")) {
+					partSpans.addDirection(dirStaffIdx, pd)
+				}
 
 			case "backup":
 				var bf xmlBackupForward
