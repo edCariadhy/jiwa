@@ -8,6 +8,7 @@ import {
   StagePositionVO, getFormantBankSpec,
 } from "./mixAndStage";
 import { LoopWindow, TempoTrainerState } from "./tempoAndLoop";
+import { velocityToBrightnessScale, velocityToMusicalGain } from "./studioExpression";
 import {
   type AdsrTimingParams, BUILTIN_TIMBRE_PRESETS, type BrightnessFilterParams,
   type BuiltinTimbrePresetSpec, type OscWaveform, type SynthTimbreRecipe, type VibratoParams,
@@ -138,9 +139,14 @@ function stepFormantBank(bank: BandpassBiquad[], input: number): number {
   return sum;
 }
 
+function resolveOfflineCutoffHz(note: SlicedRenderNote, velocity: number, sampleRate: number): number {
+  const scaled = note.brightness.cutoffHz * velocityToBrightnessScale(velocity);
+  return clamp(Math.min(scaled, note.stage.lpfHz), MIN_FILTER_HZ, NYQUIST_RATIO * sampleRate);
+}
+
 function computeAdsrGain(t: number, note: SlicedRenderNote): number {
-  const startPeak = clamp((note.velocity / 127) * 0.85, 0.001, 1);
-  const endPeak = clamp((note.endVelocity / 127) * 0.85, 0.001, 1);
+  const startPeak = velocityToMusicalGain(note.velocity, 0.85);
+  const endPeak = velocityToMusicalGain(note.endVelocity, 0.85);
   const sustainEnd = Math.max(0.0001, endPeak * note.recipe.sustainRatio);
   const attackSec = note.adsr.attackSec;
   if (t <= attackSec) return attackSec > 0 ? startPeak * (t / attackSec) : startPeak;
@@ -387,8 +393,10 @@ export function synthesizeNoteIntoBuffer(buffer: StereoPcmBuffer, note: SlicedRe
   const baseFreqHz = 440 * Math.pow(2, (note.midiPitch - 69) / 12);
   const osc2Ratio = Math.pow(2, note.warmth.detuneCents / 1200);
   const oscNorm = 1 + note.warmth.osc2Gain;
-  const cutoffHz = clamp(Math.min(note.brightness.cutoffHz, note.stage.lpfHz), MIN_FILTER_HZ, NYQUIST_RATIO * sr);
-  const lpAlpha = 1 - Math.exp((-TWO_PI * cutoffHz) / sr);
+  const startCutoffHz = resolveOfflineCutoffHz(note, note.velocity, sr);
+  const endCutoffHz = resolveOfflineCutoffHz(note, note.endVelocity, sr);
+  const hasCutoffRamp = Math.abs(endCutoffHz - startCutoffHz) > 1 && note.durSec > 0;
+  let lpAlpha = 1 - Math.exp((-TWO_PI * startCutoffHz) / sr);
   const formants = note.formants ? createFormantBank(note.formants, sr) : null;
   const panAngle = ((note.stage.pan + 1) * Math.PI) / 4;
   const leftPan = Math.cos(panAngle);
@@ -399,6 +407,11 @@ export function synthesizeNoteIntoBuffer(buffer: StereoPcmBuffer, note: SlicedRe
   let p1 = 0, p2 = 0, lpState = 0;
   for (let i = 0; i < sampleCount; i++) {
     const t = i / sr;
+    if (hasCutoffRamp && (i & 31) === 0) {
+      const progress = Math.min(1, t / note.durSec);
+      const cutoffHz = startCutoffHz + (endCutoffHz - startCutoffHz) * progress;
+      lpAlpha = 1 - Math.exp((-TWO_PI * cutoffHz) / sr);
+    }
     const vibCents = note.vibrato.enabled ? note.vibrato.depthCents * Math.sin(TWO_PI * note.vibrato.rateHz * t) : 0;
     const instFreq = vibCents !== 0 ? baseFreqHz * Math.pow(2, vibCents / 1200) : baseFreqHz;
     const raw = (sampleWave(note.recipe.osc1, p1) + note.warmth.osc2Gain * sampleWave(note.recipe.osc2, p2)) / oscNorm;

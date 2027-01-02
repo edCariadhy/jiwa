@@ -11,6 +11,7 @@ import { PlaybackDomainError } from "./core/errors";
 import { HotSwapReconciler, SustainingVoiceLedger } from "./core/hotSwap";
 import { DEFAULT_PART_MIX_POLICY } from "./core/mixAndStage";
 import { buildBusAndMixEffects } from "./core/sessionHelpers";
+import { velocityToBrightnessScale, velocityToMusicalGain } from "./core/studioExpression";
 import {
   BUILTIN_TIMBRE_PRESETS,
   TimbreProfileVO,
@@ -578,9 +579,12 @@ describe("WPD-04: synth, hybrid sample, and audition DSP adapters", () => {
     const lpf = env.createdBiquads.slice(bqBefore)[0]!;
     const expectedLpf = computeBrightnessFilter(440, BUILTIN_TIMBRE_PRESETS.flute.recipe, 80);
     expect(lpf.type).toBe("lowpass");
-    expect(lpf.frequency.value).toBeCloseTo(expectedLpf.cutoffHz, 2);
+    expect(lpf.frequency.value).toBeCloseTo(
+      Math.max(200, Math.min(18000, expectedLpf.cutoffHz * velocityToBrightnessScale(90))),
+      2
+    );
     const voiceEnv = env.createdGains.at(-1)!;
-    expect(voiceEnv.gain.linearRampToValueAtTime).toHaveBeenCalledWith(expect.any(Number), 5.23);
+    expect(voiceEnv.gain.linearRampToValueAtTime).toHaveBeenCalledWith(velocityToMusicalGain(90, 0.85), 5.23);
 
     // LFO suppression when depth=0 or rate=0
     for (const suppressed of [

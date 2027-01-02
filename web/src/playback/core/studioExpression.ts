@@ -56,6 +56,20 @@ function normalizeVelocity(velocity: number): number {
   return Math.min(1, velocity / 127);
 }
 
+/** Exponential perceptual gain curve delivering wide dynamic contrast across markings. */
+export function velocityToMusicalGain(velocity: number, maxGain = 0.9): number {
+  if (!Number.isFinite(velocity) || velocity <= 0) return 0.001;
+  const norm = Math.min(1, velocity / 127);
+  const curved = 0.03 + 0.97 * norm * norm;
+  return clamp(curved * maxGain, 0.001, 1);
+}
+
+/** Monotonic velocity-driven low-pass brightness multiplier in [0.45, 1.25]. */
+export function velocityToBrightnessScale(velocity: number): number {
+  const norm = normalizeVelocity(velocity);
+  return 0.45 + 0.8 * Math.pow(norm, 0.9);
+}
+
 /** Immutable Value Object encapsulating per-family envelope, warmth LPF, and reverb sends. */
 export class StudioExpressionProfile {
   private static readonly cache: Readonly<Record<StudioBankFamily, StudioExpressionProfile>> = {
@@ -107,7 +121,7 @@ export class StudioExpressionProfile {
     return clamp(base, 0.004, Number.isFinite(durationSec) && durationSec > 0 ? Math.max(0.004, durationSec * 0.45) : base);
   }
   computeReleaseSec(): number { return this.releaseSec; }
-  computeLinearGain(velocity: number): number { return !Number.isFinite(velocity) || velocity <= 0 ? 0.001 : clamp((velocity / 127) * 0.9, 0.001, 1); }
+  computeLinearGain(velocity: number): number { return velocityToMusicalGain(velocity, 0.9); }
 }
 
 export const computeVelocityLpfHz = (family: StudioBankFamily, velocity: number, midiPitch: number): number =>

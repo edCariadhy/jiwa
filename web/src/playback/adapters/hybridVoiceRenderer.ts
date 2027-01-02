@@ -1,8 +1,13 @@
+import { velocityToBrightnessScale, velocityToMusicalGain } from "../core/studioExpression";
 import { TimbreProfileVO, shouldUseSampleLayerForTimbre } from "../core/timbrePresets";
 import type { SampleLoaderPort, ScheduledNoteCommand, VoiceRendererPort } from "../ports";
 import type { WebAudioPartMixBusAdapter } from "./partMixBus";
 import { SynthFallbackVoiceAdapter } from "./synthFallbackVoice";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
+
+function clampLiveCutoffHz(baseCutoffHz: number, velocity: number): number {
+  return Math.max(200, Math.min(18000, baseCutoffHz * velocityToBrightnessScale(velocity)));
+}
 
 interface ActiveSampleVoice {
   readonly voiceId: string;
@@ -65,8 +70,8 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
 
     const sources: AudioBufferSourceNode[] = [];
     const gains: GainNode[] = [];
-    const startGain = Math.max(0.001, Math.min(1, (cmd.velocity / 127) * 0.9));
-    const endGain = Math.max(0.001, Math.min(1, (cmd.endVelocity / 127) * 0.9));
+    const startGain = velocityToMusicalGain(cmd.velocity, 0.9);
+    const endGain = velocityToMusicalGain(cmd.endVelocity, 0.9);
     const noteEndSec = cmd.audioStartSec + cmd.durationSec;
     const releaseEndSec = noteEndSec + this.releaseFadeSec;
 
@@ -197,8 +202,10 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
     const start = cmd.audioStartSec;
     const noteEnd = start + cmd.durationSec;
     const releaseEnd = noteEnd + adsr.releaseSec;
-    const startGain = Math.max(0.001, Math.min(1, (cmd.velocity / 127) * 0.9));
-    const endGain = Math.max(0.001, Math.min(1, (cmd.endVelocity / 127) * 0.9));
+    const startGain = velocityToMusicalGain(cmd.velocity, 0.9);
+    const endGain = velocityToMusicalGain(cmd.endVelocity, 0.9);
+    const startCutoff = clampLiveCutoffHz(lpfParams.cutoffHz, cmd.velocity);
+    const endCutoff = clampLiveCutoffHz(lpfParams.cutoffHz, cmd.endVelocity);
 
     const source = ctx.createBufferSource();
     source.buffer = asset.audioBuffer;
@@ -211,7 +218,10 @@ export class HybridSampleVoiceAdapter implements VoiceRendererPort {
 
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(lpfParams.cutoffHz, start);
+    filter.frequency.setValueAtTime(startCutoff, start);
+    if (Math.abs(endCutoff - startCutoff) > 1 && noteEnd > start) {
+      filter.frequency.linearRampToValueAtTime(endCutoff, noteEnd);
+    }
     filter.Q.setValueAtTime(lpfParams.q, start);
 
     const lfos: OscillatorNode[] = [];
