@@ -9,6 +9,8 @@ import {
   type ScoreCorePort,
   type ScoreDTO,
   type StemExportPort,
+  type StemExportRequest,
+  type StemExportResult,
 } from "../../contracts";
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import { EditorSession, EditorSessionFactory } from "../domain/editorSession";
@@ -32,6 +34,7 @@ import type {
   ScoreInteropPort,
   ScorePersistencePort,
   ScoreQueryPort,
+  StudioRenderPort,
   TimbreStoragePort,
   UiInteractionPort,
 } from "../domain/ports";
@@ -124,6 +127,7 @@ export interface EditorShellDeps {
   readonly files: BrowserFilePort;
   readonly stemExporter?: StemExportPort;
   readonly loadStemExporter?: () => Promise<StemExportPort>;
+  readonly studioRenderPort?: StudioRenderPort;
   readonly timbreStorage?: TimbreStoragePort;
   readonly agentBridge?: AgentBridgePort;
   readonly barReview?: BarReviewOverlayPort;
@@ -432,6 +436,18 @@ export class EditorShell {
         sampleAudioFrame: resolvePlaybackAudioFrameSampler(this.deps.pbCtrl),
       },
       ensureMcpReady: () => this.ensureEnginesReady(),
+      studioRenderPort: this.deps.studioRenderPort,
+      exportStudioRenderWav: () => this.exportFullScoreWavForStudioRender(),
+      stopScorePlayback: () => {
+        this.dispatch({ type: "StopRequested" });
+        this.deps.pbCtrl.stop();
+      },
+      startScorePlayback: () => {
+        this.deps.pbCtrl.unlock();
+        this.dispatch({ type: "PlayToggle" });
+      },
+      downloadAudioFile: (filename, bytes, mimeType) => this.deps.files.downloadTextFile(filename, bytes, mimeType),
+      getViewportWidth: () => this.config.viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 1200),
       loaders: this.deps.panelLoaders,
       onLoadError: this.deps.onPanelLoadError,
     });
@@ -513,6 +529,9 @@ export class EditorShell {
 
   public dispatch(action: EditorAction): void {
     if (this.disposed) return;
+    if (action.type === "VisibilityHidden" || action.type === "BootToEmpty" || action.type === "BootSucceeded") {
+      this.lazyPanels?.pauseStudioRenderAudio();
+    }
     if (action.type === "BootToEmpty") {
       this.loadEpoch.invalidate();
     }
@@ -650,6 +669,7 @@ export class EditorShell {
       switch (eff.type) {
         case "HydrateRehearsalLink": {
           this.loadEpoch.invalidate();
+          this.lazyPanels?.pauseStudioRenderAudio();
           this.teardownGhostDiffAudio();
           this.lazyPanels.stopHeroAudition();
           if (!this.enginesReady) {
@@ -662,6 +682,7 @@ export class EditorShell {
         }
         case "CreateEnsemblePreset": {
           this.loadEpoch.invalidate();
+          this.lazyPanels?.pauseStudioRenderAudio();
           this.teardownGhostDiffAudio();
           this.lazyPanels.stopHeroAudition();
           if (!this.enginesReady) {
@@ -678,6 +699,7 @@ export class EditorShell {
           break;
         }
         case "LoadDemo": {
+          this.lazyPanels?.pauseStudioRenderAudio();
           this.teardownGhostDiffAudio();
           this.lazyPanels.stopHeroAudition();
           this.deps.pbCtrl.stop();
@@ -736,6 +758,7 @@ export class EditorShell {
         case "PickAndLoadJson":
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
           this.loadEpoch.invalidate();
+          this.lazyPanels?.pauseStudioRenderAudio();
           this.teardownGhostDiffAudio();
           this.lazyPanels.stopHeroAudition();
           this.deps.pbCtrl.stop();
@@ -744,6 +767,7 @@ export class EditorShell {
         case "PickAndImportMusicXml":
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
           this.loadEpoch.invalidate();
+          this.lazyPanels?.pauseStudioRenderAudio();
           this.teardownGhostDiffAudio();
           this.lazyPanels.stopHeroAudition();
           this.deps.pbCtrl.stop();
@@ -752,6 +776,7 @@ export class EditorShell {
         case "ConfirmReturnToStudioHome": {
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
           this.loadEpoch.invalidate();
+          this.lazyPanels?.pauseStudioRenderAudio();
           this.lazyNotasiLens.cancelPending();
           if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
             cancelAnimationFrame(this.renderRafId);
@@ -842,6 +867,7 @@ export class EditorShell {
           this.deps.pbCtrl.unlock();
           break;
         case "StartPlayback": {
+          this.lazyPanels?.pauseStudioRenderAudio();
           const originalPlan = this.ensureCachedPlan();
           const plan = this.audition.resolveActivePlan(snap, originalPlan) ?? originalPlan;
           if (!this.planLoadedInPlayback) {
@@ -928,6 +954,7 @@ export class EditorShell {
             this.revertingAuditionError = false;
             break;
           }
+          this.lazyPanels?.pauseStudioRenderAudio();
           const res = this.audition.switchTrack({
             track: eff.track,
             snap,
@@ -965,6 +992,7 @@ export class EditorShell {
         }
         case "CommitGhostFullScore": {
           this.loadEpoch.invalidate();
+          this.lazyPanels?.pauseStudioRenderAudio();
           this.teardownGhostDiffAudio();
           this.recordCoreCall();
           const res = this.deps.corePersist.loadJson(eff.scoreJson);
@@ -1236,6 +1264,38 @@ export class EditorShell {
     }
     if (this.disposed || this.session.snapshot().score !== eff.currentScore) return;
     this.runSyncAgentValidation(eff);
+  }
+
+  private async exportFullScoreWavForStudioRender(): Promise<StemExportResult> {
+    if (this.disposed) throw new Error("Editor has been disposed.");
+    const snap = this.session.snapshot();
+    if (!snap.score) throw new Error("Open or create a score before rendering studio audio.");
+    if (!this.resolvedStemExporter && !this.deps.loadStemExporter) {
+      throw new Error("Offline WAV stem exporter is unavailable.");
+    }
+    if (this.stemBusyTarget !== null) {
+      throw new Error("Another audio export is already in progress.");
+    }
+    this.stemBusyTarget = "studio-render";
+    try {
+      const exporter = this.resolvedStemExporter ?? await this.deps.loadStemExporter!();
+      if (this.disposed) throw new Error("Editor has been disposed.");
+      this.resolvedStemExporter = exporter;
+      const cur = this.session.snapshot();
+      if (!cur.score) throw new Error("Open or create a score before rendering studio audio.");
+      const plan = this.ensureCachedPlan();
+      const req: StemExportRequest = {
+        plan,
+        mix: { mode: "full", focusedPartId: null, mutedPartIds: [] },
+        loopBracket: cur.rehearsal.loopBracket,
+        tempo: cur.rehearsal.tempoTrainer,
+        stagePositions: Object.fromEntries(cur.rehearsal.stagePositions.entries()),
+        sampleRate: 22050,
+      };
+      return exporter.renderStem(req);
+    } finally {
+      if (this.stemBusyTarget === "studio-render") this.stemBusyTarget = null;
+    }
   }
 
   private resolveStemExportSlot(): ShareSheetStemExportSlot | null {

@@ -283,7 +283,7 @@ export class StudioRenderPanelView {
     this.promptInput.rows = 3; this.promptInput.placeholder = "Describe acoustic timbre, hall reverb, and phrasing...";
 
     this.renderBtn = mkBtn("jiwa-btn jiwa-studio-render-primary", "studio-render-btn", "Render Studio Audio", () => this.handleRenderClick());
-    this.cancelBtn = mkBtn("jiwa-btn jiwa-studio-render-secondary", "studio-render-cancel-btn", "Cancel", () => this.applyTransition({ type: "CancelRender" }));
+    this.cancelBtn = mkBtn("jiwa-btn jiwa-studio-render-secondary", "studio-render-cancel-btn", "Cancel", () => { this.applyTransition({ type: "CancelRender" }); this.syncUi(); });
     this.cancelBtn.hidden = true;
     const actionRow = el("div", "jiwa-studio-render-row"); actionRow.append(this.renderBtn, this.cancelBtn);
 
