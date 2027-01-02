@@ -178,3 +178,35 @@ export {
   IsValidByokProtocolSpec,
   IsWithinAgentBoundsSpec,
 } from "./agent";
+
+export type {
+  StudioRenderAuditionTrack,
+  StudioRenderBoundsInput,
+  StudioRenderConfig,
+  StudioRenderError,
+  StudioRenderErrorStage,
+  StudioRenderFailure,
+  StudioRenderProvider,
+  StudioRenderRedactedConfig,
+  StudioRenderRequest,
+  StudioRenderResult,
+  StudioRenderStorageMode,
+  StudioRenderSuccess,
+} from "./studioRender";
+
+export {
+  STUDIO_RENDER_AUDITION_TRACKS,
+  STUDIO_RENDER_ERROR_STAGES,
+  STUDIO_RENDER_MAX_DURATION_SEC,
+  STUDIO_RENDER_MAX_OUTPUT_BYTES,
+  STUDIO_RENDER_MAX_PROMPT_CHARS,
+  STUDIO_RENDER_MAX_SAMPLE_RATE,
+  STUDIO_RENDER_MAX_WAV_BYTES,
+  STUDIO_RENDER_MIN_SAMPLE_RATE,
+  STUDIO_RENDER_MIN_WAV_BYTES,
+  STUDIO_RENDER_PROVIDERS,
+  STUDIO_RENDER_STORAGE_MODES,
+  StudioRenderBoundsVO,
+  StudioRenderConfigVO,
+  StudioRenderErrorVO,
+} from "./studioRender";
