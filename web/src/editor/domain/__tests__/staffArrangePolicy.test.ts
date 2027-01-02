@@ -309,6 +309,7 @@ describe("StaffArrangePolicy focus, part-edit reconciliation & dynamic fallback 
       selection: Selection2D.single(score, "ev_p_a_1_2"),
       timbrePanelOpen: true,
       timbreTargetPartId: "p_a",
+      timbreTargetPartIds: ["p_a", "p_t"],
     };
 
     const focused = StaffArrangePolicy.applyFocusPart("p_b", snap);
@@ -317,11 +318,13 @@ describe("StaffArrangePolicy focus, part-edit reconciliation & dynamic fallback 
     expect(focused.state.cursor.measureId).toBe("m2");
     expect(focused.state.selection).toBeNull();
     expect(focused.state.timbreTargetPartId).toBe("p_b");
+    expect(focused.state.timbreTargetPartIds).toEqual(["p_b"]);
     expect(focused.effects).toEqual([{ type: "RenderOverlay" }]);
 
-    // Closed timbre panel leaves timbreTargetPartId unchanged
+    // Closed timbre panel leaves timbreTargetPartId and timbreTargetPartIds unchanged
     const closedRes = StaffArrangePolicy.applyFocusPart("p_t", { ...snap, timbrePanelOpen: false });
     expect(closedRes.state.timbreTargetPartId).toBe("p_a");
+    expect(closedRes.state.timbreTargetPartIds).toEqual(["p_a", "p_t"]);
 
     // Unknown partId is a safe no-op
     const noop = StaffArrangePolicy.applyFocusPart("p_missing", snap);

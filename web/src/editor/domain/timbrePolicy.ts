@@ -6,25 +6,18 @@ import type { EditorAction, EditorSnapshot } from "./actions";
 import type { CursorPosition } from "./cursor";
 import type { EditorEffect } from "./effects";
 import { BaseSpec } from "./specifications";
+import { TimbreMultiPartPolicy, TimbreTargetSetVO, type MultiPartTimbreSummary } from "./timbreMultiPartPolicy";
 
 export type TimbreShapeKey = keyof TimbreShape;
 export type TimbreAction = Extract<EditorAction, {
   type: "HydrateStoredCustomTimbres" | "ToggleTimbrePanel" | "CloseTimbrePanel" | "SelectTimbrePart"
-    | "SetPartTimbrePreset" | "UpdatePartTimbreShape" | "ResetPartTimbre" | "SaveCustomTimbre" | "DeleteCustomTimbre";
+    | "ToggleTimbrePart" | "SelectTimbreGroup" | "SetPartTimbrePreset" | "UpdatePartTimbreShape" | "ResetPartTimbre" | "SaveCustomTimbre" | "DeleteCustomTimbre";
 }>;
 
 export interface EditorBuiltinTimbreSpec {
-  readonly id: BuiltinTimbrePresetID;
-  readonly displayName: string;
-  readonly instrument: InstrumentKind;
-  readonly midiProgram: number;
-  readonly brightnessPct: number;
-  readonly attackMs: number;
-  readonly releaseMs: number;
-  readonly vibratoDepthCents: number;
-  readonly vibratoRateTenthsHz: number;
-  readonly warmthPct: number;
-  readonly vowelMorphPct: number;
+  readonly id: BuiltinTimbrePresetID; readonly displayName: string; readonly instrument: InstrumentKind; readonly midiProgram: number;
+  readonly brightnessPct: number; readonly attackMs: number; readonly releaseMs: number;
+  readonly vibratoDepthCents: number; readonly vibratoRateTenthsHz: number; readonly warmthPct: number; readonly vowelMorphPct: number;
 }
 
 export type ResolvedShapeValues = { readonly [K in TimbreShapeKey]: number };
@@ -264,8 +257,12 @@ function handleDeletePreset(
   return { state, effects };
 }
 
+function collapseCommands(commands: readonly Command[], label: string): Command | null {
+  return commands.length === 0 ? null : commands.length === 1 ? commands[0]! : { type: "BatchCommand", commands, label };
+}
+
 function handleMutatingTimbreAction(
-  action: Exclude<TimbreAction, { type: "HydrateStoredCustomTimbres" | "ToggleTimbrePanel" | "CloseTimbrePanel" | "SelectTimbrePart" }>,
+  action: Exclude<TimbreAction, { type: "HydrateStoredCustomTimbres" | "ToggleTimbrePanel" | "CloseTimbrePanel" | "SelectTimbrePart" | "ToggleTimbrePart" | "SelectTimbreGroup" }>,
   snap: EditorSnapshot,
 ): { readonly state: EditorSnapshot; readonly effects: readonly EditorEffect[] } {
   if (!CAN_MUTATE_TIMBRE_SPEC.isSatisfiedBy({ score: snap.score, readOnlyHashLock: snap.rehearsal.readOnlyHashLock })) {
@@ -274,35 +271,36 @@ function handleMutatingTimbreAction(
   }
   const score = snap.score!;
   if (action.type === "DeleteCustomTimbre") return handleDeletePreset(action.id, snap);
-  const partId = TimbrePolicy.resolveTargetPartId(score, action.partId ?? snap.timbreTargetPartId, snap.cursor);
-  if (!partId) return { state: snap, effects: [] };
+  const targetPartIds = action.partId
+    ? TimbreMultiPartPolicy.resolveTargetPartIds(score, [action.partId], action.partId, snap.cursor)
+    : TimbreMultiPartPolicy.resolveTargetPartIds(score, snap.timbreTargetPartIds, snap.timbreTargetPartId, snap.cursor);
+  if (targetPartIds.length === 0) return { state: snap, effects: [] };
   if (action.type === "SaveCustomTimbre") {
-    const res = TimbrePolicy.buildSaveCustomPreset(score, partId, action.name, snap.storedCustomTimbres);
+    const res = TimbrePolicy.buildSaveCustomPreset(score, targetPartIds[0]!, action.name, snap.storedCustomTimbres);
     return { state: snap, effects: [res.ok ? { type: "DispatchTimbreCommand", command: { type: "SaveCustomTimbre", preset: res.preset } } : { type: "AnnouncePolite", message: res.error }] };
   }
   const cmd = action.type === "SetPartTimbrePreset"
-    ? TimbrePolicy.buildSetPresetCommand(score, partId, action.presetId, snap.storedCustomTimbres)
+    ? TimbrePolicy.buildSetPresetCommandForParts(score, targetPartIds, action.presetId, snap.storedCustomTimbres)
     : action.type === "UpdatePartTimbreShape"
-      ? TimbrePolicy.buildUpdateShapeCommand(score, partId, action.patch, snap.storedCustomTimbres)
-      : TimbrePolicy.buildResetCommand(score, partId);
+      ? TimbrePolicy.buildUpdateShapeCommandForParts(score, targetPartIds, action.patch, snap.storedCustomTimbres)
+      : TimbrePolicy.buildResetCommandForParts(score, targetPartIds);
   return { state: snap, effects: cmd ? [{ type: "DispatchTimbreCommand", command: cmd }] : [] };
 }
 
 /** Pure domain Policy consolidating the 14-preset catalog, validation, slugging, dedup, rehydration, and audition projection. */
 export class TimbrePolicy {
+  public static initialSnapshotFields() { return { timbrePanelOpen: false, timbreTargetPartId: null as string | null, timbreTargetPartIds: [] as readonly string[], storedCustomTimbres: [] as readonly CustomTimbrePreset[], hydratedCustomTimbreIds: [] as readonly string[] }; }
+  public static targetsForScore(score: ScoreDTO) { const first = score.parts[0]?.partId ?? null; return { timbreTargetPartId: first, timbreTargetPartIds: first ? [first] : [] as readonly string[] }; }
   public static lookupBuiltin(id: string): EditorBuiltinTimbreSpec | undefined { return BUILTIN_INDEX.get(id); }
   public static isBuiltinPresetId(id: string): id is BuiltinTimbrePresetID { return BUILTIN_INDEX.has(id); }
   public static extractCustomId(presetId: string): string | null { return presetId.startsWith("custom:") && presetId.length > 7 ? presetId.slice(7) : null; }
 
   public static defaultPresetForRole(role: PartRole): BuiltinTimbrePresetID {
-    switch (role) {
-      case "piano": return "grand-piano";
-      case "violin": case "viola": case "cello": return "bowed-strings";
-      case "clarinet": return "clarinet";
-      case "horn": return "french-horn";
-      case "organ": return "pipe-organ";
-      default: return "choir-aah";
-    }
+    if (role === "piano") return "grand-piano";
+    if (role === "violin" || role === "viola" || role === "cello") return "bowed-strings";
+    if (role === "clarinet") return "clarinet";
+    if (role === "horn") return "french-horn";
+    return role === "organ" ? "pipe-organ" : "choir-aah";
   }
 
   public static resolveTargetPartId(score: ScoreDTO | null, explicitPartId: string | null | undefined, cursor?: CursorPosition): string | null {
@@ -355,33 +353,51 @@ export class TimbrePolicy {
     return out;
   }
 
-  public static buildSetPresetCommand(score: ScoreDTO, partId: string, presetId: TimbrePresetID, storedCustomTimbres: readonly CustomTimbrePreset[] = []): Command | null {
-    const part = score.parts.find((p) => p.partId === partId);
-    if (!part) return null;
+  public static summarizeMultiPartTimbre(score: ScoreDTO | null, targetPartIds: readonly string[], storedCustomTimbres: readonly CustomTimbrePreset[] = []): MultiPartTimbreSummary {
+    const merged = score ? TimbrePolicy.mergeCustomPresets(score.customTimbres ?? [], storedCustomTimbres) : [];
+    return TimbreMultiPartPolicy.summarizeMultiPartTimbre(score, targetPartIds, (part) => {
+      const eff = TimbrePolicy.resolveEffectiveTimbre(part, merged);
+      return eff ? { presetId: eff.presetId, values: eff.values } : null;
+    });
+  }
+
+  public static buildSetPresetCommandForParts(score: ScoreDTO, partIds: readonly string[], presetId: TimbrePresetID, storedCustomTimbres: readonly CustomTimbrePreset[] = []): Command | null {
+    const ids = TimbreTargetSetVO.fromIds(score, partIds).partIds();
+    if (ids.length === 0) return null;
+    const parts = ids.map((id) => score.parts.find((p) => p.partId === id)!);
     const customId = TimbrePolicy.extractCustomId(presetId);
+    const candidate: PartTimbre = { presetId };
     if (customId) {
       const inScore = (score.customTimbres ?? []).find((p) => p.id === customId);
       const found = inScore ?? storedCustomTimbres.find((p) => p.id === customId);
       if (!found) return null;
-      const candidate: PartTimbre = { presetId };
-      if (inScore && equalPartTimbre(part.timbre, candidate)) return null;
-      const setCmd: Command = { type: "SetPartTimbre", partId, timbre: candidate };
-      return inScore ? setCmd : { type: "BatchCommand", commands: [{ type: "SaveCustomTimbre", preset: found }, setCmd], label: "rehydrate-timbre" };
+      const setCmds: Command[] = parts.filter((p) => !inScore || !equalPartTimbre(p.timbre, candidate)).map((p) => ({ type: "SetPartTimbre", partId: p.partId, timbre: candidate }));
+      if (setCmds.length === 0) return null;
+      return inScore ? collapseCommands(setCmds, "multi-part-timbre") : collapseCommands([{ type: "SaveCustomTimbre", preset: found }, ...setCmds], parts.length === 1 ? "rehydrate-timbre" : "multi-part-timbre");
     }
     if (!TimbrePolicy.isBuiltinPresetId(presetId)) return null;
-    const candidate: PartTimbre = { presetId };
-    return equalPartTimbre(part.timbre, candidate) ? null : { type: "SetPartTimbre", partId, timbre: candidate };
+    return collapseCommands(parts.filter((p) => !equalPartTimbre(p.timbre, candidate)).map((p) => ({ type: "SetPartTimbre", partId: p.partId, timbre: candidate })), "multi-part-timbre");
   }
 
-  public static buildUpdateShapeCommand(score: ScoreDTO, partId: string, patch: TimbreShape, storedCustomTimbres: readonly CustomTimbrePreset[] = []): Command | null {
-    const part = score.parts.find((p) => p.partId === partId);
-    if (!part) return null;
-    const base = resolveBaseLayer(part, TimbrePolicy.mergeCustomPresets(score.customTimbres ?? [], storedCustomTimbres));
-    if (!base) return null;
-    const nextShape = TimbreShapeDraftVO.fromShape(part.timbre?.shape).withPatch(patch).pruneAgainst(base.baseShape).toDTO();
-    const candidate: PartTimbre = nextShape ? { presetId: base.presetId, shape: nextShape } : { presetId: base.presetId };
-    return equalPartTimbre(part.timbre, candidate) ? null : { type: "SetPartTimbre", partId, timbre: candidate };
+  public static buildSetPresetCommand(score: ScoreDTO, partId: string, presetId: TimbrePresetID, storedCustomTimbres: readonly CustomTimbrePreset[] = []): Command | null { return TimbrePolicy.buildSetPresetCommandForParts(score, [partId], presetId, storedCustomTimbres); }
+
+  public static buildUpdateShapeCommandForParts(score: ScoreDTO, partIds: readonly string[], patch: TimbreShape, storedCustomTimbres: readonly CustomTimbrePreset[] = []): Command | null {
+    const ids = TimbreTargetSetVO.fromIds(score, partIds).partIds();
+    if (ids.length === 0) return null;
+    const merged = TimbrePolicy.mergeCustomPresets(score.customTimbres ?? [], storedCustomTimbres);
+    const cmds: Command[] = [];
+    for (const partId of ids) {
+      const part = score.parts.find((p) => p.partId === partId)!;
+      const base = resolveBaseLayer(part, merged);
+      if (!base) continue;
+      const nextShape = TimbreShapeDraftVO.fromShape(part.timbre?.shape).withPatch(patch).pruneAgainst(base.baseShape).toDTO();
+      const candidate: PartTimbre = nextShape ? { presetId: base.presetId, shape: nextShape } : { presetId: base.presetId };
+      if (!equalPartTimbre(part.timbre, candidate)) cmds.push({ type: "SetPartTimbre", partId, timbre: candidate });
+    }
+    return collapseCommands(cmds, "multi-part-timbre-shape");
   }
+
+  public static buildUpdateShapeCommand(score: ScoreDTO, partId: string, patch: TimbreShape, storedCustomTimbres: readonly CustomTimbrePreset[] = []): Command | null { return TimbrePolicy.buildUpdateShapeCommandForParts(score, [partId], patch, storedCustomTimbres); }
 
   public static buildSaveCustomPreset(
     score: ScoreDTO, partId: string, rawName: string, storedCustomTimbres: readonly CustomTimbrePreset[] = [],
@@ -396,10 +412,10 @@ export class TimbrePolicy {
     return { ok: true, preset: Object.freeze({ id: parsed.value.slug(), name: parsed.value.displayName(), basePresetId: eff.baseSpec.id, ...(shape ? { shape } : {}) }) };
   }
 
-  public static buildResetCommand(score: ScoreDTO, partId: string): Command | null {
-    const part = score.parts.find((p) => p.partId === partId);
-    return !part || part.timbre === undefined ? null : { type: "SetPartTimbre", partId, timbre: null };
+  public static buildResetCommandForParts(score: ScoreDTO, partIds: readonly string[]): Command | null {
+    return collapseCommands(TimbreTargetSetVO.fromIds(score, partIds).partIds().filter((id) => score.parts.find((p) => p.partId === id)?.timbre !== undefined).map((partId) => ({ type: "SetPartTimbre", partId, timbre: null })), "multi-part-timbre-reset");
   }
+  public static buildResetCommand(score: ScoreDTO, partId: string): Command | null { return TimbrePolicy.buildResetCommandForParts(score, [partId]); }
 
   public static applyAction(action: TimbreAction, snap: EditorSnapshot): { readonly state: EditorSnapshot; readonly effects: readonly EditorEffect[] } {
     if (action.type === "HydrateStoredCustomTimbres") {
@@ -410,36 +426,37 @@ export class TimbrePolicy {
       if (!snap.score) return { state: snap, effects: [] };
       const open = action.open ?? !snap.timbrePanelOpen;
       if (!open) return { state: { ...snap, timbrePanelOpen: false }, effects: [{ type: "FocusCanvas" }] };
-      return { state: { ...snap, timbrePanelOpen: true, timbreTargetPartId: TimbrePolicy.resolveTargetPartId(snap.score, action.partId ?? snap.timbreTargetPartId, snap.cursor) }, effects: [] };
+      const ids = TimbreMultiPartPolicy.resolvePanelOpenTargetPartIds(snap.score, action.partId, snap.selection, snap.timbreTargetPartIds, snap.timbreTargetPartId, snap.cursor);
+      return { state: { ...snap, timbrePanelOpen: true, timbreTargetPartIds: ids, timbreTargetPartId: ids[0] ?? null }, effects: [] };
     }
-    if (action.type === "CloseTimbrePanel") {
-      return snap.timbrePanelOpen ? { state: { ...snap, timbrePanelOpen: false }, effects: [{ type: "FocusCanvas" }] } : { state: snap, effects: [] };
+    if (action.type === "CloseTimbrePanel") return snap.timbrePanelOpen ? { state: { ...snap, timbrePanelOpen: false }, effects: [{ type: "FocusCanvas" }] } : { state: snap, effects: [] };
+    if (action.type === "SelectTimbrePart") return snap.score?.parts.some((p) => p.partId === action.partId) ? { state: { ...snap, timbreTargetPartId: action.partId, timbreTargetPartIds: [action.partId] }, effects: [] } : { state: snap, effects: [] };
+    if (action.type === "ToggleTimbrePart") {
+      if (!snap.score) return { state: snap, effects: [] };
+      const seed = snap.timbreTargetPartIds.length > 0 ? snap.timbreTargetPartIds : (snap.timbreTargetPartId ? [snap.timbreTargetPartId] : []);
+      const res = TimbreMultiPartPolicy.togglePartId(snap.score, seed, action.partId);
+      if (!res.ok) return { state: snap, effects: [{ type: "AnnouncePolite", message: res.reason }] };
+      return { state: { ...snap, timbreTargetPartIds: res.targetPartIds, timbreTargetPartId: res.targetPartIds[0] ?? null }, effects: [] };
     }
-    if (action.type === "SelectTimbrePart") {
-      const exists = snap.score?.parts.some((p) => p.partId === action.partId) ?? false;
-      return exists ? { state: { ...snap, timbreTargetPartId: action.partId }, effects: [] } : { state: snap, effects: [] };
+    if (action.type === "SelectTimbreGroup") {
+      if (!snap.score) return { state: snap, effects: [] };
+      const ids = TimbreMultiPartPolicy.resolveGroupPartIds(snap.score, action.group);
+      return ids.length === 0 ? { state: snap, effects: [] } : { state: { ...snap, timbreTargetPartIds: ids, timbreTargetPartId: ids[0]! }, effects: [] };
     }
     return handleMutatingTimbreAction(action, snap);
   }
 
   public static reconcileAfterDispatch(
-    origin: Extract<EditorAction, { type: "DispatchSucceeded" }>["origin"],
-    prevSnap: EditorSnapshot,
-    nextScore: ScoreDTO,
-  ): {
-    readonly timbreTargetPartId: string | null;
-    readonly storedCustomTimbres: readonly CustomTimbrePreset[];
-    readonly hydratedCustomTimbreIds: readonly string[];
-    readonly effects: readonly EditorEffect[];
-  } {
-    const timbreTargetPartId = prevSnap.timbreTargetPartId && nextScore.parts.some((p) => p.partId === prevSnap.timbreTargetPartId) ? prevSnap.timbreTargetPartId : null;
+    origin: Extract<EditorAction, { type: "DispatchSucceeded" }>["origin"], prevSnap: EditorSnapshot, nextScore: ScoreDTO,
+  ): { readonly timbreTargetPartId: string | null; readonly timbreTargetPartIds: readonly string[]; readonly storedCustomTimbres: readonly CustomTimbrePreset[]; readonly hydratedCustomTimbreIds: readonly string[]; readonly effects: readonly EditorEffect[] } {
+    const timbreTargetPartIds = TimbreMultiPartPolicy.reconcileTargetPartIds(origin, prevSnap.timbreTargetPartIds, prevSnap.timbreTargetPartId, nextScore);
+    const timbreTargetPartId = timbreTargetPartIds[0] ?? null;
     if (origin !== "timbre" && origin !== "edit") {
-      return { timbreTargetPartId, storedCustomTimbres: prevSnap.storedCustomTimbres, hydratedCustomTimbreIds: prevSnap.hydratedCustomTimbreIds, effects: [] };
+      return { timbreTargetPartId, timbreTargetPartIds, storedCustomTimbres: prevSnap.storedCustomTimbres, hydratedCustomTimbreIds: prevSnap.hydratedCustomTimbreIds, effects: [] };
     }
     const nextPresets = nextScore.customTimbres ?? [];
     const upserted = upsertStoredPresets(prevSnap.storedCustomTimbres, nextPresets);
-    let nextStored = upserted.next;
-    let changed = upserted.changed;
+    let nextStored = upserted.next, changed = upserted.changed;
     if (origin === "edit") {
       const hydrated = new Set(prevSnap.hydratedCustomTimbreIds);
       const nextIds = new Set(nextPresets.map((p) => p.id));
@@ -450,7 +467,7 @@ export class TimbrePolicy {
       }
     }
     return {
-      timbreTargetPartId, storedCustomTimbres: nextStored, hydratedCustomTimbreIds: prevSnap.hydratedCustomTimbreIds,
+      timbreTargetPartId, timbreTargetPartIds, storedCustomTimbres: nextStored, hydratedCustomTimbreIds: prevSnap.hydratedCustomTimbreIds,
       effects: changed ? [{ type: "PersistCustomTimbres", presets: nextStored }] : [],
     };
   }

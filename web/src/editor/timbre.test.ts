@@ -31,6 +31,15 @@ import type {
 } from "./adapters/editorSoundEnginePort";
 import { CUSTOM_TIMBRES_STORAGE_KEY, TimbreStorageAdapter } from "./adapters/timbreStorageAdapter";
 import { EditorSession, EditorSessionFactory } from "./domain/editorSession";
+import { CursorPosition } from "./domain/cursor";
+import { Selection2D } from "./domain/selection2d";
+import {
+  RoleSectionGroupSpec,
+  SOLE_TARGET_GUARD_MESSAGE,
+  TimbreMultiPartPolicy,
+  TimbreTargetSetVO,
+  UI_MIXED_SHAPE_KEYS,
+} from "./domain/timbreMultiPartPolicy";
 import {
   CanMutateTimbreSpec,
   CustomTimbreNameVO,
@@ -559,6 +568,456 @@ describe("ETD-04: static domain purity guards", () => {
       const src = readFileSync(join(domainDir, entry.name), "utf8");
       expect(src, `localStorage found in ${entry.name}`).not.toMatch(/\blocalStorage\b/);
     }
+  });
+});
+
+function makePartFixture(partId: string, name: string, shortName: string, role: ScoreDTO["parts"][number]["role"], clef: "treble" | "treble-8vb" | "alto" | "bass" = "treble", timbre?: ScoreDTO["parts"][number]["timbre"]): ScoreDTO["parts"][number] {
+  return {
+    partId,
+    name,
+    shortName,
+    role,
+    ...(timbre ? { timbre } : {}),
+    staves: [{
+      staffId: `s_${partId}`,
+      clef,
+      measures: [{
+        measureId: "m1",
+        voices: [{
+          voiceId: `v_${partId}`,
+          events: [{ eventId: `e_${partId}`, kind: "note", duration: { num: 1, den: 1 }, pitch: { step: "C", alter: 0, octave: 4 } }],
+        }],
+      }],
+    }],
+  };
+}
+
+function makeTopologyScore(parts: ScoreDTO["parts"], customTimbres: CustomTimbrePreset[] = []): ScoreDTO {
+  return {
+    schemaVersion: "2.0",
+    nextId: 50,
+    metadata: { title: "Topology", composer: "Test" },
+    measureMap: [{ measureId: "m1", index: 0, timeSignature: { beats: 4, beatType: 4 } }],
+    parts,
+    spans: [],
+    customTimbres,
+  };
+}
+
+function makeSatbFixture(customTimbres: CustomTimbrePreset[] = []): ScoreDTO {
+  return makeTopologyScore([
+    makePartFixture("p_s", "Soprano", "S", "soprano", "treble"),
+    makePartFixture("p_a", "Alto", "A", "alto", "treble"),
+    makePartFixture("p_t", "Tenor", "T", "tenor", "treble-8vb"),
+    makePartFixture("p_b", "Bass", "B", "bass", "bass"),
+  ], customTimbres);
+}
+
+describe("ETD-M1: TimbreMultiPartPolicy, TimbreTargetSetVO & RoleSectionGroupSpec", () => {
+  it("normalizes targets to score order, deduplicates, and enforces RoleSectionGroupSpec across F-1 topologies", () => {
+    const solo = makeTopologyScore([makePartFixture("p_solo", "Melody", "Mel", "soprano")]);
+    const upperOnly = makeTopologyScore([
+      makePartFixture("p_s", "Soprano", "S", "soprano"),
+      makePartFixture("p_a", "Alto", "A", "alto"),
+    ]);
+    const quartet = makeTopologyScore([
+      makePartFixture("p_v1", "Violin I", "Vln I", "violin"),
+      makePartFixture("p_v2", "Violin II", "Vln II", "violin"),
+      makePartFixture("p_va", "Viola", "Vla", "viola", "alto"),
+      makePartFixture("p_vc", "Cello", "Vc", "cello", "bass"),
+    ]);
+    const satb = makeSatbFixture();
+
+    // AC2-B1: Click order p_b, p_s normalizes strictly to score order p_s, p_b
+    const ordered = TimbreTargetSetVO.fromIds(satb, ["p_b", "p_s", "p_b", "p_missing"]);
+    expect(ordered.partIds()).toEqual(["p_s", "p_b"]);
+    expect(ordered.primaryPartId()).toBe("p_s");
+    expect(ordered.size()).toBe(2);
+    expect(ordered.isEmpty()).toBe(false);
+    expect(ordered.contains("p_b")).toBe(true);
+    expect(ordered.isSoleSelected("p_s")).toBe(false);
+    expect(ordered.equals(TimbreTargetSetVO.fromIds(satb, ["p_s", "p_b"]))).toBe(true);
+
+    // RoleSectionGroupSpec predicates
+    expect(new RoleSectionGroupSpec("all").isSatisfiedBy(satb.parts[0]!)).toBe(true);
+    expect(new RoleSectionGroupSpec("upper").isSatisfiedBy(satb.parts[0]!)).toBe(true);
+    expect(new RoleSectionGroupSpec("upper").isSatisfiedBy(satb.parts[1]!)).toBe(true);
+    expect(new RoleSectionGroupSpec("upper").isSatisfiedBy(satb.parts[2]!)).toBe(false);
+    expect(new RoleSectionGroupSpec("lower").isSatisfiedBy(satb.parts[2]!)).toBe(true);
+    expect(new RoleSectionGroupSpec("lower").isSatisfiedBy(satb.parts[3]!)).toBe(true);
+    expect(new RoleSectionGroupSpec("lower").isSatisfiedBy(satb.parts[0]!)).toBe(false);
+
+    // AC2-06..09: group resolution & proper-subset checks
+    expect(TimbreMultiPartPolicy.resolveGroupPartIds(satb, "all")).toEqual(["p_s", "p_a", "p_t", "p_b"]);
+    expect(TimbreMultiPartPolicy.resolveGroupPartIds(satb, "upper")).toEqual(["p_s", "p_a"]);
+    expect(TimbreMultiPartPolicy.resolveGroupPartIds(satb, "lower")).toEqual(["p_t", "p_b"]);
+    expect(TimbreMultiPartPolicy.resolveGroupPartIds(quartet, "lower")).toEqual([]);
+    expect(TimbreMultiPartPolicy.hasDistinctGroup(satb, "upper")).toBe(true);
+    expect(TimbreMultiPartPolicy.hasDistinctGroup(satb, "lower")).toBe(true);
+    expect(TimbreMultiPartPolicy.hasDistinctGroup(upperOnly, "upper")).toBe(false);
+    expect(TimbreMultiPartPolicy.hasDistinctGroup(upperOnly, "lower")).toBe(false);
+    expect(TimbreMultiPartPolicy.hasDistinctGroup(quartet, "upper")).toBe(false);
+    expect(TimbreMultiPartPolicy.hasDistinctGroup(quartet, "lower")).toBe(false);
+
+    expect(TimbreMultiPartPolicy.resolveActiveGroup(solo, ["p_solo"])).toBeNull();
+    expect(TimbreMultiPartPolicy.resolveActiveGroup(satb, ["p_s", "p_a", "p_t", "p_b"])).toBe("all");
+    expect(TimbreMultiPartPolicy.resolveActiveGroup(satb, ["p_s", "p_a"])).toBe("upper");
+    expect(TimbreMultiPartPolicy.resolveActiveGroup(satb, ["p_t", "p_b"])).toBe("lower");
+    expect(TimbreMultiPartPolicy.resolveActiveGroup(satb, ["p_s", "p_t"])).toBeNull();
+    expect(TimbreMultiPartPolicy.resolveActiveGroup(upperOnly, ["p_s", "p_a"])).toBe("all");
+  });
+
+  it("enforces AC2-01..05, AC2-B2, AC2-11..13, and AC2-B3 upward Selection2D resolution", () => {
+    const satb = makeSatbFixture();
+    // AC2-01..05
+    expect(TimbreMultiPartPolicy.togglePartId(satb, ["p_s"], "p_t")).toEqual({ ok: true, targetPartIds: ["p_s", "p_t"] });
+    expect(TimbreMultiPartPolicy.togglePartId(satb, ["p_t"], "p_s")).toEqual({ ok: true, targetPartIds: ["p_s", "p_t"] });
+    expect(TimbreMultiPartPolicy.togglePartId(satb, ["p_s", "p_t"], "p_s")).toEqual({ ok: true, targetPartIds: ["p_t"] });
+    expect(TimbreMultiPartPolicy.togglePartId(satb, ["p_t"], "p_t")).toEqual({ ok: false, reason: SOLE_TARGET_GUARD_MESSAGE });
+    expect(TimbreMultiPartPolicy.togglePartId(satb, ["p_s"], "p_nonexistent")).toEqual({ ok: true, targetPartIds: ["p_s"] });
+    expect(TimbreTargetSetVO.fromIds(satb, ["p_t"]).isSoleSelected("p_t")).toBe(true);
+
+    // AC2-11 & AC2-B3: downward and reversed upward Selection2D both return ["p_t", "p_b"]
+    const tenorEv = CursorPosition.findEventById(satb, "e_p_t")!;
+    const bassEv = CursorPosition.findEventById(satb, "e_p_b")!;
+    const downward = Selection2D.regionBlock(satb, [2, 3], tenorEv, bassEv);
+    const upward = Selection2D.single(satb, "e_p_b")!.extendVertical(satb, -1);
+    expect(upward.anchorStaffIdx).toBeGreaterThan(upward.extentStaffIdx);
+    expect(TimbreMultiPartPolicy.resolveSelectionPartIds(satb, downward)).toEqual(["p_t", "p_b"]);
+    expect(TimbreMultiPartPolicy.resolveSelectionPartIds(satb, upward)).toEqual(["p_t", "p_b"]);
+
+    // 4-tier panel open precedence (AC2-11..13)
+    expect(TimbreMultiPartPolicy.resolvePanelOpenTargetPartIds(satb, undefined, upward, ["p_s"], "p_s")).toEqual(["p_t", "p_b"]);
+    expect(TimbreMultiPartPolicy.resolvePanelOpenTargetPartIds(satb, "p_b", Selection2D.single(satb, "e_p_s"), ["p_s", "p_a"], "p_s")).toEqual(["p_b"]);
+    expect(TimbreMultiPartPolicy.resolvePanelOpenTargetPartIds(satb, "p_a", upward, ["p_s"], "p_s")).toEqual(["p_a"]);
+    expect(TimbreMultiPartPolicy.resolvePanelOpenTargetPartIds(satb, undefined, null, ["p_b", "p_t"], "p_s")).toEqual(["p_t", "p_b"]);
+    expect(TimbreMultiPartPolicy.resolvePanelOpenTargetPartIds(satb, undefined, null, ["p_deleted"], "p_a")).toEqual(["p_a"]);
+    expect(TimbreMultiPartPolicy.resolvePanelOpenTargetPartIds(makeTopologyScore([]), undefined, null, [], null)).toEqual([]);
+
+    // Reconcile lifecycle
+    expect(TimbreMultiPartPolicy.reconcileTargetPartIds("load", ["p_t", "p_b"], "p_t", satb)).toEqual(["p_s"]);
+    expect(TimbreMultiPartPolicy.reconcileTargetPartIds("preset", ["p_t", "p_b"], "p_t", satb)).toEqual(["p_s"]);
+    const withoutA = makeTopologyScore(satb.parts.filter((p) => p.partId !== "p_a"));
+    expect(TimbreMultiPartPolicy.reconcileTargetPartIds("edit", ["p_a", "p_t"], "p_a", withoutA)).toEqual(["p_t"]);
+    const withoutT = makeTopologyScore(satb.parts.filter((p) => p.partId !== "p_t"));
+    expect(TimbreMultiPartPolicy.reconcileTargetPartIds("edit", ["p_t"], "p_t", withoutT)).toEqual(["p_s"]);
+    expect(TimbreMultiPartPolicy.reconcileTargetPartIds("edit", ["p_s"], "p_s", makeTopologyScore([]))).toEqual([]);
+  });
+
+  it("summarizes mixed state across AC4-01..06 using strictly the 6 UI-editable slider keys", () => {
+    expect(UI_MIXED_SHAPE_KEYS).toEqual([
+      "brightnessPct", "attackMs", "releaseMs", "vibratoDepthCents", "warmthPct", "vowelMorphPct",
+    ]);
+    const resolver = (part: ScoreDTO["parts"][number]) => {
+      const eff = TimbrePolicy.resolveEffectiveTimbre(part);
+      return eff ? { presetId: eff.presetId, values: eff.values } : null;
+    };
+
+    // AC4-01: single part
+    const satb = makeSatbFixture();
+    const s1 = TimbreMultiPartPolicy.summarizeMultiPartTimbre(satb, ["p_s"], resolver);
+    expect(s1).toEqual({
+      targetPartIds: ["p_s"], primaryPartId: "p_s", presetMixed: false, mixedFields: new Set(), hasMixedValues: false,
+    });
+
+    // AC4-02: both undefined -> both default choir-aah
+    const s2 = TimbreMultiPartPolicy.summarizeMultiPartTimbre(satb, ["p_s", "p_a"], resolver);
+    expect(s2.presetMixed).toBe(false);
+    expect(s2.hasMixedValues).toBe(false);
+
+    // AC4-03: undefined vs explicit choir-aah
+    const sExplicit = withPartTimbre(satb, "p_t", "choir-aah");
+    const s3 = TimbreMultiPartPolicy.summarizeMultiPartTimbre(sExplicit, ["p_s", "p_t"], resolver);
+    expect(s3.presetMixed).toBe(false);
+    expect(s3.hasMixedValues).toBe(false);
+
+    // AC4-04: choir-aah vs choir-ooh
+    const sDiffPreset = withPartTimbre(satb, "p_t", "choir-ooh");
+    const s4 = TimbreMultiPartPolicy.summarizeMultiPartTimbre(sDiffPreset, ["p_s", "p_t"], resolver);
+    expect(s4.presetMixed).toBe(true);
+    expect(s4.mixedFields.has("brightnessPct")).toBe(true);
+    expect(s4.mixedFields.has("warmthPct")).toBe(true);
+    expect(s4.mixedFields.has("vibratoRateTenthsHz")).toBe(false);
+    expect(s4.hasMixedValues).toBe(true);
+
+    // AC4-05: same preset, only brightness differs
+    const sDiffBright = withPartTimbre(withPartTimbre(satb, "p_t", "choir-ooh", { brightnessPct: 80 }), "p_b", "choir-ooh");
+    const s5 = TimbreMultiPartPolicy.summarizeMultiPartTimbre(sDiffBright, ["p_t", "p_b"], resolver);
+    expect(s5.presetMixed).toBe(false);
+    expect(Array.from(s5.mixedFields)).toEqual(["brightnessPct"]);
+    expect(s5.hasMixedValues).toBe(true);
+
+    // AC4-06: same preset & same overrides
+    const sSame = withPartTimbre(
+      withPartTimbre(satb, "p_t", "choir-ooh", { brightnessPct: 80, warmthPct: 45 }),
+      "p_b",
+      "choir-ooh",
+      { brightnessPct: 80, warmthPct: 45 },
+    );
+    const s6 = TimbreMultiPartPolicy.summarizeMultiPartTimbre(sSame, ["p_t", "p_b"], resolver);
+    expect(s6.presetMixed).toBe(false);
+    expect(s6.mixedFields.size).toBe(0);
+    expect(s6.hasMixedValues).toBe(false);
+  });
+});
+
+describe("ETD-M2: flat atomic BatchCommand synthesis & deduplication (AC3-01..13, AC3-B1..B4)", () => {
+  it("synthesizes flat BatchCommand, collapses 1-part and 0-part edits, and preserves explicit 0 overrides", () => {
+    const satb = makeSatbFixture();
+
+    // AC3-01: two undefined parts -> flat BatchCommand with 2 SetPartTimbre
+    const setBoth = TimbrePolicy.buildSetPresetCommandForParts(satb, ["p_t", "p_b"], "choir-ooh");
+    expect(setBoth).toEqual({
+      type: "BatchCommand",
+      label: "multi-part-timbre",
+      commands: [
+        { type: "SetPartTimbre", partId: "p_t", timbre: { presetId: "choir-ooh" } },
+        { type: "SetPartTimbre", partId: "p_b", timbre: { presetId: "choir-ooh" } },
+      ],
+    });
+    if (setBoth?.type === "BatchCommand") {
+      expect(setBoth.commands.every((c) => c.type !== "BatchCommand")).toBe(true); // AC3-B1
+    }
+
+    // AC3-02: one already set -> single SetPartTimbre (not 1-item BatchCommand)
+    const tSet = withPartTimbre(satb, "p_t", "choir-ooh");
+    expect(TimbrePolicy.buildSetPresetCommandForParts(tSet, ["p_t", "p_b"], "choir-ooh")).toEqual({
+      type: "SetPartTimbre",
+      partId: "p_b",
+      timbre: { presetId: "choir-ooh" },
+    });
+
+    // AC3-03: both already set -> null
+    const bothSet = withPartTimbre(tSet, "p_b", "choir-ooh");
+    expect(TimbrePolicy.buildSetPresetCommandForParts(bothSet, ["p_t", "p_b"], "choir-ooh")).toBeNull();
+
+    // Orphan guard: 0 valid targets -> null (no SaveCustomTimbre)
+    const warmChoir: CustomTimbrePreset = { id: "warm-choir", name: "Warm Choir", basePresetId: "choir-ooh", shape: { brightnessPct: 30, warmthPct: 88 } };
+    expect(TimbrePolicy.buildSetPresetCommandForParts(satb, ["p_missing"], "custom:warm-choir", [warmChoir])).toBeNull();
+
+    // AC3-04 & AC3-B2: unhydrated custom preset across 2 parts -> 1 SaveCustomTimbre + 2 SetPartTimbre, flat
+    const rehydrateTwo = TimbrePolicy.buildSetPresetCommandForParts(satb, ["p_t", "p_b"], "custom:warm-choir", [warmChoir]);
+    expect(rehydrateTwo).toEqual({
+      type: "BatchCommand",
+      label: "multi-part-timbre",
+      commands: [
+        { type: "SaveCustomTimbre", preset: warmChoir },
+        { type: "SetPartTimbre", partId: "p_t", timbre: { presetId: "custom:warm-choir" } },
+        { type: "SetPartTimbre", partId: "p_b", timbre: { presetId: "custom:warm-choir" } },
+      ],
+    });
+    if (rehydrateTwo?.type === "BatchCommand") {
+      expect(rehydrateTwo.commands.every((c) => c.type !== "BatchCommand")).toBe(true);
+      expect(rehydrateTwo.commands.filter((c) => c.type === "SaveCustomTimbre").length).toBe(1);
+    }
+
+    // AC3-05: single-part unhydrated preserves label "rehydrate-timbre"
+    const rehydrateOne = TimbrePolicy.buildSetPresetCommandForParts(satb, ["p_s"], "custom:warm-choir", [warmChoir]);
+    expect(rehydrateOne?.type === "BatchCommand" && rehydrateOne.label).toBe("rehydrate-timbre");
+
+    // AC3-06: independent per-part shape update preserves each part's own preset & untouched keys
+    const mixedBase = withPartTimbre(
+      withPartTimbre(satb, "p_s", "choir-aah", { warmthPct: 20 }),
+      "p_t",
+      "choir-ooh",
+      { attackMs: 90 },
+    );
+    expect(TimbrePolicy.buildUpdateShapeCommandForParts(mixedBase, ["p_s", "p_t"], { brightnessPct: 80 })).toEqual({
+      type: "BatchCommand",
+      label: "multi-part-timbre-shape",
+      commands: [
+        { type: "SetPartTimbre", partId: "p_s", timbre: { presetId: "choir-aah", shape: { brightnessPct: 80, warmthPct: 20 } } },
+        { type: "SetPartTimbre", partId: "p_t", timbre: { presetId: "choir-ooh", shape: { brightnessPct: 80, attackMs: 90 } } },
+      ],
+    });
+
+    // AC3-07: duplicate shape patch collapses to null
+    const bothBright = withPartTimbre(
+      withPartTimbre(satb, "p_t", "choir-ooh", { brightnessPct: 80 }),
+      "p_b",
+      "choir-ooh",
+      { brightnessPct: 80 },
+    );
+    expect(TimbrePolicy.buildUpdateShapeCommandForParts(bothBright, ["p_t", "p_b"], { brightnessPct: 80 })).toBeNull();
+
+    // AC3-08 & AC3-B3: explicit 0 survives pruning when base !== 0
+    expect(TimbrePolicy.buildUpdateShapeCommandForParts(bothSet, ["p_t", "p_b"], { brightnessPct: 0 })).toEqual({
+      type: "BatchCommand",
+      label: "multi-part-timbre-shape",
+      commands: [
+        { type: "SetPartTimbre", partId: "p_t", timbre: { presetId: "choir-ooh", shape: { brightnessPct: 0 } } },
+        { type: "SetPartTimbre", partId: "p_b", timbre: { presetId: "choir-ooh", shape: { brightnessPct: 0 } } },
+      ],
+    });
+
+    // AC3-09..11: reset collapses 0 -> null, 1 -> single, 2 -> flat BatchCommand
+    expect(TimbrePolicy.buildResetCommandForParts(satb, ["p_t", "p_b"])).toBeNull();
+    expect(TimbrePolicy.buildResetCommandForParts(tSet, ["p_t", "p_b"])).toEqual({
+      type: "SetPartTimbre",
+      partId: "p_t",
+      timbre: null,
+    });
+    expect(TimbrePolicy.buildResetCommandForParts(bothSet, ["p_t", "p_b"])).toEqual({
+      type: "BatchCommand",
+      label: "multi-part-timbre-reset",
+      commands: [
+        { type: "SetPartTimbre", partId: "p_t", timbre: null },
+        { type: "SetPartTimbre", partId: "p_b", timbre: null },
+      ],
+    });
+
+    // AC3-B4: timbrePolicy.ts directly contains "BatchCommand"
+    const policySrc = readFileSync(resolve(process.cwd(), "src/editor/domain/timbrePolicy.ts"), "utf8");
+    expect(policySrc).toContain("BatchCommand");
+  });
+
+  it("summarizes multi-part timbre through TimbrePolicy facade", () => {
+    const score = withPartTimbre(makeSatbFixture(), "p_t", "choir-ooh");
+    const summary = TimbrePolicy.summarizeMultiPartTimbre(score, ["p_s", "p_t"]);
+    expect(summary.presetMixed).toBe(true);
+    expect(summary.mixedFields.has("brightnessPct")).toBe(true);
+    expect(summary.hasMixedValues).toBe(true);
+  });
+});
+
+function assertTargetSync(snap: ReturnType<EditorSession["snapshot"]>): void {
+  expect(snap.timbreTargetPartId).toBe(snap.timbreTargetPartIds[0] ?? null);
+}
+
+describe("ETD-M3: EditorSession multi-part timbre lifecycle, invariants & hot-swap (AC1-01..09, AC1-B1..B3, AC3-12..13)", () => {
+  it("synchronizes timbreTargetPartIds and timbreTargetPartId across boot, load, preset, focus, remove, and empty scores", () => {
+    // AC1-01: booting
+    const session = EditorSessionFactory.createBooting();
+    expect(session.snapshot().timbreTargetPartIds).toEqual([]);
+    expect(session.snapshot().timbreTargetPartId).toBeNull();
+    assertTargetSync(session.snapshot());
+
+    // AC1-02: BootSucceeded SATB
+    const satb = makeSatbFixture();
+    const hist: HistoryMeta = { revision: 1, cleanRevision: 1, isDirty: false, canUndo: false, canRedo: false };
+    session.applyAction({ type: "BootSucceeded", score: satb, history: hist, diagnostics: [] });
+    expect(session.snapshot().timbreTargetPartIds).toEqual(["p_s"]);
+    assertTargetSync(session.snapshot());
+
+    // AC2-08 & AC1-03: load/preset resets multi-part target to first part
+    session.applyAction({ type: "SelectTimbreGroup", group: "lower" });
+    expect(session.snapshot().timbreTargetPartIds).toEqual(["p_t", "p_b"]);
+    assertTargetSync(session.snapshot());
+    for (const origin of ["load", "preset"] as const) {
+      const nextScore = makeTopologyScore([makePartFixture("p_1", "One", "1", "soprano"), makePartFixture("p_2", "Two", "2", "alto")]);
+      session.applyAction({ type: "DispatchSucceeded", origin, score: nextScore, history: hist, diagnostics: [] });
+      expect(session.snapshot().timbreTargetPartIds).toEqual(["p_1"]);
+      assertTargetSync(session.snapshot());
+    }
+
+    // AC1-05 & AC1-06: FocusPart syncs only when timbre panel is open
+    session.applyAction({ type: "BootSucceeded", score: satb, history: hist, diagnostics: [] });
+    session.applyAction({ type: "ToggleTimbrePanel", open: true });
+    session.applyAction({ type: "SelectTimbreGroup", group: "lower" });
+    session.applyAction({ type: "FocusPart", partId: "p_a" });
+    expect(session.snapshot().timbreTargetPartIds).toEqual(["p_a"]);
+    assertTargetSync(session.snapshot());
+    session.applyAction({ type: "CloseTimbrePanel" });
+    session.applyAction({ type: "SelectTimbreGroup", group: "lower" });
+    session.applyAction({ type: "FocusPart", partId: "p_s" });
+    expect(session.snapshot().timbreTargetPartIds).toEqual(["p_t", "p_b"]);
+    assertTargetSync(session.snapshot());
+
+    // AC1-07, AC1-08 & AC1-B3: RemovePart prunes deleted IDs and falls back to surviving first part
+    session.applyAction({ type: "ToggleTimbrePart", partId: "p_a" });
+    expect(session.snapshot().timbreTargetPartIds).toEqual(["p_a", "p_t", "p_b"]);
+    const withoutA = makeTopologyScore(satb.parts.filter((p) => p.partId !== "p_a"));
+    session.applyAction({ type: "DispatchSucceeded", origin: "edit", score: withoutA, history: hist, diagnostics: [] });
+    expect(session.snapshot().timbreTargetPartIds).toEqual(["p_t", "p_b"]);
+    assertTargetSync(session.snapshot());
+    const onlyS = makeTopologyScore([satb.parts[0]!]);
+    session.applyAction({ type: "DispatchSucceeded", origin: "edit", score: onlyS, history: hist, diagnostics: [] });
+    expect(session.snapshot().timbreTargetPartIds).toEqual(["p_s"]);
+    assertTargetSync(session.snapshot());
+
+    // AC1-09: empty score
+    const empty = makeTopologyScore([]);
+    session.applyAction({ type: "BootSucceeded", score: empty, history: hist, diagnostics: [] });
+    expect(session.snapshot().timbreTargetPartIds).toEqual([]);
+    assertTargetSync(session.snapshot());
+  });
+
+  it("enforces last-part guard, AC3-12 explicit partId, AC3-13 primary save, read-only #s= inspection, and live hot-swap", () => {
+    const satb = makeSatbFixture();
+    const session = makeBootedSession(satb);
+
+    // AC2-04: last-part guard emits AnnouncePolite without emptying targets
+    const blockedOff = session.applyAction({ type: "ToggleTimbrePart", partId: "p_s" });
+    expect(blockedOff.state.timbreTargetPartIds).toEqual(["p_s"]);
+    expect(blockedOff.effects).toEqual([{ type: "AnnouncePolite", message: SOLE_TARGET_GUARD_MESSAGE }]);
+
+    // Multi-part selection via group -> ToggleTimbrePanel preserves when no multi-staff selection
+    session.applyAction({ type: "SelectTimbreGroup", group: "lower" });
+    const reopened = session.applyAction({ type: "ToggleTimbrePanel", open: true });
+    expect(reopened.state.timbreTargetPartIds).toEqual(["p_t", "p_b"]);
+
+    // AC3-12: explicit action.partId overrides multi-part target
+    const singleOverride = session.applyAction({ type: "UpdatePartTimbreShape", partId: "p_s", patch: { brightnessPct: 85 } });
+    expect(singleOverride.effects).toEqual([{
+      type: "DispatchTimbreCommand",
+      command: { type: "SetPartTimbre", partId: "p_s", timbre: { presetId: "choir-aah", shape: { brightnessPct: 85 } } },
+    }]);
+
+    // AC3-13: SaveCustomTimbre derives from primary targeted part (p_t)
+    const customScore = withPartTimbre(satb, "p_t", "choir-ooh", { brightnessPct: 72 });
+    const saveSession = makeBootedSession(customScore);
+    saveSession.applyAction({ type: "SelectTimbreGroup", group: "lower" });
+    const saveRes = saveSession.applyAction({ type: "SaveCustomTimbre", name: "Lower Warm" });
+    expect(saveRes.effects).toEqual([{
+      type: "DispatchTimbreCommand",
+      command: {
+        type: "SaveCustomTimbre",
+        preset: { id: "lower-warm", name: "Lower Warm", basePresetId: "choir-ooh", shape: { brightnessPct: 72 } },
+      },
+    }]);
+
+    // Live playback hot-swap on multi-part BatchCommand
+    session.applyAction({ type: "PlayToggle" });
+    const multiDispatch = session.applyAction({ type: "SetPartTimbrePreset", presetId: "choir-ooh" });
+    expect(multiDispatch.effects).toEqual([{
+      type: "DispatchTimbreCommand",
+      command: {
+        type: "BatchCommand",
+        label: "multi-part-timbre",
+        commands: [
+          { type: "SetPartTimbre", partId: "p_t", timbre: { presetId: "choir-ooh" } },
+          { type: "SetPartTimbre", partId: "p_b", timbre: { presetId: "choir-ooh" } },
+        ],
+      },
+    }]);
+    const succ = session.applyAction({
+      type: "DispatchSucceeded",
+      origin: "timbre",
+      score: withPartTimbre(withPartTimbre(satb, "p_t", "choir-ooh"), "p_b", "choir-ooh"),
+      history: { revision: 2, cleanRevision: 1, isDirty: true, canUndo: true, canRedo: false },
+      diagnostics: [],
+    });
+    expect(succ.effects.some((e) => e.type === "CompileAndHotSwapPlan")).toBe(true);
+    expect(succ.effects.some((e) => e.type === "StopPlayback")).toBe(false);
+    expect(succ.effects.some((e) => e.type === "CoalescedRenderScore")).toBe(false);
+
+    // Read-only #s= allows chip/group inspection while blocking mutations
+    const locked = makeBootedSession(satb, true);
+    expect(locked.applyAction({ type: "SelectTimbreGroup", group: "lower" }).state.timbreTargetPartIds).toEqual(["p_t", "p_b"]);
+    expect(locked.applyAction({ type: "ToggleTimbrePart", partId: "p_s" }).state.timbreTargetPartIds).toEqual(["p_s", "p_t", "p_b"]);
+    const lockedMut = locked.applyAction({ type: "SetPartTimbrePreset", presetId: "flute" });
+    expect(lockedMut.effects.some((e) => e.type === "DispatchTimbreCommand")).toBe(false);
+    expect(lockedMut.effects.some((e) => e.type === "AnnouncePolite")).toBe(true);
+  });
+
+  it("initializes targets from multi-staff Selection2D when opening panel with no explicit partId (AC2-11)", () => {
+    const satb = makeSatbFixture();
+    const session = makeBootedSession(satb);
+    const upward = Selection2D.single(satb, "e_p_b")!.extendVertical(satb, -1);
+    const withSel = new EditorSession({ ...session.snapshot(), selection: upward });
+    const opened = withSel.applyAction({ type: "ToggleTimbrePanel", open: true });
+    expect(opened.state.timbreTargetPartIds).toEqual(["p_t", "p_b"]);
+    assertTargetSync(opened.state);
   });
 });
 

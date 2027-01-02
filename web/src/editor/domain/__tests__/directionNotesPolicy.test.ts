@@ -171,6 +171,7 @@ function makeSnap(score: ScoreDTO = makeScore(), overrides: Partial<EditorSnapsh
     warnings: [],
     timbrePanelOpen: false,
     timbreTargetPartId: null,
+    timbreTargetPartIds: [],
     storedCustomTimbres: [],
     hydratedCustomTimbreIds: [],
     ...RulePackPolicy.initialSnapshotFields(),
