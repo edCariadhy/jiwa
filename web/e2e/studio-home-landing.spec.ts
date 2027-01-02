@@ -82,6 +82,66 @@ async function waitForOdeToJoyEngraved(page: Page): Promise<void> {
   expect(lastBox!.height).toBeGreaterThan(0);
 }
 
+async function assertProductFirstHeroAndDualCtas(page: Page): Promise<void> {
+  const title = page.locator(".jiwa-hero-title");
+  await expect(title).toBeVisible();
+  await expect(title).toHaveText("Choral & ensemble notation, alive in your browser.");
+  await expect(title).not.toHaveText("Ode to Joy");
+  const subtitle = page.locator(".jiwa-hero-subtitle");
+  await expect(subtitle).toBeVisible();
+  await expect(subtitle).toContainText(/musicians/i);
+  await expect(subtitle).toContainText(/MCP/i);
+  await expect(subtitle).toContainText(/agent/i);
+  await expect(page.locator(".jiwa-hero-eyebrow")).toHaveCount(0);
+
+  const getStarted = page.locator('[data-testid="hero-get-started-btn"]');
+  const tryDemo = page.locator('[data-testid="hero-open-score-btn"]');
+  await expect(getStarted).toBeVisible();
+  await expect(getStarted).toHaveText("Get Started");
+  await expect(tryDemo).toBeVisible();
+  await expect(tryDemo).toHaveText("Try Ode to Joy");
+  const [startBox, demoBox] = await Promise.all([getStarted.boundingBox(), tryDemo.boundingBox()]);
+  expect(startBox).not.toBeNull();
+  expect(demoBox).not.toBeNull();
+  expect(startBox!.height).toBeGreaterThanOrEqual(44);
+  expect(demoBox!.height).toBeGreaterThanOrEqual(44);
+  expect(Math.abs(startBox!.height - demoBox!.height)).toBeLessThanOrEqual(1);
+}
+
+async function waitForBlankSatbEngraved(page: Page): Promise<void> {
+  await expect(page.locator('[data-testid="studio-home"]')).toBeHidden({ timeout: 20_000 });
+  await page.locator(".jiwa-sheet").waitFor({ state: "visible", timeout: 20_000 });
+  const headerTitle = page.locator('[data-testid="score-header-title"]');
+  await expect(headerTitle).toBeVisible();
+  await expect(headerTitle).not.toContainText("Ode to Joy");
+  const measures = page.locator(".jiwa-page svg g.measure");
+  await measures.first().waitFor({ state: "visible", timeout: 20_000 });
+  expect(await measures.count()).toBeGreaterThanOrEqual(4);
+  const glyphs = page.locator(".jiwa-page svg g.mRest, .jiwa-page svg g.rest, .jiwa-page svg g.note");
+  await glyphs.first().waitFor({ state: "visible", timeout: 20_000 });
+  expect(await glyphs.count()).toBeGreaterThanOrEqual(16);
+  const [firstBox, lastBox] = await Promise.all([glyphs.first().boundingBox(), glyphs.last().boundingBox()]);
+  for (const box of [firstBox, lastBox]) {
+    expect(box!.width).toBeGreaterThan(0);
+    expect(box!.height).toBeGreaterThan(0);
+  }
+}
+
+async function assertAudioVisualizerCanvas(page: Page, expectedMode: "ambient" | "live" | "reduced"): Promise<void> {
+  const viz = page.locator('[data-testid="hero-audio-viz"]');
+  await viz.waitFor({ state: "visible", timeout: 20_000 });
+  await expect(viz).toHaveAttribute("data-viz-active", expectedMode);
+  const [box, innerWidth] = await Promise.all([viz.boundingBox(), page.evaluate(() => window.innerWidth)]);
+  expect(box).not.toBeNull();
+  expect(box!.width).toBeGreaterThan(0);
+  expect(box!.height).toBeGreaterThan(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(innerWidth + 1);
+  await expect.poll(
+    () => viz.evaluate((el) => (el as HTMLCanvasElement).width > 0 && (el as HTMLCanvasElement).height > 0),
+    { timeout: 5_000 },
+  ).toBe(true);
+}
+
 async function assertVoiceFlowStageGeometry(page: Page): Promise<void> {
   const svg = page.locator('[data-testid="hero-voice-flow-svg"]');
   await svg.waitFor({ state: "visible", timeout: 20_000 });
@@ -145,8 +205,9 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
     await page.goto("/");
     await waitForStudioHome(page);
     await assertHeaderAndNoOverflow(page);
+    await assertProductFirstHeroAndDualCtas(page);
+    await assertAudioVisualizerCanvas(page, "ambient");
     await assertVoiceFlowStageGeometry(page);
-    await expect(page.locator(".jiwa-hero-eyebrow")).toHaveCount(0);
 
     const bodyText = await page.evaluate(() => document.body.innerText);
     expect(bodyText).toContain("Ode to Joy");
@@ -167,6 +228,7 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
     await expect(page.locator('[data-testid="studio-home-import"] [data-testid="empty-import-json-btn"]')).toBeVisible();
     await expect(page.locator('[data-testid="studio-home-agent"] [data-testid="hero-connect-agent-btn"]')).toBeVisible();
 
+    // Background Verovio WASM warmup on bare / is intentional (editorShell.ts); feature chunks stay lazy.
     expect(session.hasChunk("arrange-")).toBe(false);
     expect(session.hasChunk("agent-")).toBe(false);
     session.assertZeroErrors();
@@ -178,6 +240,7 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
 
     await page.goto("/");
     await waitForStudioHome(page);
+    await assertAudioVisualizerCanvas(page, "ambient");
 
     const flowSvg = page.locator('[data-testid="hero-voice-flow-svg"]');
     await expect(flowSvg).toHaveAttribute("data-playing", "false");
@@ -186,6 +249,7 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
     await playBtn.click();
     await expect(playBtn).toHaveAttribute("aria-pressed", "true", { timeout: 20_000 });
     await expect(flowSvg).toHaveAttribute("data-playing", "true");
+    await assertAudioVisualizerCanvas(page, "live");
 
     const playAnimNames = await flowSvg.evaluate((el) => ({
       pulse: getComputedStyle(el.querySelector(".jiwa-flow-pulse")!).animationName,
@@ -208,6 +272,11 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
     await expect(sopranoBtn).toHaveAttribute("aria-pressed", "false");
     await expect(flowSvg).toHaveAttribute("data-spotlight", "bass");
     await assertSpotlightContrast(page, "bass");
+
+    await playBtn.click();
+    await expect(playBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(flowSvg).toHaveAttribute("data-playing", "false");
+    await expect(page.locator('[data-testid="hero-audio-viz"]')).toHaveAttribute("data-viz-active", "ambient");
 
     await page.locator('[data-testid="hero-open-score-btn"]').click();
     await waitForOdeToJoyEngraved(page);
@@ -320,9 +389,11 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
     await page.goto("/");
     await waitForStudioHome(page);
     await assertHeaderAndNoOverflow(page);
+    await assertAudioVisualizerCanvas(page, "ambient");
     await assertVoiceFlowStageGeometry(page);
 
     for (const sel of [
+      '[data-testid="hero-get-started-btn"]',
       '[data-testid="hero-play-btn"]',
       '[data-testid="hero-audition-soprano"]',
       '[data-testid="hero-open-score-btn"]',
@@ -367,6 +438,7 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
 
     await page.goto("/");
     await waitForStudioHome(page);
+    await assertAudioVisualizerCanvas(page, "reduced");
     await assertVoiceFlowStageGeometry(page);
 
     const flowSvg = page.locator('[data-testid="hero-voice-flow-svg"]');
@@ -377,6 +449,7 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
 
     await page.locator('[data-testid="hero-play-btn"]').click();
     await expect(flowSvg).toHaveAttribute("data-playing", "true", { timeout: 20_000 });
+    await expect(page.locator('[data-testid="hero-audio-viz"]')).toHaveAttribute("data-viz-active", "reduced");
     const playingAnims = await flowSvg.evaluate((el) => ({
       pulse: getComputedStyle(el.querySelector(".jiwa-flow-pulse")!).animationName,
       playhead: getComputedStyle(el.querySelector(".jiwa-flow-playhead")!).animationName,
@@ -388,8 +461,25 @@ test.describe("Studio Home landing, real Ode to Joy hero audition & dual-viewpor
 
     await page.locator('[data-testid="hero-audition-soprano"]').click();
     await expect(flowSvg).toHaveAttribute("data-spotlight", "soprano");
+    await expect(page.locator('[data-testid="hero-audio-viz"]')).toHaveAttribute("data-viz-active", "reduced");
     await assertSpotlightContrast(page, "soprano");
 
+    session.assertZeroErrors();
+  });
+
+  test("8. Get Started CTA opens a fresh engraved SATB Choir score in 1 click", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const session = await attachTrackedSession(page);
+
+    await page.goto("/");
+    await waitForStudioHome(page);
+    // Background Verovio WASM warmup on bare / is intentional (editorShell.ts); feature chunks stay lazy.
+    expect(session.hasChunk("arrange-")).toBe(false);
+    expect(session.hasChunk("agent-")).toBe(false);
+
+    await page.locator('[data-testid="hero-get-started-btn"]').click();
+    await waitForBlankSatbEngraved(page);
+    await assertHeaderAndNoOverflow(page);
     session.assertZeroErrors();
   });
 });
