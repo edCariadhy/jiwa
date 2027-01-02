@@ -147,6 +147,7 @@ function makeSnap(score: ScoreDTO = makeScore(), overrides: Partial<EditorSnapsh
     dslStripMode: "note",
     shortcutModalOpen: false,
     layoutMode: "continuous",
+    notationLens: "western",
     score,
     history: CLEAN_HIST,
     diagnostics: [],

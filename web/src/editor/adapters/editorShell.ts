@@ -45,6 +45,7 @@ import type { HeroAudioSpectrumFrame } from "./heroAuditionController";
 import { ImportErrorBannerView } from "./importErrorBannerView";
 import { ImportWarningBannerView } from "./importWarningBannerView";
 import { isWarmableAgentBridge } from "./lazyAgentBridgeAdapter";
+import { LazyNotationLensController, type NotationLensLoader } from "./lazyNotationLens";
 import {
   createLazyPanelAnchors,
   LazyStudioPanels,
@@ -111,6 +112,7 @@ export interface EditorShellDeps {
   readonly coreInterop: ScoreInteropPort;
   readonly coreRulePacks?: RulePackPort;
   readonly engraver: ScoreEngraverPort;
+  readonly loadNotasiAngkaEngraver?: NotationLensLoader;
   readonly pbCtrl: PlaybackControlPort;
   readonly pbPlan: PlaybackPlanPort;
   readonly pbRehearse: PlaybackRehearsePort;
@@ -287,6 +289,7 @@ export class EditorShell {
   private readonly audition = new GhostAuditionCoordinator();
   private readonly demoLoader: DemoLoaderPort;
   private readonly loadEpoch = new ScoreLoadEpochGuard();
+  private readonly lazyNotasiLens: LazyNotationLensController;
   private byokAbort: AbortController | null = null;
   private revertingAuditionError = false;
   private rendered: RenderedScore | null = null;
@@ -306,6 +309,7 @@ export class EditorShell {
 
   public constructor(deps: EditorShellDeps) {
     this.deps = deps;
+    this.lazyNotasiLens = new LazyNotationLensController(deps.loadNotasiAngkaEngraver);
     this.resolvedStemExporter = deps.stemExporter ?? null;
     this.config = deps.config ?? {};
     this.demoLoader = deps.demoLoader ?? createDemoLoader();
@@ -573,6 +577,7 @@ export class EditorShell {
     this.deps.pbDispose?.dispose();
     this.deps.coreLife.dispose();
     this.deps.engraver.dispose();
+    this.lazyNotasiLens.dispose();
   }
 
   private recordCoreCall(): void {
@@ -747,6 +752,7 @@ export class EditorShell {
         case "ConfirmReturnToStudioHome": {
           if (this.dirtySpec.isSatisfiedBy(snap.history) && !this.ui.confirmDiscardUnsaved()) break;
           this.loadEpoch.invalidate();
+          this.lazyNotasiLens.cancelPending();
           if (this.renderRafId !== null && typeof cancelAnimationFrame === "function") {
             cancelAnimationFrame(this.renderRafId);
             this.renderRafId = null;
@@ -797,6 +803,15 @@ export class EditorShell {
         }
         case "CoalescedRenderScore":
           this.scheduleRender(eff.layoutMode);
+          break;
+        case "SwitchNotationLens":
+          if (eff.lens === "western") {
+            this.lazyNotasiLens.cancelPending();
+            if (snap.score !== null) this.scheduleRender(snap.layoutMode);
+            this.header.announce("Notation lens: Western staff.", "polite");
+            break;
+          }
+          void this.activateNotasiAngkaLens();
           break;
         case "RenderOverlay":
           if (this.rendered) {
@@ -1325,6 +1340,19 @@ export class EditorShell {
     }
   }
 
+  private async activateNotasiAngkaLens(): Promise<void> {
+    const outcome = await this.lazyNotasiLens.activate();
+    if (this.disposed || outcome.status === "disposed" || outcome.status === "stale") return;
+    if (outcome.status === "failed") {
+      this.dispatch({ type: "NotationLensLoadFailed", message: outcome.message });
+      return;
+    }
+    const latest = this.session.snapshot();
+    if (latest.notationLens !== "notasi-angka" || latest.score === null) return;
+    this.scheduleRender(latest.layoutMode);
+    this.header.announce("Notation lens: Notasi Angka.", "polite");
+  }
+
   private scheduleRender(layoutMode: EngraverLayoutMode): void {
     this.pendingRenderLayout = layoutMode;
     if (typeof requestAnimationFrame !== "function") {
@@ -1351,9 +1379,13 @@ export class EditorShell {
         : Math.max(368, vw - dockReservePx);
     const pageWidthPx = this.config.pageWidthPx ?? Math.max(320, Math.min(1000, availableWidth - 48));
     const scale = this.config.scale ?? (vw <= 767 ? 32 : availableWidth < 760 ? 36 : 40);
+    const activeEngraver =
+      snap.notationLens === "notasi-angka"
+        ? (this.lazyNotasiLens.getReady() ?? this.deps.engraver)
+        : this.deps.engraver;
     let rendered: RenderedScore;
     try {
-      rendered = this.deps.engraver.render(snap.score, {
+      rendered = activeEngraver.render(snap.score, {
         pageWidthPx,
         scale,
         layoutMode,
@@ -1365,7 +1397,13 @@ export class EditorShell {
     }
     this.rendered = rendered;
     this.metrics.lastRenderDurationMs = rendered.renderDurationMs;
+    const prevScrollTop = this.workspaceEl?.scrollTop ?? 0;
+    const prevScrollLeft = this.workspaceEl?.scrollLeft ?? 0;
     this.viewport.mountPages(rendered);
+    if (this.workspaceEl) {
+      this.workspaceEl.scrollTop = prevScrollTop;
+      this.workspaceEl.scrollLeft = prevScrollLeft;
+    }
     const staffN = snap.posture === "rehearse"
       ? snap.rehearsal.resolveSpotlightStaffN(snap.score, rendered.staffNByStaffId)
       : null;

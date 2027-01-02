@@ -73,6 +73,8 @@ async function bootstrap(): Promise<void> {
     coreInterop: core,
     coreRulePacks: core,
     engraver,
+    loadNotasiAngkaEngraver: () =>
+      import("./engraver/notasiAngkaEngraver").then((m) => m.createNotasiAngkaEngraver()),
     pbCtrl: playback,
     pbPlan: playback,
     pbRehearse: playback,

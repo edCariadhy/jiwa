@@ -48,6 +48,7 @@ import type { Selection2D } from "./selection2d";
 import type { TimbreSectionGroup } from "./timbreMultiPartPolicy";
 
 export type EditorPosture = "arrange" | "rehearse";
+export type NotationLens = "western" | "notasi-angka";
 export type ArrangeSubstate = "Booting" | "EmptyPresetPicker" | "NoteEntry" | "ChordStack" | "Navigate";
 export type TransportLifecycle = "Stopped" | "Playing" | "Paused";
 export type FocusScope = "Canvas" | "MiniDslStrip" | "InlineTokenEditor" | "CommandPalette" | "AgentModal";
@@ -93,6 +94,7 @@ export interface EditorSnapshot {
   readonly dslStripMode: "note" | "lyric";
   readonly shortcutModalOpen: boolean;
   readonly layoutMode: EngraverLayoutMode;
+  readonly notationLens: NotationLens;
   readonly score: ScoreDTO | null;
   readonly history: HistoryMeta;
   readonly diagnostics: readonly LintDiagnostic[];
@@ -267,6 +269,8 @@ export type EditorAction =
       readonly transpose: PartTranspositionDTO | null;
     }
   | { readonly type: "SetLayoutMode"; readonly layoutMode: EngraverLayoutMode }
+  | { readonly type: "SetNotationLens"; readonly lens: NotationLens }
+  | { readonly type: "NotationLensLoadFailed"; readonly message: string }
   | { readonly type: "AppendMeasure" }
   | { readonly type: "DeleteMeasure" }
   | { readonly type: "Undo" }

@@ -1120,4 +1120,244 @@ describe("EditorShell Integration (EUI-8)", () => {
     expect(failCase.shell.snapshot().errorBanner).toContain("Network down");
     failCase.shell.dispose();
   });
+
+  it("ELUI-05 (AC-1/3/4/7/8): isolates cold boot, deduplicates single-flight load, handles cancel/rollback/retry, Spotlight 0-render, scroll sync, and safe disposal", async () => {
+    function createShellWithLens(
+      loadNotasiAngkaEngraver?: () => Promise<FakeEngraver>,
+      opts: { initialHash?: string; initialPreset?: "satb-choir" } = {},
+    ) {
+      const core = new FakeScoreCore();
+      const engraver = new FakeEngraver();
+      const playback = new FakePlayback();
+      const files = new FakeFiles();
+      const ui = new FakeUi();
+      const shell = new EditorShell({
+        coreLife: core,
+        coreCmd: core,
+        coreQuery: core,
+        corePersist: core,
+        coreInterop: core,
+        coreRulePacks: core,
+        engraver,
+        loadNotasiAngkaEngraver,
+        pbCtrl: playback,
+        pbPlan: playback,
+        pbRehearse: playback,
+        pbAudition: playback,
+        pbObs: playback,
+        files,
+        ui,
+        demoLoader: createFakeDemoLoader(),
+        config: { initialHash: opts.initialHash, initialPreset: opts.initialPreset },
+      });
+      return { shell, engraver };
+    }
+
+    // 1. Zero cold-boot calls across bare boot, demo load, #s= boot, and Western renders
+    const coldLoader = vi.fn(async () => new FakeEngraver());
+    const coldRoot = document.createElement("div");
+    const cold = createShellWithLens(coldLoader);
+    await cold.shell.mount(coldRoot);
+    cold.shell.dispatch({ type: "LoadDemoRequested" });
+    await flushMicrotasks();
+    cold.shell.flushPendingRender();
+    expect(coldLoader).not.toHaveBeenCalled();
+    expect(cold.shell.snapshot().notationLens).toBe("western");
+    cold.shell.dispose();
+
+    const hashLoader = vi.fn(async () => new FakeEngraver());
+    const hashRoot = document.createElement("div");
+    const hash = createShellWithLens(hashLoader, {
+      initialHash: "#s=1.abc&mode=rehearse&focus=a&loop=1-1&rate=0.8",
+    });
+    await hash.shell.mount(hashRoot);
+    hash.shell.flushPendingRender();
+    expect(hashLoader).not.toHaveBeenCalled();
+
+    // 2. Posture-agnostic switching in read-only #s= link + idempotent no-op + Spotlight 0-render
+    const hashWesternDispose = vi.spyOn(hash.engraver, "dispose");
+    const naInHash = new FakeEngraver();
+    const naInitSpy = vi.spyOn(naInHash, "init");
+    const naDisposeSpy = vi.spyOn(naInHash, "dispose");
+    hashLoader.mockResolvedValueOnce(naInHash);
+    hash.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    await flushMicrotasks(6);
+    hash.shell.flushPendingRender();
+    expect(hash.shell.snapshot().notationLens).toBe("notasi-angka");
+    expect(naInitSpy).toHaveBeenCalledTimes(1);
+    expect(naInHash.renderCount).toBe(1);
+
+    // Re-selecting already-active lens is a strict no-op
+    hash.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    await flushMicrotasks(4);
+    hash.shell.flushPendingRender();
+    expect(naInHash.renderCount).toBe(1);
+
+    // Spotlight toggle while in notasi-angka causes 0 engraver re-renders
+    const rendersBeforeSpot = naInHash.renderCount;
+    hash.shell.dispatch({ type: "SetSpotlight", partId: "p_s" });
+    expect(naInHash.renderCount).toBe(rendersBeforeSpot);
+    expect(hash.shell.getMetrics().verovioRendersOnSpotlight).toBe(0);
+    expect(hashRoot.querySelector(".jiwa-sheet")?.getAttribute("data-spotlight-staff")).toBe("1");
+
+    // Scroll continuity + switch back to Western + reuse cached lens without re-loading
+    const wsEl = hashRoot.querySelector(".jiwa-workspace") as HTMLDivElement;
+    wsEl.scrollTop = 140;
+    wsEl.scrollLeft = 24;
+    hash.shell.dispatch({ type: "SetNotationLens", lens: "western" });
+    hash.shell.flushPendingRender();
+    expect(hash.shell.snapshot().notationLens).toBe("western");
+    expect(wsEl.scrollTop).toBe(140);
+    expect(wsEl.scrollLeft).toBe(24);
+    expect(hashLoader).toHaveBeenCalledTimes(1);
+
+    hash.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    await flushMicrotasks(6);
+    hash.shell.flushPendingRender();
+    expect(hash.shell.snapshot().notationLens).toBe("notasi-angka");
+    expect(hashLoader).toHaveBeenCalledTimes(1);
+    expect(naInitSpy).toHaveBeenCalledTimes(1);
+
+    // Studio Home resets lens to western
+    hash.shell.dispatch({ type: "ReturnToStudioHomeRequested" });
+    expect(hash.shell.snapshot().notationLens).toBe("western");
+    hash.shell.dispose();
+    expect(hashWesternDispose).toHaveBeenCalledTimes(1);
+    expect(naDisposeSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Single-flight deduplication, pending-rAF Western fallback, stale cancel, and mid-flight dispose
+    const deferredLoad = createDeferred<FakeEngraver>();
+    let raceLoadCalls = 0;
+    const race = createShellWithLens(() => {
+      raceLoadCalls += 1;
+      return deferredLoad.promise;
+    }, { initialPreset: "satb-choir" });
+    const raceRoot = document.createElement("div");
+    await race.shell.mount(raceRoot);
+    race.shell.flushPendingRender();
+    const westernBefore = race.engraver.renderCount;
+
+    race.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    // Pending rAF while loading falls back cleanly to Western engraver
+    race.shell.dispatch({ type: "SetLayoutMode", layoutMode: "paginated" });
+    race.shell.flushPendingRender();
+    expect(race.engraver.renderCount).toBe(westernBefore + 1);
+
+    // Switch back to Western and re-select notasi-angka before first load finishes -> still single-flight
+    race.shell.dispatch({ type: "SetNotationLens", lens: "western" });
+    race.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    expect(raceLoadCalls).toBe(1);
+
+    // Cancel via switch-back before resolution -> caches silently without flipping active lens
+    race.shell.dispatch({ type: "SetNotationLens", lens: "western" });
+    const lateEngraver = new FakeEngraver();
+    const lateInitSpy = vi.spyOn(lateEngraver, "init");
+    deferredLoad.resolve(lateEngraver);
+    await flushMicrotasks(8);
+    race.shell.flushPendingRender();
+    expect(lateInitSpy).toHaveBeenCalledTimes(1);
+    expect(race.shell.snapshot().notationLens).toBe("western");
+
+    // Re-activating later reuses silently cached instance
+    race.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    await flushMicrotasks(6);
+    race.shell.flushPendingRender();
+    expect(race.shell.snapshot().notationLens).toBe("notasi-angka");
+    expect(raceLoadCalls).toBe(1);
+    expect(lateEngraver.renderCount).toBeGreaterThanOrEqual(1);
+    race.shell.dispose();
+
+    // 4. Studio Home mid-load cancellation
+    const homeDeferred = createDeferred<FakeEngraver>();
+    const homeCase = createShellWithLens(() => homeDeferred.promise, { initialPreset: "satb-choir" });
+    const homeRoot = document.createElement("div");
+    await homeCase.shell.mount(homeRoot);
+    homeCase.shell.flushPendingRender();
+    homeCase.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    homeCase.shell.dispatch({ type: "ReturnToStudioHomeRequested" });
+    const homeLateEng = new FakeEngraver();
+    homeDeferred.resolve(homeLateEng);
+    await flushMicrotasks(8);
+    expect(homeCase.shell.snapshot().notationLens).toBe("western");
+    expect(homeCase.shell.snapshot().score).toBeNull();
+    homeCase.shell.dispose();
+
+    // 5. Mid-flight dispose disposes late-resolving engraver strictly once with zero errors
+    const dispDeferred = createDeferred<FakeEngraver>();
+    const dispCase = createShellWithLens(() => dispDeferred.promise, { initialPreset: "satb-choir" });
+    const dispRoot = document.createElement("div");
+    await dispCase.shell.mount(dispRoot);
+    dispCase.shell.flushPendingRender();
+    dispCase.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    dispCase.shell.dispose();
+    const dispEng = new FakeEngraver();
+    const dispSpy = vi.spyOn(dispEng, "dispose");
+    dispDeferred.resolve(dispEng);
+    await flushMicrotasks(8);
+    expect(dispSpy).toHaveBeenCalledTimes(1);
+    expect(dispEng.renderCount).toBe(0);
+
+    // 6. Missing loader rolls back atomically and preserves assertive ARIA announcement
+    const missingCase = createShellWithLens(undefined, { initialPreset: "satb-choir" });
+    const missingRoot = document.createElement("div");
+    await missingCase.shell.mount(missingRoot);
+    missingCase.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    await flushMicrotasks(6);
+    expect(missingCase.shell.snapshot().notationLens).toBe("western");
+    expect(missingCase.shell.snapshot().errorBanner).toMatch(/unavailable/i);
+    expect(missingRoot.querySelector('[data-testid="status-assertive"]')?.textContent).toMatch(/unavailable/i);
+    missingCase.shell.dispose();
+
+    // 7. Loader rejection, init() failure partial cleanup, stale error suppression & retry recovery
+    const partialEng = new FakeEngraver();
+    const partialDisposeSpy = vi.spyOn(partialEng, "dispose");
+    vi.spyOn(partialEng, "init").mockRejectedValueOnce(new Error("init boom"));
+    const recoveredEng = new FakeEngraver();
+    const flakyLoader = vi
+      .fn<() => Promise<FakeEngraver>>()
+      .mockRejectedValueOnce(new Error("chunk failed"))
+      .mockResolvedValueOnce(partialEng)
+      .mockResolvedValueOnce(recoveredEng);
+
+    const flakyCase = createShellWithLens(flakyLoader, { initialPreset: "satb-choir" });
+    const flakyRoot = document.createElement("div");
+    await flakyCase.shell.mount(flakyRoot);
+    flakyCase.shell.flushPendingRender();
+
+    // Attempt 1: loader rejects
+    flakyCase.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    await flushMicrotasks(6);
+    expect(flakyCase.shell.snapshot().notationLens).toBe("western");
+    expect(flakyCase.shell.snapshot().errorBanner).toContain("chunk failed");
+    expect(flakyRoot.querySelector('[data-testid="status-assertive"]')?.textContent).toContain("chunk failed");
+
+    // Attempt 2: init() fails -> disposes partial instance & rolls back
+    flakyCase.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    await flushMicrotasks(6);
+    expect(partialDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(flakyCase.shell.snapshot().notationLens).toBe("western");
+    expect(flakyCase.shell.snapshot().errorBanner).toContain("init boom");
+
+    // Attempt 3: retry succeeds & clears errorBanner
+    flakyCase.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    await flushMicrotasks(6);
+    flakyCase.shell.flushPendingRender();
+    expect(flakyCase.shell.snapshot().notationLens).toBe("notasi-angka");
+    expect(flakyCase.shell.snapshot().errorBanner).toBeNull();
+    expect(recoveredEng.renderCount).toBe(1);
+    flakyCase.shell.dispose();
+
+    // Stale rejection stays silent
+    const staleRej = createDeferred<FakeEngraver>();
+    const staleCase = createShellWithLens(() => staleRej.promise, { initialPreset: "satb-choir" });
+    const staleRoot = document.createElement("div");
+    await staleCase.shell.mount(staleRoot);
+    staleCase.shell.dispatch({ type: "SetNotationLens", lens: "notasi-angka" });
+    staleCase.shell.dispatch({ type: "SetNotationLens", lens: "western" });
+    staleRej.reject(new Error("stale failure"));
+    await flushMicrotasks(6);
+    expect(staleCase.shell.snapshot().errorBanner).toBeNull();
+    expect(staleCase.shell.snapshot().notationLens).toBe("western");
+    staleCase.shell.dispose();
+  });
 });
