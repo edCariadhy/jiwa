@@ -68,21 +68,22 @@ func BeatToSeconds(tempo score.Tempo, beat measure.Fraction) float64 {
 
 // TimedEvent is a single coalesced pitched audio note event in canonical playback order.
 type TimedEvent struct {
-	EventID        string           `json:"eventId"`
-	TiedEventIDs   []string         `json:"tiedEventIds,omitempty"`
-	PartID         string           `json:"partId"`
-	StaffID        string           `json:"staffId"`
-	VoiceSlot      int              `json:"voiceSlot"`
-	MeasureID      string           `json:"measureId"`
-	Instrument     InstrumentKind   `json:"instrument"`
-	StartBeat      measure.Fraction `json:"startBeat"`
-	DurationBeat   measure.Fraction `json:"durationBeat"`
-	StartSec       float64          `json:"startSec"`
-	DurationSec    float64          `json:"durationSec"`
-	TimingOffsetUs int              `json:"timingOffsetUs"`
-	MIDIPitch      int              `json:"midiPitch"`
-	Velocity       int              `json:"velocity"`
-	EndVelocity    int              `json:"endVelocity"`
+	EventID        string               `json:"eventId"`
+	TiedEventIDs   []string             `json:"tiedEventIds,omitempty"`
+	PartID         string               `json:"partId"`
+	StaffID        string               `json:"staffId"`
+	VoiceSlot      int                  `json:"voiceSlot"`
+	MeasureID      string               `json:"measureId"`
+	Instrument     InstrumentKind       `json:"instrument"`
+	TimbrePresetID score.TimbrePresetID `json:"timbrePresetId,omitempty"`
+	StartBeat      measure.Fraction     `json:"startBeat"`
+	DurationBeat   measure.Fraction     `json:"durationBeat"`
+	StartSec       float64              `json:"startSec"`
+	DurationSec    float64              `json:"durationSec"`
+	TimingOffsetUs int                  `json:"timingOffsetUs"`
+	MIDIPitch      int                  `json:"midiPitch"`
+	Velocity       int                  `json:"velocity"`
+	EndVelocity    int                  `json:"endVelocity"`
 	partIdx        int
 	staffIdx       int
 	tailStepIdx    int
@@ -90,6 +91,9 @@ type TimedEvent struct {
 
 // IsTiedChain reports whether this event merges 2 or more tied AST notes.
 func (te TimedEvent) IsTiedChain() bool { return len(te.TiedEventIDs) > 1 }
+
+// HasTimbreOverride reports whether this event overrides its part's default timbre preset.
+func (te TimedEvent) HasTimbreOverride() bool { return te.TimbrePresetID != "" }
 
 // PlayheadSpan provides 1:1 visual tracking for every AST event (notes, rests, tied continuations).
 type PlayheadSpan struct {
@@ -211,7 +215,7 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 
 	evTiming, stepsByEventID, measureByEventID := buildStepIndex(s, steps)
 	tg := newTieGraph(s, steps, evTiming, stepsByEventID, measureByEventID)
-	dynsByStaff, hairpinsByStaff := buildExpressionTables(s, steps, evTiming, stepsByEventID, measureByEventID)
+	expr := buildExpressionTables(s, steps, evTiming, stepsByEventID, measureByEventID)
 
 	var playheadSpans []PlayheadSpan
 	var timedEvents []TimedEvent
@@ -221,9 +225,9 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 		for pIdx, p := range s.Parts {
 			sound := partProfiles[pIdx]
 			inst := sound.instrument
+			basePreset := partTimbres[pIdx].BasePresetID
 			for sIdx, st := range p.Staves {
-				staffDyns := dynsByStaff[string(st.StaffID)]
-				staffHps := hairpinsByStaff[string(st.StaffID)]
+				staffID := string(st.StaffID)
 				m := st.Measures[mIdx]
 				for vIdx, v := range m.Voices {
 					pos := stp.startBeat
@@ -240,29 +244,32 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								slStartSec := beatToSec(sl.start)
 								slEndSec := beatToSec(slEnd)
 								prof := resolveArticulationProfile(gEv, gEv)
-								vel := clampVelocity(resolveVelocityAt(sl.start, staffDyns, staffHps, false) + prof.velocityDelta())
-								offsetUs := 0
+								offsetUs, velDelta := 0, 0
 								if opts.Humanize {
-									var velDelta int
 									offsetUs, velDelta = deterministicHumanize(string(p.PartID), v.VoiceID, gEv.EventID, sl.start)
-									vel = clampVelocity(vel + velDelta)
 								}
+								gVel, gEndVel := expr.resolveGraceVelocity(graceVelocityQuery{
+									staffID: staffID, key: stepEventKey{stepIdx: stp.stepIdx, eventID: gEv.EventID},
+									sliceStart: sl.start, sliceEnd: slEnd, articDelta: prof.velocityDelta(), humanizeDelta: velDelta,
+								})
+								gTimbre := expr.resolveTimbreOverride(staffID, sl.start, basePreset)
 								for _, pitch := range gEv.AllPitches() {
 									timedEvents = append(timedEvents, TimedEvent{
 										EventID:        gEv.EventID,
 										PartID:         string(p.PartID),
-										StaffID:        string(st.StaffID),
+										StaffID:        staffID,
 										VoiceSlot:      vIdx,
 										MeasureID:      string(m.MeasureID),
 										Instrument:     inst,
+										TimbrePresetID: gTimbre,
 										StartBeat:      sl.start,
 										DurationBeat:   sl.duration,
 										StartSec:       slStartSec,
 										DurationSec:    slEndSec - slStartSec,
 										TimingOffsetUs: offsetUs,
 										MIDIPitch:      sound.soundingMIDI(pitch.MIDI()),
-										Velocity:       vel,
-										EndVelocity:    vel,
+										Velocity:       gVel,
+										EndVelocity:    gEndVel,
 										partIdx:        pIdx,
 										staffIdx:       sIdx,
 										tailStepIdx:    stp.stepIdx,
@@ -334,15 +341,11 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								}
 							}
 							totalEnd, _ := pos.Add(totalDur)
-							startVel := clampVelocity(resolveVelocityAt(pos, staffDyns, staffHps, false) + prof.velocityDelta())
-							endVel := clampVelocity(resolveVelocityAt(totalEnd, staffDyns, staffHps, true) + prof.velocityDelta())
-							if !isInsideHairpin(pos, staffHps) && !isInsideHairpin(totalEnd, staffHps) {
-								endVel = startVel
-							}
-							if opts.Humanize {
-								startVel = clampVelocity(startVel + velDelta)
-								endVel = clampVelocity(endVel + velDelta)
-							}
+							startVel, endVel, hasAccent := expr.resolveNoteVelocity(noteVelocityQuery{
+								staffID: staffID, key: stepEventKey{stepIdx: stp.stepIdx, eventID: ev.EventID},
+								onsetBeat: pos, totalEndBeat: totalEnd, articDelta: prof.velocityDelta(), humanizeDelta: velDelta,
+							})
+							noteTimbre := expr.resolveTimbreOverride(staffID, pos, basePreset)
 							var tiedSlice []string
 							if len(chainIDs) > 1 {
 								tiedSlice = chainIDs
@@ -350,27 +353,33 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 
 							if hasOrn && hasTop && pitch == topPitch {
 								slices := ornRealizer.subdivide(primaryOrn, pitch, soundingDur)
-								for _, sl := range slices {
+								for si, sl := range slices {
 									slStart, _ := noteStart.Add(sl.offset)
 									slEnd, _ := slStart.Add(sl.duration)
 									slStartSec := beatToSec(slStart)
 									slEndSec := beatToSec(slEnd)
+									slVel, slEndVel := expr.resolveOrnamentSliceVelocity(ornamentSliceQuery{
+										staffID: staffID, sliceIdx: si, sliceStart: slStart, sliceEnd: slEnd,
+										hostStartVel: startVel, hostEndVel: endVel, hasAccent: hasAccent,
+										articDelta: prof.velocityDelta(), humanizeDelta: velDelta,
+									})
 									timedEvents = append(timedEvents, TimedEvent{
 										EventID:        ev.EventID,
 										TiedEventIDs:   tiedSlice,
 										PartID:         string(p.PartID),
-										StaffID:        string(st.StaffID),
+										StaffID:        staffID,
 										VoiceSlot:      vIdx,
 										MeasureID:      string(m.MeasureID),
 										Instrument:     inst,
+										TimbrePresetID: expr.resolveTimbreOverride(staffID, slStart, basePreset),
 										StartBeat:      slStart,
 										DurationBeat:   sl.duration,
 										StartSec:       slStartSec,
 										DurationSec:    slEndSec - slStartSec,
 										TimingOffsetUs: offsetUs,
 										MIDIPitch:      sound.soundingMIDI(sl.pitch.MIDI()),
-										Velocity:       startVel,
-										EndVelocity:    endVel,
+										Velocity:       slVel,
+										EndVelocity:    slEndVel,
 										partIdx:        pIdx,
 										staffIdx:       sIdx,
 										tailStepIdx:    tailStepIdx,
@@ -385,10 +394,11 @@ func compilePlan(s *score.Score, revision int, opts CompileOptions) (Plan, error
 								EventID:        ev.EventID,
 								TiedEventIDs:   tiedSlice,
 								PartID:         string(p.PartID),
-								StaffID:        string(st.StaffID),
+								StaffID:        staffID,
 								VoiceSlot:      vIdx,
 								MeasureID:      string(m.MeasureID),
 								Instrument:     inst,
+								TimbrePresetID: noteTimbre,
 								StartBeat:      noteStart,
 								DurationBeat:   soundingDur,
 								StartSec:       noteStartSec,
