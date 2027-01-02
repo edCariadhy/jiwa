@@ -1,7 +1,7 @@
 # Software Implementation — `engraver-mei-directions`
 
 > **Epic:** `web-contracts-engraver-and-midpiece-playback`  
-> **Domain:** `engraver-mei-directions` (Wave 2A, branched from `origin/main` at `10c43a9`)  
+> **Domain:** `engraver-mei-directions` (Wave 2A, synced with `origin/main` at `d5a9c37`)  
 > **Branch:** `epic/web-contracts-engraver-and-midpiece-playback/05-engraver-mei-directions-impl`  
 > **Upstream Contracts:** [05a-trd-ii.md](./05a-trd-ii.md) | [05b-tasks.md](./05b-tasks.md)
 
@@ -19,16 +19,16 @@ Implemented canonical 13-token dynamic validation, 4-category score direction va
 
 ## Verification Evidence
 
-All checks passed prior to isolating from the shared checkout:
+All checks passed after merging current `origin/main` (`d5a9c37`, including PR #137 and PR #139):
 
 - **TDD Red:** 4/4 new `AC-5`/`AC-6` tests failed before implementation (`meiSerializer.test.ts`).
-- **`bizwf ontology check`:** `OK ontology check passed (232 files checked)`.
+- **`bizwf ontology check`:** `OK ontology check passed (234 files checked)`.
 - **Locked ports:** `grep -c '^export interface ' web/src/editor/domain/ports.ts` → `15`.
 - **`npm --prefix web run typecheck`:** exit `0`.
-- **`npm --prefix web run test`:** `72 passed (72)` test files, `633 passed (633)` tests (including `architectureBoundary.test.ts`, `meiSerializer.test.ts`, `valueObjects.test.ts`, `sessionAndSpecs.test.ts`).
-- **Playwright Verovio 4.5.1 WASM (`gate1-multistaff-verovio.spec.ts`):** `1 passed (6.7s)` — `0` warnings, `0` errors, `0` external URLs, `0` leaked hosts.
+- **`npm --prefix web run test`:** `72 passed (72)` test files, `639 passed (639)` tests (including `architectureBoundary.test.ts`, `meiSerializer.test.ts`, `valueObjects.test.ts`, `sessionAndSpecs.test.ts`).
+- **Playwright Verovio 4.5.1 WASM (`gate1-multistaff-verovio.spec.ts`):** `1 passed (6.1s)` — `satbPianoP95=32.40ms`, `stress32P95=76.20ms`, `0` warnings, `0` errors, `0` external URLs, `0` leaked hosts.
 - **Line-count budgets (`split("\n").length`):** `directions.ts` `244`, `spanIndex.ts` `424`, `meiSerializer.ts` `461`, `validate.ts` `385` (untouched).
 
-## Shared-Checkout Collision Note
+## Shared-Checkout Collision Note (Resolved)
 
-While our verification suite ran in `/home/edcariadhy/projects/jiwa`, sibling domain `web-playback-midpiece-timbre` ran `bizwf handoff` and committed our 5 `web/src/engraver/**` files onto PR #137 (`epic/web-contracts-engraver-and-midpiece-playback/05-web-playback-midpiece-timbre-impl`, commit `b5e4c17`). To avoid disrupting active TL review (`t2f9`) or rewriting PR #137, this domain branch was isolated in a clean worktree from `origin/main` (`10c43a9`) containing strictly our 5 code/test files plus this `06-software.md`. PR #137 should drop those 5 unrelated `web/src/engraver/**` files during review/rework.
+PR #137 (`web-playback-midpiece-timbre`) initially swept our 5 `web/src/engraver/**` files from the shared checkout, then dropped them cleanly before merging (`git diff --stat 10c43a9..origin/main -- web/src/engraver/` is empty). Draft PR #138 merges cleanly with `origin/main` and contains strictly our 6 in-scope files.
