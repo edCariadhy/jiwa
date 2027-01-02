@@ -24,22 +24,28 @@ All four Wave 1 tasks (`WCD-01`–`WCD-04`) are implemented strictly inside the 
 - **Green (`WCD-02`):** After extracting `resolveNextDirectorNotes` in `deltaCache.ts`, `typecheck` exited `0` and `deltaCache.test.ts` passed `15/15`.
 - **Note (`WCD-03`):** First run of `TestWasmProtocolExpressiveDirectionsDirectorNotesAndTimbre` caught non-canonical `offset: {num:0, den:4}` in test helper `putQuarterNote`; reduced offsets to canonical GCD fractions (`0/1`, `1/4`, `1/2`, `3/4`), after which all 5 subtests passed.
 
-## Verification Evidence
+## Verification Evidence (Clean Worktree Rework)
 
 | Gate | Command / Metric | Result |
 | :--- | :--- | :--- |
 | **Go Protocol Subtest** | `go test -race -count=1 -v ./cmd/jiwa-wasm/... -run TestWasmProtocolExpressive` | PASS (`5/5` subtests, `1.051s`) |
-| **Go Core + WASM Suite** | `go test -race -count=1 ./pkg/core/... ./cmd/jiwa-wasm/...` | PASS (`0` failures; `cmd/jiwa-wasm` `9.353s`, `musicxml` `20.475s`) |
-| **WASM Size Budget** | `GOOS=js GOARCH=wasm go build -ldflags="-s -w"` + `gzip -9` | `2,163,751` B (`<= 2,621,440` B ceiling) |
+| **Go Core + WASM Suite** | `go test -race -count=1 ./pkg/core/... ./cmd/jiwa-wasm/...` | PASS (`0` failures; `cmd/jiwa-wasm` `9.366s`, `musicxml` `19.514s`) |
+| **WASM Size Budget** | `GOOS=js GOARCH=wasm go build -ldflags="-s -w"` + `gzip -9` | `2,163,821` B (`<= 2,621,440` B ceiling) |
 | **TypeScript Typecheck** | `npm --prefix web run typecheck` | PASS (`0` errors) |
-| **Vitest Suite** | `npm --prefix web run test` | PASS (`68/68` files, `586/586` tests) |
-| **Vite Bundle Budget** | `npm --prefix web run build` | `11` JS chunks (`>= 4`), `index-CrMKgRtE.js` `102,209` B raw (`<= 163,840`) / `28,066` B gz (`<= 61,440`) |
+| **Vitest Suite** | `npm --prefix web run test` | PASS (`68/68` files, `586/586` tests, incl. `soundEngineRegistryAndLoader.test.ts`) |
+| **Vite Bundle Budget** | `npm --prefix web run build` | `11` JS chunks (`>= 4`), `index-DulaUo8Q.js` `102,209` B raw (`<= 163,840`) / `28,066` B gz (`<= 61,440`) |
 | **Editor Ports Lock** | `grep -c '^export interface ' web/src/editor/domain/ports.ts` | `15` (exact match) |
 | **Ontology Check** | `bizwf ontology check --json` | `status: "ok"`, `225` checked files, `0` diagnostics |
-| **Protected Paths Diff** | `git diff --name-only -- pkg/core cmd/jiwa-wasm/{protocol,main}.go web/src/{editor,engraver,playback} ...` | Empty (`0` protected/out-of-scope edits) |
+| **Branch Scope Check** | `git diff --name-only main...HEAD` | Strictly 8 Wave 1 files + `docs/epics/web-contracts-engraver-and-midpiece-playback/**` (`0` out-of-scope files) |
 | **Goal Oracle** | `./scripts/goal-expressive-directions-oracle.sh` | `checks=6/11`, `BIZWF_ORACLE_METRIC=54.55` (`check:wasm-build-contracts-and-budget` PASS; only Wave 2 & Epics 4–5 checks remain) |
+
+## PR #134 Rework Log
+
+- **Review feedback (`PRR_kwDOWWgHmM8AAAABiLCKEg`):** Commit `66e18a6` accidentally swept in 19 unrelated files from concurrent epic `cc0-acoustic-sound-engine-adapter` (`docs/epics/cc0-acoustic-sound-engine-adapter/**`, `web/src/playback/core/cc0AcousticCatalog.ts`, `web/src/playback/core/__tests__/cc0AcousticCatalog.test.ts`, and `web/src/playback/core/soundbankManifest.ts`).
+- **Fix (isolated worktree):** Removed all 16 `docs/epics/cc0-acoustic-sound-engine-adapter/**` files and both `cc0AcousticCatalog*` files, and restored `web/src/playback/core/soundbankManifest.ts` to `main` in commit `4204225` without disturbing live concurrent edits in the shared checkout.
+- **Re-verification:** All `WCD-04` gates above passed in the clean worktree with zero out-of-scope files in `git diff --name-only main...HEAD`.
 
 ## Non-Blocking Notes for Downstream Waves
 
 - **Remaining oracle failures (expected until Wave 2 / Epics 4–5):** `check:engraver-mei-directions-and-hitmap`, `check:web-playback-midpiece-pizzicato`, `check:e2e-dynamics-sfz-pizz-and-text-editing`, `check:e2e-director-notes-arrange-and-rehearse`, and `check:e2e-multi-part-voice-character-editing`.
-- **No repo-side cleanup needed:** Only the 8 exclusive write paths were modified; `git diff --stat` is `8 files changed, 819 insertions(+), 5 deletions(-)`.
+- **Clean branch diff:** Strictly the 8 exclusive write paths + `docs/epics/web-contracts-engraver-and-midpiece-playback/**`.
