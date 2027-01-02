@@ -28,10 +28,15 @@ import type {
   AudioSpectrumFrame,
   AudioSpectrumTapPort,
   AuditionVoicePort,
+  ClearLocalSoundFontResult,
   ClockKind,
   ClockPort,
   FrameSchedulerPort,
   HallReverbBusPort,
+  LoadLocalSoundFontOptions,
+  LoadLocalSoundFontResult,
+  LocalSoundFontMetadata,
+  LocalSoundFontStorePort,
   PartMixBusPort,
   PianoZoneId,
   PlaybackQualityMode,
@@ -62,6 +67,7 @@ export interface WebAudioPlayerDeps {
   readonly sampleLoader: SampleLoaderPort;
   readonly studioSampleLoader?: StudioSampleLoaderPort;
   readonly soundEngineRegistry?: SoundEngineRegistry;
+  readonly loadLocalSoundFontStore?: () => Promise<LocalSoundFontStorePort>;
   readonly mixBus: PartMixBusPort &
     Partial<TimbreFormantBusPort> &
     Partial<HallReverbBusPort> &
@@ -86,6 +92,7 @@ export class WebAudioPlayer
   private readonly performanceClock: ClockPort;
   private readonly sampleLoader: SampleLoaderPort;
   private readonly studioSampleLoader?: StudioSampleLoaderPort;
+  private readonly loadLocalSoundFontStore?: () => Promise<LocalSoundFontStorePort>;
   private readonly mixBus: PartMixBusPort &
     Partial<TimbreFormantBusPort> &
     Partial<HallReverbBusPort> &
@@ -110,6 +117,8 @@ export class WebAudioPlayer
   private activeClockKind: ClockKind = "performance";
   private lastLoadedPlan: PlaybackPlan | null = null;
   private idlePrefetchTimer: ReturnType<typeof setTimeout> | null = null;
+  private localSoundFontMeta: LocalSoundFontMetadata | null = null;
+  private defaultLocalStorePromise: Promise<LocalSoundFontStorePort> | null = null;
 
   constructor(deps: WebAudioPlayerDeps) {
     this.config = deps.config;
@@ -118,6 +127,7 @@ export class WebAudioPlayer
     this.performanceClock = deps.performanceClock;
     this.sampleLoader = deps.sampleLoader;
     this.studioSampleLoader = deps.studioSampleLoader;
+    this.loadLocalSoundFontStore = deps.loadLocalSoundFontStore;
     this.mixBus = deps.mixBus;
     this.studioVoice = deps.studioVoice;
     this.hybridVoice = deps.hybridVoice;
@@ -352,6 +362,99 @@ export class WebAudioPlayer
     };
   }
 
+  getLocalSoundFont(): LocalSoundFontMetadata | null {
+    return this.isPlayerDisposed() ? null : this.localSoundFontMeta;
+  }
+
+  syncLocalSoundFontMetadata(meta: LocalSoundFontMetadata | null): void {
+    if (!this.isPlayerDisposed()) this.localSoundFontMeta = meta;
+  }
+
+  async loadLocalSoundFont(
+    buffer: ArrayBuffer,
+    name: string,
+    options?: LoadLocalSoundFontOptions
+  ): Promise<LoadLocalSoundFontResult> {
+    if (this.isPlayerDisposed()) {
+      return { ok: false, reason: "disposed", detail: "Playback player disposed" };
+    }
+    if (this.config.forceSynth) {
+      return { ok: false, reason: "force-synth-locked", detail: "Locked to offline synth by configuration" };
+    }
+    let store: LocalSoundFontStorePort;
+    try {
+      store = await this.getLocalStore();
+    } catch (err) {
+      return { ok: false, reason: "storage-error", detail: err instanceof Error ? err.message : "Failed to load local store" };
+    }
+    if (this.isPlayerDisposed()) {
+      return { ok: false, reason: "disposed", detail: "Playback player disposed" };
+    }
+    const saved = await store.save(buffer, name);
+    if (!saved.ok) return saved;
+    if (this.isPlayerDisposed()) {
+      return { ok: false, reason: "disposed", detail: "Playback player disposed" };
+    }
+    this.localSoundFontMeta = saved.metadata;
+    const status = this.soundEngineRegistry.getStatus();
+    const isSoundfontTarget =
+      status.activeEngineId === "soundfont" ||
+      (status.phase === "loading" && status.requestedEngineId === "soundfont");
+    if (isSoundfontTarget) {
+      const activation = await this.soundEngineRegistry.activate(
+        "soundfont",
+        this.getEffectivePlanEvents(),
+        { forceReload: true }
+      );
+      if (!this.isPlayerDisposed() && activation.activeEngineId !== "studio-samples") {
+        this.applyQualityModeInternal("fast-offline");
+      }
+      return { ok: true, metadata: saved.metadata, activation };
+    }
+    if (options?.activate === false) {
+      return { ok: true, metadata: saved.metadata };
+    }
+    const activation = await this.setSoundEngine("soundfont");
+    return { ok: true, metadata: saved.metadata, activation };
+  }
+
+  async clearLocalSoundFont(): Promise<ClearLocalSoundFontResult> {
+    if (this.isPlayerDisposed()) {
+      return { ok: false, reason: "disposed", detail: "Playback player disposed" };
+    }
+    let store: LocalSoundFontStorePort;
+    try {
+      store = await this.getLocalStore();
+    } catch (err) {
+      return { ok: false, reason: "storage-error", detail: err instanceof Error ? err.message : "Failed to load local store" };
+    }
+    if (this.isPlayerDisposed()) {
+      return { ok: false, reason: "disposed", detail: "Playback player disposed" };
+    }
+    const cleared = await store.clear();
+    if (!cleared.ok) return cleared;
+    this.localSoundFontMeta = null;
+    if (this.config.forceSynth) {
+      return { ok: true, cleared: cleared.cleared };
+    }
+    const status = this.soundEngineRegistry.getStatus();
+    const isSoundfontTarget =
+      status.activeEngineId === "soundfont" ||
+      (status.phase === "loading" && status.requestedEngineId === "soundfont");
+    if (isSoundfontTarget) {
+      const activation = await this.soundEngineRegistry.activate(
+        "soundfont",
+        this.getEffectivePlanEvents(),
+        { forceReload: true }
+      );
+      if (!this.isPlayerDisposed() && activation.activeEngineId !== "studio-samples") {
+        this.applyQualityModeInternal("fast-offline");
+      }
+      return { ok: true, cleared: cleared.cleared, activation };
+    }
+    return { ok: true, cleared: cleared.cleared };
+  }
+
   onQualityModeChange(cb: (mode: PlaybackQualityMode) => void): () => void {
     if (this.session.internalTransportState === "disposed" || this.qualityMachine.isDisposed()) {
       return () => {};
@@ -400,6 +503,8 @@ export class WebAudioPlayer
       this.idlePrefetchTimer = null;
     }
     this.lastLoadedPlan = null;
+    this.localSoundFontMeta = null;
+    this.defaultLocalStorePromise = null;
     this.unsubRegistryStatus();
     this.soundEngineStatusListeners.clear();
     this.soundEngineRegistry.dispose();
@@ -677,6 +782,18 @@ export class WebAudioPlayer
 
   private isPlayerDisposed(): boolean {
     return this.session.internalTransportState === "disposed";
+  }
+
+  private getLocalStore(): Promise<LocalSoundFontStorePort> {
+    if (this.loadLocalSoundFontStore) return this.loadLocalSoundFontStore();
+    if (!this.defaultLocalStorePromise) {
+      const p = import("./adapters/soundfontLocalStore").then((m) => new m.SoundfontLocalStore());
+      p.catch(() => {
+        if (this.defaultLocalStorePromise === p) this.defaultLocalStorePromise = null;
+      });
+      this.defaultLocalStorePromise = p;
+    }
+    return this.defaultLocalStorePromise;
   }
 
   private getDistinctPluginVoice(): VoiceRendererPort | null {

@@ -39,13 +39,55 @@ export {
   type Cc0AcousticEngineDeps,
 } from "./adapters/cc0AcousticEngine";
 export {
+  LOCAL_SOUNDFONT_CACHE_NAME,
+  LOCAL_SOUNDFONT_CACHE_URL,
+  LOCAL_SOUNDFONT_DB_NAME,
+  LOCAL_SOUNDFONT_STORE_NAME,
+  SoundfontLocalStore,
+  type SoundfontLocalStoreOptions,
+} from "./adapters/soundfontLocalStore";
+export {
+  DEFAULT_SOUNDFONT_MANIFEST_PATH,
+  SoundfontEngine,
+  type SoundfontEngineDeps,
+} from "./adapters/soundfontEngine";
+export {
   LazySoundEngineRegistry,
   createLazyCc0AcousticEngineLoader,
+  createLazySoundfontEngineLoader,
   createLazyStudioEngineLoader,
   type LazyCc0AcousticEngineLoaderDeps,
   type LazySoundEngineRegistryOptions,
+  type LazySoundfontEngineLoaderDeps,
   type LazyStudioEngineLoaderDeps,
 } from "./adapters/soundEngineRegistry";
+export {
+  MAX_RIFF_CHUNKS,
+  MAX_RIFF_DEPTH,
+  MAX_SF_BAGS,
+  MAX_SF_GENERATORS,
+  MAX_SF_INSTRUMENTS,
+  MAX_SF_PRESETS,
+  MAX_SF_SAMPLES,
+  MAX_SOUNDFONT_BYTES,
+  SoundFontBinarySpecification,
+  parseSoundFont,
+  type ParseSoundFontOptions,
+  type ParsedSoundFont,
+  type SoundFontFormat,
+  type SoundFontPreset,
+  type SoundFontSampleHeader,
+  type SoundFontZone,
+} from "./core/soundfontParser";
+export {
+  SOUNDFONT_MAX_PLAYBACK_RATE,
+  SOUNDFONT_MIN_PLAYBACK_RATE,
+  SoundFontLoopBounds,
+  SoundFontNoteExpression,
+  SoundfontCatalog,
+  computeSoundFontNoteExpression,
+  type SoundFontZoneMatch,
+} from "./core/soundfontCatalog";
 export {
   CC0_MAX_PLAYBACK_RATE,
   CC0_MIN_PLAYBACK_RATE,
@@ -85,9 +127,20 @@ export {
   type SoundEngineMachineSnapshot,
 } from "./core/soundEngineMachine";
 export type {
+  ClearLocalSoundFontResult,
   DecodedStudioZoneAsset,
   HallReverbBusPort,
   HallReverbTelemetry,
+  LoadLocalSoundFontOptions,
+  LoadLocalSoundFontResult,
+  LocalSoundFontClearResult,
+  LocalSoundFontControlPort,
+  LocalSoundFontErrorReason,
+  LocalSoundFontMetadata,
+  LocalSoundFontSaveResult,
+  LocalSoundFontStorageTier,
+  LocalSoundFontStorePort,
+  LocalSoundFontStoredBank,
   OfflineStereoIrPcm,
   OfflineStudioAssetResolverPort,
   OfflineStudioZonePcm,
@@ -101,6 +154,7 @@ export type {
   SoundbankLoaderPort,
   SoundbankManifestLoadResult,
   SoundbankProgressEvent,
+  SoundEngineActivateOptions,
   SoundEngineActivationResult,
   SoundEngineControlPort,
   SoundEngineFallbackReason,

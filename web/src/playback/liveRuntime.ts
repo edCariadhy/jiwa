@@ -15,6 +15,7 @@ import { LazySoundbankLoader } from "./adapters/lazySoundbankLoader";
 import {
   LazySoundEngineRegistry,
   createLazyCc0AcousticEngineLoader,
+  createLazySoundfontEngineLoader,
   createLazyStudioEngineLoader,
 } from "./adapters/soundEngineRegistry";
 import { StudioSampleLoader } from "./adapters/studioSampleLoader";
@@ -23,6 +24,7 @@ import { WebAudioSessionAdapter } from "./adapters/webAudioSession";
 import { type PlaybackConfig, resolvePlaybackConfig } from "./config";
 import type { StudioBankFamily } from "./core/studioBankCatalog";
 import type {
+  LocalSoundFontStorePort,
   OfflineStereoIrPcm,
   OfflineStudioAssetResolverPort,
   OfflineStudioZoneResolution,
@@ -183,6 +185,31 @@ export function createLiveWebAudioPlayerCore(
       releaseFadeSec: config.releaseFadeSec,
     })
   );
+  let localStorePromise: Promise<LocalSoundFontStorePort> | null = null;
+  const getLocalSoundFontStore = (): Promise<LocalSoundFontStorePort> => {
+    if (!localStorePromise) {
+      const run = import("./adapters/soundfontLocalStore").then(
+        (m) => new m.SoundfontLocalStore()
+      );
+      run.catch(() => {
+        if (localStorePromise === run) localStorePromise = null;
+      });
+      localStorePromise = run;
+    }
+    return localStorePromise;
+  };
+  soundEngineRegistry.register(
+    "soundfont",
+    createLazySoundfontEngineLoader({
+      soundbankLoader,
+      getLocalStore: getLocalSoundFontStore,
+      audioSession,
+      mixBus,
+      fallbackVoice: hybridVoice,
+      releaseFadeSec: config.releaseFadeSec,
+      onLocalMetadataLoaded: (meta) => playerRef?.syncLocalSoundFontMetadata(meta),
+    })
+  );
   options?.registerSoundEngines?.({
     registrar: soundEngineRegistry,
     soundbankLoader,
@@ -204,6 +231,7 @@ export function createLiveWebAudioPlayerCore(
     sampleLoader,
     studioSampleLoader,
     soundEngineRegistry,
+    loadLocalSoundFontStore: getLocalSoundFontStore,
     mixBus,
     hybridVoice,
     synthVoice,

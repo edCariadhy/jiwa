@@ -345,6 +345,7 @@ export interface SoundEnginePluginActivateOptions {
   readonly signal: AbortSignal;
   readonly onProgress?: (event: SoundbankProgressEvent) => void;
   readonly events?: readonly TimedEvent[];
+  readonly partTimbres?: readonly PartTimbrePlan[];
 }
 
 export type SoundEnginePluginActivateResult =
@@ -379,15 +380,104 @@ export interface SoundEngineRegistrar {
   register(id: SoundEngineId, loader: SoundEngineLoader): void;
 }
 
+export type LocalSoundFontStorageTier = "indexeddb" | "cache" | "memory";
+
+export type LocalSoundFontErrorReason =
+  | "empty-buffer"
+  | "size-limit-exceeded"
+  | "invalid-soundfont"
+  | "force-synth-locked"
+  | "disposed"
+  | "storage-error";
+
+export interface LocalSoundFontMetadata {
+  readonly name: string;
+  readonly bytes: number;
+  readonly format: "sf2" | "sf3";
+  readonly presetCount: number;
+  readonly updatedAt: number;
+  readonly storage: LocalSoundFontStorageTier;
+}
+
+export interface LoadLocalSoundFontOptions {
+  readonly activate?: boolean;
+}
+
+export type LoadLocalSoundFontResult =
+  | {
+      readonly ok: true;
+      readonly metadata: LocalSoundFontMetadata;
+      readonly activation?: SoundEngineActivationResult;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: LocalSoundFontErrorReason;
+      readonly detail: string;
+    };
+
+export type ClearLocalSoundFontResult =
+  | {
+      readonly ok: true;
+      readonly cleared: boolean;
+      readonly activation?: SoundEngineActivationResult;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: "disposed" | "storage-error";
+      readonly detail: string;
+    };
+
+export interface SoundEngineActivateOptions {
+  readonly forceReload?: boolean;
+}
+
+export type LocalSoundFontSaveResult =
+  | { readonly ok: true; readonly metadata: LocalSoundFontMetadata }
+  | {
+      readonly ok: false;
+      readonly reason: Exclude<LocalSoundFontErrorReason, "force-synth-locked" | "disposed">;
+      readonly detail: string;
+    };
+
+export interface LocalSoundFontStoredBank {
+  readonly buffer: ArrayBuffer;
+  readonly metadata: LocalSoundFontMetadata;
+}
+
+export type LocalSoundFontClearResult =
+  | { readonly ok: true; readonly cleared: boolean }
+  | { readonly ok: false; readonly reason: "storage-error"; readonly detail: string };
+
+export interface LocalSoundFontStorePort {
+  save(buffer: ArrayBuffer, name: string): Promise<LocalSoundFontSaveResult>;
+  load(): Promise<LocalSoundFontStoredBank | null>;
+  getMetadata(): Promise<LocalSoundFontMetadata | null>;
+  clear(): Promise<LocalSoundFontClearResult>;
+}
+
+export interface LocalSoundFontControlPort {
+  loadLocalSoundFont(
+    buffer: ArrayBuffer,
+    name: string,
+    options?: LoadLocalSoundFontOptions
+  ): Promise<LoadLocalSoundFontResult>;
+  clearLocalSoundFont(): Promise<ClearLocalSoundFontResult>;
+  getLocalSoundFont(): LocalSoundFontMetadata | null;
+}
+
 export interface SoundEngineRegistry {
-  activate(id: SoundEngineId, events?: readonly TimedEvent[]): Promise<SoundEngineActivationResult>;
+  activate(
+    id: SoundEngineId,
+    events?: readonly TimedEvent[],
+    options?: SoundEngineActivateOptions
+  ): Promise<SoundEngineActivationResult>;
   getActiveVoiceRenderer(): VoiceRendererPort | null;
   getStatus(): SoundEngineStatus;
   onStatusChange(cb: (status: SoundEngineStatus) => void): () => void;
   dispose(): void;
 }
 
-export interface SoundEngineControlPort {
+export interface SoundEngineControlPort extends LocalSoundFontControlPort {
   getSoundEngine(): SoundEngineId;
   setSoundEngine(id: SoundEngineId): Promise<SoundEngineActivationResult>;
   getSoundEngineStatus(): SoundEngineStatus;
