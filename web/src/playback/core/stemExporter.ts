@@ -1,5 +1,5 @@
 import type {
-  InstrumentKind, MixMode, MixState, StemExportPort, StemExportRequest, StemExportResult,
+  InstrumentKind, MixMode, MixState, StemExportPort, StemExportRequest, StemExportResult, TimedEvent,
 } from "../../contracts/playback";
 import type { PartMixTarget, PlaybackPartRole, StageAcousticParams } from "../ports";
 import { PlaybackDomainError } from "./errors";
@@ -340,7 +340,7 @@ export class StemRenderSpec {
       const onsetSec = this.tempo.scaleDurationSec(clippedStart - bounds.startSec);
       const durSec = this.tempo.scaleDurationSec(clippedEnd - clippedStart);
       const freqHz = 440 * Math.pow(2, (ev.midiPitch - 69) / 12);
-      const voice = this.resolveVoiceParams(ev.partId, ev.instrument, freqHz, durSec);
+      const voice = this.resolveVoiceParams(ev, freqHz, durSec);
       const releaseSec = Math.min(MAX_STEM_RELEASE_TAIL_SEC, Math.max(MIN_RELEASE_SEC, voice.adsr.releaseSec));
       notes.push({
         partId: ev.partId, instrument: ev.instrument, midiPitch: ev.midiPitch, onsetSec, durSec,
@@ -364,8 +364,8 @@ export class StemRenderSpec {
     return Math.max(MIN_EMPTY_STEM_FRAMES, Math.ceil(totalSec * this.sampleRate));
   }
 
-  private resolveVoiceParams(partId: string, instrument: InstrumentKind, freqHz: number, durSec: number) {
-    const vo = this.plan.timbreProfileForPart(partId);
+  private resolveVoiceParams(ev: TimedEvent, freqHz: number, durSec: number) {
+    const vo = this.plan.timbreProfileForEvent(ev);
     if (vo) {
       return {
         recipe: vo.recipe(), brightness: vo.computeBrightnessFilter(freqHz),
@@ -373,15 +373,15 @@ export class StemRenderSpec {
         formants: vo.dto.instrument === "vocal" ? vo.computeVowelFormants() : null,
       };
     }
-    const preset: BuiltinTimbrePresetSpec = BUILTIN_TIMBRE_PRESETS[FAMILY_DEFAULT_PRESET[instrument]];
-    const recipe = resolveSynthTimbreRecipe(preset.id, instrument);
-    const role: PlaybackPartRole = this.profileByPart.get(partId)?.role ?? "melody";
+    const preset: BuiltinTimbrePresetSpec = BUILTIN_TIMBRE_PRESETS[FAMILY_DEFAULT_PRESET[ev.instrument]];
+    const recipe = resolveSynthTimbreRecipe(preset.id, ev.instrument);
+    const role: PlaybackPartRole = this.profileByPart.get(ev.partId)?.role ?? "melody";
     return {
       recipe, brightness: computeBrightnessFilter(freqHz, recipe, preset.brightnessPct),
       adsr: computeAdsrTimings(preset.attackMs, preset.releaseMs, durSec),
       warmth: computeWarmthDetune(recipe, preset.warmthPct),
       vibrato: computeVibratoParams(preset.vibratoDepthCents, preset.vibratoRateTenthsHz),
-      formants: instrument === "vocal" ? getFormantBankSpec(role).bands : null,
+      formants: ev.instrument === "vocal" ? getFormantBankSpec(role).bands : null,
     };
   }
 }

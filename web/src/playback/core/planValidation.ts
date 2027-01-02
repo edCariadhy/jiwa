@@ -238,5 +238,14 @@ function validateEvents(events: readonly TimedEvent[], totalDurationSec: number)
     if (!Number.isFinite(ev.timingOffsetUs) || ev.timingOffsetUs < -MAX_HUMANIZE_US || ev.timingOffsetUs > MAX_HUMANIZE_US) {
       throw new PlaybackDomainError("ErrInvalidPlaybackPlan", `TimedEvent[${i}] (${ev.eventId}) timingOffsetUs out of [-6000..6000]`);
     }
+    if (
+      ev.timbrePresetId !== undefined &&
+      (typeof ev.timbrePresetId !== "string" || ev.timbrePresetId.trim().length === 0)
+    ) {
+      throw new PlaybackDomainError(
+        "ErrInvalidPlaybackPlan",
+        `TimedEvent[${i}] (${ev.eventId}) timbrePresetId must be a non-empty string when present`
+      );
+    }
   }
 }
