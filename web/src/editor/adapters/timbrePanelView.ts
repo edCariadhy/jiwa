@@ -1,5 +1,6 @@
-import type { CustomTimbrePreset, PartDTO, PartTimbrePlan, TimbrePresetID, TimbreShape } from "../../contracts";
+import type { CustomTimbrePreset, PartDTO, TimbrePresetID, TimbreShape } from "../../contracts";
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
+import type { TimbreSectionGroup } from "../domain/timbreMultiPartPolicy";
 import {
   CustomTimbreNameVO,
   EDITOR_BUILTIN_TIMBRE_PRESETS,
@@ -11,8 +12,10 @@ import type {
   EditorLocalSoundFontMetadata, EditorPlaybackQualityMode,
   EditorPlaybackQualityPort, EditorSoundEngineStatus,
 } from "./editorSoundEnginePort";
+import { TimbrePanelViewModel } from "./timbrePanelViewModel";
 import { TimbreSoundEngineSectionView, type SoundEnginePreferenceStorePort, type TimbreSoundEngineCallbacks } from "./timbreSoundEngineSection";
 
+export { TimbrePanelViewModel };
 export type { EditorPlaybackQualityMode, EditorPlaybackQualityPort };
 
 export interface TimbrePanelCallbacks extends Partial<TimbreSoundEngineCallbacks> {
@@ -25,7 +28,7 @@ export interface TimbrePanelCallbacks extends Partial<TimbreSoundEngineCallbacks
 function hasSoundEngineCallbacks(cb: TimbrePanelCallbacks): cb is TimbrePanelCallbacks & TimbreSoundEngineCallbacks {
   return Boolean(
     cb.getSoundEngineStatus && cb.onSelectSoundEngine && cb.getLocalSoundFont &&
-    cb.onLoadLocalSoundFont && cb.onClearLocalSoundFont
+    cb.onLoadLocalSoundFont && cb.onClearLocalSoundFont,
   );
 }
 
@@ -45,85 +48,8 @@ const SLIDER_SPECS: readonly SliderSpec[] = [
 interface SliderControl { readonly spec: SliderSpec; readonly input: HTMLInputElement; readonly output: HTMLOutputElement; }
 
 /**
- * Pure presentation Value Object projecting EditorSnapshot into renderable timbre drawer state.
- * Zero DOM dependencies.
- */
-export class TimbrePanelViewModel {
-  public readonly visible: boolean;
-  public readonly parts: readonly PartDTO[];
-  public readonly activePartId: string | null;
-  public readonly plan: PartTimbrePlan | null;
-  public readonly customPresets: readonly CustomTimbrePreset[];
-  public readonly readOnly: boolean;
-  public readonly isCustomSelected: boolean;
-
-  private constructor(params: {
-    readonly visible: boolean; readonly parts: readonly PartDTO[]; readonly activePartId: string | null;
-    readonly plan: PartTimbrePlan | null; readonly customPresets: readonly CustomTimbrePreset[]; readonly readOnly: boolean;
-  }) {
-    this.visible = params.visible;
-    this.parts = params.parts;
-    this.activePartId = params.activePartId;
-    this.plan = params.plan;
-    this.customPresets = params.customPresets;
-    this.readOnly = params.readOnly;
-    this.isCustomSelected = params.plan !== null && params.plan.presetId.startsWith("custom:");
-  }
-
-  public get canMutate(): boolean {
-    return this.plan !== null && !this.readOnly;
-  }
-
-  public get canDeleteCustom(): boolean {
-    return this.isCustomSelected && !this.readOnly;
-  }
-
-  public static fromSnapshot(snap: EditorSnapshot): TimbrePanelViewModel {
-    const score = snap.score;
-    const visible = snap.timbrePanelOpen && score !== null;
-    if (!score) {
-      return new TimbrePanelViewModel({
-        visible: false,
-        parts: [],
-        activePartId: null,
-        plan: null,
-        customPresets: snap.storedCustomTimbres,
-        readOnly: snap.rehearsal.readOnlyHashLock,
-      });
-    }
-    const activePartId = TimbrePolicy.resolveTargetPartId(score, snap.timbreTargetPartId, snap.cursor);
-    const plan = TimbrePolicy.resolvePartTimbrePlan(score, activePartId, snap.storedCustomTimbres) ?? null;
-    const customPresets = TimbrePolicy.mergeCustomPresets(score.customTimbres ?? [], snap.storedCustomTimbres);
-    return new TimbrePanelViewModel({
-      visible,
-      parts: score.parts,
-      activePartId,
-      plan,
-      customPresets,
-      readOnly: snap.rehearsal.readOnlyHashLock,
-    });
-  }
-
-  public static formatVowelMorph(pct: number): string {
-    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-    if (clamped < 17) return `Hum (${clamped}%)`;
-    if (clamped < 50) return `Ooh (${clamped}%)`;
-    if (clamped < 84) return `Aah (${clamped}%)`;
-    return `Eeh (${clamped}%)`;
-  }
-
-  public partOptionsSignature(): string {
-    return this.parts.map((p) => `${p.partId}:${p.name}`).join("|");
-  }
-
-  public presetOptionsSignature(): string {
-    return this.customPresets.map((p) => `${p.id}:${p.name}`).join("|");
-  }
-}
-
-/**
  * Modeless floating Playback Timbre drawer.
- * Creates controls once and updates them in place so focus never drops while dragging or typing.
+ * Creates controls once and updates them in place so focus never drops while dragging, toggling, or typing.
  */
 export class TimbrePanelView {
   public readonly root: HTMLElement;
@@ -131,7 +57,15 @@ export class TimbrePanelView {
   private readonly readOnlyBanner: HTMLParagraphElement;
   private readonly soundEngineSection: TimbreSoundEngineSectionView | null;
   private readonly qualitySelect: HTMLSelectElement | null;
+  private readonly groupsRow: HTMLDivElement;
+  private readonly groupAllBtn: HTMLButtonElement;
+  private readonly groupUpperBtn: HTMLButtonElement;
+  private readonly groupLowerBtn: HTMLButtonElement;
+  private readonly chipsRow: HTMLDivElement;
+  private readonly chipButtons = new Map<string, HTMLButtonElement>();
   private readonly partSelect: HTMLSelectElement;
+  private readonly mixedBadge: HTMLParagraphElement;
+  private readonly mixedPresetOption: HTMLOptionElement;
   private readonly presetSelect: HTMLSelectElement;
   private readonly sliders: readonly SliderControl[];
   private readonly resetBtn: HTMLButtonElement;
@@ -140,6 +74,7 @@ export class TimbrePanelView {
   private readonly deleteCustomBtn: HTMLButtonElement;
   private readonly feedback: HTMLParagraphElement;
 
+  private activePartIds: readonly string[] = [];
   private activePartId: string | null = null;
   private activePresetId: TimbrePresetID | null = null;
   private lastPartSig = "";
@@ -175,141 +110,81 @@ export class TimbrePanelView {
     this.soundEngineSection = hasSoundEngineCallbacks(cb) ? new TimbreSoundEngineSectionView(cb, cb.preferenceStore) : null;
     this.qualitySelect = cb.getQualityMode && cb.onSelectQualityMode ? this.buildQualitySelect(cb.getQualityMode, cb.onSelectQualityMode) : null;
 
-    this.partSelect = document.createElement("select");
-    this.partSelect.className = "jiwa-timbre-select";
-    this.partSelect.dataset.testid = "timbre-part-select";
-    this.partSelect.setAttribute("aria-label", "Target Part");
+    this.groupsRow = document.createElement("div"); this.groupsRow.className = "jiwa-timbre-groups";
+    this.groupsRow.setAttribute("role", "group"); this.groupsRow.setAttribute("aria-label", "Part section shortcuts");
+    this.groupAllBtn = this.buildGroupButton("timbre-group-all", "All", "all");
+    this.groupUpperBtn = this.buildGroupButton("timbre-group-upper", "Upper", "upper");
+    this.groupLowerBtn = this.buildGroupButton("timbre-group-lower", "Lower", "lower");
+    this.groupsRow.append(this.groupAllBtn, this.groupUpperBtn, this.groupLowerBtn); this.groupsRow.hidden = true;
+
+    this.chipsRow = document.createElement("div"); this.chipsRow.className = "jiwa-timbre-part-chips";
+    this.chipsRow.setAttribute("role", "group"); this.chipsRow.setAttribute("aria-label", "Target parts"); this.chipsRow.hidden = true;
+
+    this.partSelect = document.createElement("select"); this.partSelect.className = "jiwa-timbre-select";
+    this.partSelect.dataset.testid = "timbre-part-select"; this.partSelect.setAttribute("aria-label", "Target Part");
     this.partSelect.addEventListener("change", () => {
       if (!this.partSelect.value) return;
       this.cb.dispatch({ type: "SelectTimbrePart", partId: this.partSelect.value });
     });
 
-    this.presetSelect = document.createElement("select");
-    this.presetSelect.className = "jiwa-timbre-select";
-    this.presetSelect.dataset.testid = "timbre-preset-select";
-    this.presetSelect.setAttribute("aria-label", "Timbre Preset");
+    const targetStack = document.createElement("div"); targetStack.className = "jiwa-timbre-target-stack";
+    targetStack.append(this.groupsRow, this.chipsRow, this.partSelect);
+
+    this.mixedBadge = document.createElement("p"); this.mixedBadge.className = "jiwa-timbre-mixed-badge";
+    this.mixedBadge.dataset.testid = "timbre-mixed-badge"; this.mixedBadge.setAttribute("role", "status");
+    this.mixedBadge.setAttribute("aria-live", "polite"); this.mixedBadge.hidden = true;
+
+    this.mixedPresetOption = document.createElement("option"); this.mixedPresetOption.value = "";
+    this.mixedPresetOption.disabled = true; this.mixedPresetOption.hidden = true; this.mixedPresetOption.textContent = "Mixed presets…";
+
+    this.presetSelect = document.createElement("select"); this.presetSelect.className = "jiwa-timbre-select";
+    this.presetSelect.dataset.testid = "timbre-preset-select"; this.presetSelect.setAttribute("aria-label", "Timbre Preset");
     this.presetSelect.addEventListener("change", () => {
-      if (!this.activePartId || !this.presetSelect.value) return;
-      this.cb.dispatch({
-        type: "SetPartTimbrePreset",
-        partId: this.activePartId,
-        presetId: this.presetSelect.value,
-      });
+      if (this.activePartIds.length === 0 || !this.presetSelect.value) return;
+      this.cb.dispatch({ type: "SetPartTimbrePreset", ...this.singleTargetScope(), presetId: this.presetSelect.value });
     });
 
-    const slidersWrap = document.createElement("div");
-    slidersWrap.className = "jiwa-timbre-sliders";
-    this.sliders = SLIDER_SPECS.map((spec) => {
-      const row = document.createElement("div");
-      row.className = "jiwa-timbre-slider-row";
+    const slidersWrap = document.createElement("div"); slidersWrap.className = "jiwa-timbre-sliders";
+    this.sliders = SLIDER_SPECS.map((spec) => this.buildSliderControl(spec, slidersWrap));
 
-      const labelRow = document.createElement("div");
-      labelRow.className = "jiwa-timbre-slider-label";
-      const label = document.createElement("label");
-      const inputId = `jiwa-${spec.testId}`;
-      label.htmlFor = inputId;
-      label.textContent = spec.label;
-
-      const output = document.createElement("output");
-      output.htmlFor = inputId;
-      output.className = "jiwa-timbre-output";
-      labelRow.append(label, output);
-
-      const input = document.createElement("input");
-      input.id = inputId;
-      input.type = "range";
-      input.className = "jiwa-timbre-range";
-      input.dataset.testid = spec.testId;
-      const [min, max] = TIMBRE_SHAPE_BOUNDS[spec.field];
-      input.min = String(min);
-      input.max = String(max);
-      input.step = "1";
-
-      const emitShape = () => {
-        if (!this.activePartId) return;
-        const val = Number(input.value);
-        output.textContent = spec.format(val);
-        const patch: TimbreShape = { [spec.field]: val };
-        this.cb.dispatch({
-          type: "UpdatePartTimbreShape",
-          partId: this.activePartId,
-          patch,
-        });
-      };
-      input.addEventListener("input", emitShape);
-      input.addEventListener("change", emitShape);
-
-      row.append(labelRow, input);
-      slidersWrap.appendChild(row);
-      return { spec, input, output };
-    });
-
-    this.resetBtn = document.createElement("button");
-    this.resetBtn.type = "button";
-    this.resetBtn.className = "jiwa-btn";
-    this.resetBtn.dataset.testid = "timbre-reset-btn";
-    this.resetBtn.textContent = "Reset to Role Default";
+    this.resetBtn = document.createElement("button"); this.resetBtn.type = "button"; this.resetBtn.className = "jiwa-btn";
+    this.resetBtn.dataset.testid = "timbre-reset-btn"; this.resetBtn.textContent = "Reset to Role Default";
     this.resetBtn.addEventListener("click", () => {
-      if (!this.activePartId) return;
-      this.cb.dispatch({ type: "ResetPartTimbre", partId: this.activePartId });
+      if (this.activePartIds.length === 0) return;
+      this.cb.dispatch({ type: "ResetPartTimbre", ...this.singleTargetScope() });
     });
 
-    const customSection = document.createElement("div");
-    customSection.className = "jiwa-timbre-custom";
+    const customSection = document.createElement("div"); customSection.className = "jiwa-timbre-custom";
+    this.customNameInput = document.createElement("input"); this.customNameInput.type = "text"; this.customNameInput.maxLength = 80;
+    this.customNameInput.className = "jiwa-timbre-input"; this.customNameInput.dataset.testid = "timbre-save-custom-name";
+    this.customNameInput.placeholder = "Custom preset name…"; this.customNameInput.setAttribute("aria-label", "Custom preset name");
+    this.customNameInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); this.handleSaveCustom(); } });
+    this.customNameInput.addEventListener("input", () => { if (this.hasValidationError) this.clearValidationError(); });
 
-    this.customNameInput = document.createElement("input");
-    this.customNameInput.type = "text";
-    this.customNameInput.maxLength = 80;
-    this.customNameInput.className = "jiwa-timbre-input";
-    this.customNameInput.dataset.testid = "timbre-save-custom-name";
-    this.customNameInput.placeholder = "Custom preset name…";
-    this.customNameInput.setAttribute("aria-label", "Custom preset name");
-    this.customNameInput.addEventListener("keydown", (ev) => {
-      if (ev.key !== "Enter") return;
-      ev.preventDefault();
-      this.handleSaveCustom();
-    });
-    this.customNameInput.addEventListener("input", () => {
-      if (!this.hasValidationError) return;
-      this.clearValidationError();
-    });
-
-    const customActions = document.createElement("div");
-    customActions.className = "jiwa-timbre-custom-actions";
-
-    this.saveCustomBtn = document.createElement("button");
-    this.saveCustomBtn.type = "button";
-    this.saveCustomBtn.className = "jiwa-btn";
-    this.saveCustomBtn.dataset.testid = "timbre-save-custom-btn";
-    this.saveCustomBtn.textContent = "Save Custom";
+    const customActions = document.createElement("div"); customActions.className = "jiwa-timbre-custom-actions";
+    this.saveCustomBtn = document.createElement("button"); this.saveCustomBtn.type = "button"; this.saveCustomBtn.className = "jiwa-btn";
+    this.saveCustomBtn.dataset.testid = "timbre-save-custom-btn"; this.saveCustomBtn.textContent = "Save Custom";
     this.saveCustomBtn.addEventListener("click", () => this.handleSaveCustom());
 
-    this.deleteCustomBtn = document.createElement("button");
-    this.deleteCustomBtn.type = "button";
-    this.deleteCustomBtn.className = "jiwa-btn";
-    this.deleteCustomBtn.dataset.testid = "timbre-delete-custom-btn";
-    this.deleteCustomBtn.textContent = "Delete Custom";
+    this.deleteCustomBtn = document.createElement("button"); this.deleteCustomBtn.type = "button"; this.deleteCustomBtn.className = "jiwa-btn";
+    this.deleteCustomBtn.dataset.testid = "timbre-delete-custom-btn"; this.deleteCustomBtn.textContent = "Delete Custom";
     this.deleteCustomBtn.addEventListener("click", () => {
-      if (!this.activePresetId) return;
-      const id = TimbrePolicy.extractCustomId(this.activePresetId);
-      if (!id) return;
-      this.cb.dispatch({ type: "DeleteCustomTimbre", id });
+      const id = this.activePresetId ? TimbrePolicy.extractCustomId(this.activePresetId) : null;
+      if (id) this.cb.dispatch({ type: "DeleteCustomTimbre", id });
     });
 
     customActions.append(this.saveCustomBtn, this.deleteCustomBtn);
     customSection.append(this.customNameInput, customActions);
 
-    this.feedback = document.createElement("p");
-    this.feedback.className = "jiwa-timbre-feedback";
-    this.feedback.dataset.testid = "timbre-validation-feedback";
-    this.feedback.setAttribute("role", "status");
+    this.feedback = document.createElement("p"); this.feedback.className = "jiwa-timbre-feedback";
+    this.feedback.dataset.testid = "timbre-validation-feedback"; this.feedback.setAttribute("role", "status");
     this.feedback.setAttribute("aria-live", "polite");
 
     this.root.append(header, this.readOnlyBanner);
     if (this.soundEngineSection) this.root.appendChild(this.soundEngineSection.root);
     if (this.qualitySelect) this.root.appendChild(this.buildField("Playback Quality", this.qualitySelect));
     this.root.append(
-      this.buildField("Part", this.partSelect), this.buildField("Preset", this.presetSelect),
+      this.buildField("Part", targetStack), this.mixedBadge, this.buildField("Preset", this.presetSelect),
       slidersWrap, this.resetBtn, customSection, this.feedback,
     );
     this.rebuildPresetOptions([]);
@@ -328,26 +203,26 @@ export class TimbrePanelView {
   public render(snap: EditorSnapshot): void {
     const vm = TimbrePanelViewModel.fromSnapshot(snap);
     this.root.hidden = !vm.visible;
+    this.activePartIds = vm.targetPartIds;
     this.activePartId = vm.activePartId;
     this.activePresetId = vm.plan?.presetId ?? null;
 
     const partSig = vm.partOptionsSignature();
     if (partSig !== this.lastPartSig) {
       this.lastPartSig = partSig;
-      this.rebuildPartOptions(vm.parts);
+      this.rebuildPartControls(vm.parts);
     }
     if (vm.activePartId && this.partSelect.value !== vm.activePartId) {
       this.partSelect.value = vm.activePartId;
     }
+    this.syncTargetingControls(vm);
 
     const presetSig = vm.presetOptionsSignature();
     if (presetSig !== this.lastPresetSig) {
       this.lastPresetSig = presetSig;
       this.rebuildPresetOptions(vm.customPresets);
     }
-    if (vm.plan && this.presetSelect.value !== vm.plan.presetId) {
-      this.presetSelect.value = vm.plan.presetId;
-    }
+    this.syncMixedAndPresetState(vm);
 
     const disabled = !vm.canMutate;
     this.readOnlyBanner.hidden = !vm.readOnly;
@@ -367,8 +242,123 @@ export class TimbrePanelView {
       const val = vm.plan ? vm.plan[control.spec.field] : 0;
       const strVal = String(val);
       if (control.input.value !== strVal) control.input.value = strVal;
-      control.output.textContent = control.spec.format(val);
+      if (vm.isFieldMixed(control.spec.field)) {
+        control.output.textContent = "Mixed";
+        control.output.dataset.mixed = "true";
+        control.input.setAttribute("aria-valuetext", "Mixed");
+      } else {
+        control.output.textContent = control.spec.format(val);
+        delete control.output.dataset.mixed;
+        control.input.removeAttribute("aria-valuetext");
+      }
     }
+  }
+
+  private singleTargetScope(): { readonly partId?: string } {
+    return this.activePartIds.length === 1 ? { partId: this.activePartIds[0] } : {};
+  }
+
+  private syncTargetingControls(vm: TimbrePanelViewModel): void {
+    this.groupsRow.hidden = !vm.canShowGroups;
+    this.chipsRow.hidden = !vm.canShowGroups;
+    this.groupUpperBtn.hidden = !vm.hasUpperGroup;
+    this.groupLowerBtn.hidden = !vm.hasLowerGroup;
+
+    this.syncPressedButton(this.groupAllBtn, vm.activeGroup === "all");
+    this.syncPressedButton(this.groupUpperBtn, vm.activeGroup === "upper");
+    this.syncPressedButton(this.groupLowerBtn, vm.activeGroup === "lower");
+
+    for (const [partId, chip] of this.chipButtons) {
+      this.syncPressedButton(chip, vm.isPartTargeted(partId));
+      if (vm.isSoleSelected(partId)) {
+        chip.dataset.soleSelected = "true";
+      } else {
+        delete chip.dataset.soleSelected;
+      }
+      chip.disabled = false;
+    }
+  }
+
+  private syncMixedAndPresetState(vm: TimbrePanelViewModel): void {
+    const badgeText = vm.mixedBadgeText();
+    this.mixedBadge.hidden = !vm.hasMixedValues;
+    if (this.mixedBadge.textContent !== badgeText) {
+      this.mixedBadge.textContent = badgeText;
+    }
+
+    this.mixedPresetOption.hidden = !vm.presetMixed;
+    if (vm.presetMixed) {
+      this.presetSelect.dataset.mixed = "true";
+      this.presetSelect.value = "";
+      return;
+    }
+    delete this.presetSelect.dataset.mixed;
+    if (vm.plan && this.presetSelect.value !== vm.plan.presetId) {
+      this.presetSelect.value = vm.plan.presetId;
+    }
+  }
+
+  private syncPressedButton(btn: HTMLButtonElement, pressed: boolean): void {
+    btn.setAttribute("aria-pressed", String(pressed));
+    btn.classList.toggle("is-active", pressed);
+  }
+
+  private buildGroupButton(testId: string, label: string, group: TimbreSectionGroup): HTMLButtonElement {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "jiwa-btn jiwa-timbre-group-btn";
+    btn.dataset.testid = testId;
+    btn.setAttribute("aria-pressed", "false");
+    btn.textContent = label;
+    btn.addEventListener("click", () => this.cb.dispatch({ type: "SelectTimbreGroup", group }));
+    return btn;
+  }
+
+  private buildSliderControl(spec: SliderSpec, container: HTMLElement): SliderControl {
+    const row = document.createElement("div");
+    row.className = "jiwa-timbre-slider-row";
+
+    const labelRow = document.createElement("div");
+    labelRow.className = "jiwa-timbre-slider-label";
+    const label = document.createElement("label");
+    const inputId = `jiwa-${spec.testId}`;
+    label.htmlFor = inputId;
+    label.textContent = spec.label;
+
+    const output = document.createElement("output");
+    output.htmlFor = inputId;
+    output.className = "jiwa-timbre-output";
+    labelRow.append(label, output);
+
+    const input = document.createElement("input");
+    input.id = inputId;
+    input.type = "range";
+    input.className = "jiwa-timbre-range";
+    input.dataset.testid = spec.testId;
+    const [min, max] = TIMBRE_SHAPE_BOUNDS[spec.field];
+    input.min = String(min);
+    input.max = String(max);
+    input.step = "1";
+
+    const emitShape = () => {
+      if (this.activePartIds.length === 0) return;
+      const val = Number(input.value);
+      output.textContent = spec.format(val);
+      delete output.dataset.mixed;
+      input.removeAttribute("aria-valuetext");
+      const patch: TimbreShape = { [spec.field]: val };
+      this.cb.dispatch({
+        type: "UpdatePartTimbreShape",
+        ...this.singleTargetScope(),
+        patch,
+      });
+    };
+    input.addEventListener("input", emitShape);
+    input.addEventListener("change", emitShape);
+
+    row.append(labelRow, input);
+    container.appendChild(row);
+    return { spec, input, output };
   }
 
   private buildQualitySelect(
@@ -407,18 +397,35 @@ export class TimbrePanelView {
     return wrap;
   }
 
-  private rebuildPartOptions(parts: readonly PartDTO[]): void {
+  private rebuildPartControls(parts: readonly PartDTO[]): void {
     this.partSelect.replaceChildren();
+    this.chipsRow.replaceChildren();
+    this.chipButtons.clear();
+
     for (const part of parts) {
       const opt = document.createElement("option");
       opt.value = part.partId;
       opt.textContent = part.name;
       this.partSelect.appendChild(opt);
+
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "jiwa-btn jiwa-timbre-chip";
+      chip.dataset.testid = "timbre-part-chip";
+      chip.dataset.partId = part.partId;
+      chip.dataset.role = part.role;
+      chip.setAttribute("aria-pressed", "false");
+      chip.textContent = part.name;
+      chip.addEventListener("click", () => {
+        this.cb.dispatch({ type: "ToggleTimbrePart", partId: part.partId });
+      });
+      this.chipButtons.set(part.partId, chip);
+      this.chipsRow.appendChild(chip);
     }
   }
 
   private rebuildPresetOptions(customPresets: readonly CustomTimbrePreset[]): void {
-    this.presetSelect.replaceChildren();
+    this.presetSelect.replaceChildren(this.mixedPresetOption);
 
     const builtinGroup = document.createElement("optgroup");
     builtinGroup.label = "Built-In";
