@@ -166,6 +166,10 @@ export function resolveSynthTimbreRecipe(
   return BUILTIN_TIMBRE_PRESETS[fallbackId].recipe;
 }
 
+export function computeAcousticBrightnessScale(brightnessPct: number): number {
+  return Math.pow(2, (brightnessPct - 50) / 50);
+}
+
 export function computeBrightnessFilter(
   freqHz: number,
   recipe: SynthTimbreRecipe,
@@ -314,12 +318,30 @@ export class TimbreProfileVO {
     return computeBrightnessFilter(freqHz, this.cachedRecipe, this.dto.brightnessPct);
   }
 
+  computeAcousticBrightnessScale(): number {
+    return computeAcousticBrightnessScale(this.dto.brightnessPct);
+  }
+
   computeAdsr(durationSec: number): AdsrTimingParams {
     return computeAdsrTimings(this.dto.attackMs, this.dto.releaseMs, durationSec);
   }
 
   computeVibrato(): VibratoParams {
     return computeVibratoParams(this.dto.vibratoDepthCents, this.dto.vibratoRateTenthsHz);
+  }
+
+  computeAcousticVibrato(): VibratoParams | null {
+    const baseDefaultDepth =
+      (BUILTIN_TIMBRE_PRESETS as Readonly<Record<string, BuiltinTimbrePresetSpec>>)[this.dto.basePresetId]
+        ?.vibratoDepthCents ?? 0;
+    if (this.dto.vibratoRateTenthsHz <= 0 || this.dto.vibratoDepthCents <= baseDefaultDepth) {
+      return null;
+    }
+    return {
+      enabled: true,
+      depthCents: this.dto.vibratoDepthCents - baseDefaultDepth,
+      rateHz: this.dto.vibratoRateTenthsHz / 10,
+    };
   }
 
   computeWarmth(): WarmthDetuneParams {

@@ -784,4 +784,34 @@ describe("AC-3: one-based GM mapping, melodic cascade, zone ranking & DSP VOs", 
     ];
     expect(cat.requiredSampleIndicesFor(events, [makeTimbre("piano", 1)])).toEqual([0]);
   });
+
+  it("preserves Bass vocal formants, scales brightness monotonically, and suppresses default acoustic vibrato", () => {
+    const bassTimbre = (overrides: Partial<PartTimbrePlan> = {}): PartTimbrePlan => ({
+      ...makeTimbre("vocal", 53),
+      brightnessPct: 58,
+      vibratoDepthCents: 12,
+      vibratoRateTenthsHz: 52,
+      ...overrides,
+    });
+
+    const bassC3 = SoundFontNoteExpression.forNote("vocal", 48, 80, 80, 1.0, bassTimbre());
+    expect(bassC3.startCutoffHz).toBeGreaterThanOrEqual(2400);
+    expect(bassC3.vibrato).toBeUndefined();
+
+    const cutoffs = [10, 35, 58, 80, 100].map(
+      (brightnessPct) => SoundFontNoteExpression.forNote("vocal", 48, 80, 80, 1.0, bassTimbre({ brightnessPct })).startCutoffHz
+    );
+    for (let i = 1; i < cutoffs.length; i += 1) {
+      expect(cutoffs[i]!).toBeGreaterThan(cutoffs[i - 1]!);
+    }
+
+    const hairpin = SoundFontNoteExpression.forNote("vocal", 48, 34, 114, 1.5, bassTimbre());
+    expect(hairpin.endCutoffHz / hairpin.startCutoffHz).toBeCloseTo(
+      velocityToBrightnessScale(114) / velocityToBrightnessScale(34),
+      2
+    );
+
+    const boosted = SoundFontNoteExpression.forNote("vocal", 60, 80, 80, 1.0, bassTimbre({ vibratoDepthCents: 28, vibratoRateTenthsHz: 52 }));
+    expect(boosted.vibrato).toEqual({ enabled: true, depthCents: 16, rateHz: 5.2 });
+  });
 });

@@ -186,7 +186,8 @@ export class LazySoundbankLoader implements SoundbankLoaderPort {
     const pre = this.preflight(spec.path, spec.options);
     if (!pre.ok) return pre as unknown as T;
     const maxBytes = positiveInt(spec.options?.maxBytes) ?? spec.defaultMaxBytes;
-    if (!spec.options?.bypassCache) {
+    const bypass = Boolean(spec.options?.bypassCache);
+    if (!bypass) {
       const cached = await this.readCacheEntry(pre.value, maxBytes, spec.fromCache);
       if (cached !== null) return cached;
       if (this.disposed) return DISPOSED_ERR as unknown as T;
@@ -194,7 +195,11 @@ export class LazySoundbankLoader implements SoundbankLoaderPort {
         return { ok: false, reason: "aborted", detail: "Request aborted before fetch" } as unknown as T;
       }
     }
-    return this.joinOrStartTransfer(spec, pre.value, maxBytes);
+    const result = await this.joinOrStartTransfer(spec, pre.value, maxBytes);
+    if (!bypass || spec.phase !== "manifest" || result.ok) return result;
+    const reason = (result as unknown as SoundbankLoadFailure).reason;
+    if ((reason !== "offline" && reason !== "timeout") || this.disposed || spec.options?.signal?.aborted) return result;
+    return (await this.readCacheEntry(pre.value, maxBytes, spec.fromCache)) ?? result;
   }
 
   private preflight(
@@ -369,7 +374,10 @@ export class LazySoundbankLoader implements SoundbankLoaderPort {
     if (!fetchFn) return { ok: false, reason: "offline", detail: "Fetch API unavailable" };
     let response: Response;
     try {
-      response = await fetchFn(url, { signal: entry.controller.signal });
+      const init: RequestInit = spec.options?.bypassCache
+        ? { signal: entry.controller.signal, cache: "no-cache" }
+        : { signal: entry.controller.signal };
+      response = await fetchFn(url, init);
     } catch (err) {
       return this.mapReadError(err, entry.controller.signal, "Network fetch failed");
     }

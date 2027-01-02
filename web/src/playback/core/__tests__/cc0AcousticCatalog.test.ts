@@ -525,12 +525,85 @@ describe("Pure DSP value objects: Cc0LoopBounds & Cc0NoteExpression", () => {
       vowelMorphPct: 67,
     };
     const withTimbre = Cc0NoteExpression.forNote("choir", 69, 34, 114, 1.5, timbre);
-    expect(withTimbre.vibrato?.enabled).toBe(true);
+    expect(withTimbre.vibrato).toBeNull();
     expect(withTimbre.attackSec).toBeCloseTo(0.04, 6);
     expect(withTimbre.releaseSec).toBeCloseTo(0.25, 6);
     expect(withTimbre.endCutoffHz / withTimbre.startCutoffHz).toBeCloseTo(
       velocityToBrightnessScale(114) / velocityToBrightnessScale(34),
       2
     );
+  });
+
+  it("preserves Bass/Tenor vocal formants, scales brightness monotonically, and suppresses default preset vibrato", () => {
+    const makeTimbre = (overrides: Partial<PartTimbrePlan> = {}): PartTimbrePlan => ({
+      partId: "bass",
+      presetId: "choir-aah",
+      basePresetId: "choir-aah",
+      instrument: "vocal",
+      midiProgram: 53,
+      brightnessPct: 58,
+      attackMs: 45,
+      releaseMs: 260,
+      vibratoDepthCents: 12,
+      vibratoRateTenthsHz: 52,
+      warmthPct: 62,
+      vowelMorphPct: 67,
+      ...overrides,
+    });
+
+    const bassC3 = Cc0NoteExpression.forNote("choir", 48, 80, 80, 1.0, makeTimbre());
+    const bassE2 = Cc0NoteExpression.forNote("choir", 40, 80, 80, 1.0, makeTimbre());
+    expect(bassC3.startCutoffHz).toBeGreaterThanOrEqual(2400);
+    expect(bassE2.startCutoffHz).toBeGreaterThanOrEqual(2400);
+    expect(bassC3.vibrato).toBeNull();
+
+    const cutoffs = [10, 35, 58, 80, 100].map(
+      (brightnessPct) => Cc0NoteExpression.forNote("choir", 48, 80, 80, 1.0, makeTimbre({ brightnessPct })).startCutoffHz
+    );
+    for (let i = 1; i < cutoffs.length; i += 1) {
+      expect(cutoffs[i]!).toBeGreaterThan(cutoffs[i - 1]!);
+    }
+
+    const hairpin = Cc0NoteExpression.forNote("choir", 48, 34, 114, 1.5, makeTimbre());
+    expect(hairpin.endCutoffHz / hairpin.startCutoffHz).toBeCloseTo(
+      velocityToBrightnessScale(114) / velocityToBrightnessScale(34),
+      2
+    );
+
+    const defaults: readonly { family: "choir" | "strings" | "woodwinds" | "brass"; preset: PartTimbrePlan["basePresetId"]; instrument: InstrumentKind; depth: number; rate: number }[] = [
+      { family: "choir", preset: "choir-aah", instrument: "vocal", depth: 12, rate: 52 },
+      { family: "choir", preset: "choir-ooh", instrument: "vocal", depth: 10, rate: 48 },
+      { family: "choir", preset: "choir-eeh", instrument: "vocal", depth: 14, rate: 55 },
+      { family: "choir", preset: "choir-hum", instrument: "vocal", depth: 6, rate: 45 },
+      { family: "strings", preset: "bowed-strings", instrument: "strings", depth: 14, rate: 54 },
+      { family: "woodwinds", preset: "flute", instrument: "woodwind", depth: 12, rate: 52 },
+      { family: "woodwinds", preset: "oboe", instrument: "woodwind", depth: 10, rate: 56 },
+      { family: "woodwinds", preset: "clarinet", instrument: "woodwind", depth: 5, rate: 48 },
+      { family: "brass", preset: "french-horn", instrument: "brass", depth: 4, rate: 46 },
+    ];
+    for (const d of defaults) {
+      const expr = Cc0NoteExpression.forNote(
+        d.family,
+        60,
+        80,
+        80,
+        1.0,
+        makeTimbre({ presetId: d.preset, basePresetId: d.preset, instrument: d.instrument, vibratoDepthCents: d.depth, vibratoRateTenthsHz: d.rate })
+      );
+      expect(expr.vibrato, `expected null vibrato for ${d.preset}`).toBeNull();
+    }
+
+    const boostedChoir = Cc0NoteExpression.forNote("choir", 60, 80, 80, 1.0, makeTimbre({ vibratoDepthCents: 28, vibratoRateTenthsHz: 52 }));
+    expect(boostedChoir.vibrato).toEqual({ enabled: true, depthCents: 16, rateHz: 5.2 });
+
+    const boostedPiano = Cc0NoteExpression.forNote(
+      "piano",
+      60,
+      80,
+      80,
+      1.0,
+      makeTimbre({ presetId: "grand-piano", basePresetId: "grand-piano", instrument: "piano", midiProgram: 1, vibratoDepthCents: 15, vibratoRateTenthsHz: 50 })
+    );
+    expect(boostedPiano.vibrato).toEqual({ enabled: true, depthCents: 15, rateHz: 5.0 });
   });
 });

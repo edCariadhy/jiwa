@@ -145,7 +145,10 @@ function buildVoiceGraph(
   let lfoGain: GainNode | null = null;
   if (expr.vibrato?.enabled && "detune" in source && source.detune != null) {
     lfo = ctx.createOscillator(); lfo.type = "sine"; lfo.frequency.setValueAtTime(expr.vibrato.rateHz, startSec);
-    lfoGain = ctx.createGain(); lfoGain.gain.setValueAtTime(expr.vibrato.depthCents, startSec);
+    lfoGain = ctx.createGain();
+    const onsetEnd = startSec + Math.min(0.25, Math.max(0.01, cmd.durationSec * 0.4));
+    lfoGain.gain.setValueAtTime(0, startSec);
+    lfoGain.gain.linearRampToValueAtTime(expr.vibrato.depthCents, onsetEnd);
     lfo.connect(lfoGain); lfoGain.connect(source.detune);
   }
   // Envelope GainNode allocated last to preserve createdGains.at(-1) invariant.
@@ -329,6 +332,7 @@ export class Cc0AcousticEngine implements SoundEnginePlugin, VoiceRendererPort {
     const res = await this.deps.soundbankLoader.loadManifest(this.manifestPath, {
       signal,
       engineId: "cc0-acoustic",
+      bypassCache: true,
       onProgress: (ev) => emitProgress({ ...ev, fraction: ev.fraction === null ? null : ev.fraction * scale }),
     });
     if (!res.ok) return fail(toPluginFailureReason(res.reason), res.detail);

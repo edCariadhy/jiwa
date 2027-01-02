@@ -331,9 +331,14 @@ describe("AC-4: manifest schema bounds & immutability", () => {
     expect(sf2.engineId).toBe("soundfont");
     expect(sf2.assets[0]?.format).toBe("sf2");
 
-    for (const license of ["CC0-1.0", "CC0", "MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0"]) {
+    for (const license of ["CC0-1.0", "CC0", "CC-BY-4.0", "MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0"]) {
       expect(parseSoundbankManifest({ ...FX_MANIFEST_CC0_VALID, license }).license).toBe(license);
     }
+    const ccBySf = parseSoundbankManifest({ ...FX_MANIFEST_SF2_VALID, license: "CC-BY-4.0" });
+    expect(ccBySf.license).toBe("CC-BY-4.0");
+    expect(Object.isFrozen(ccBySf)).toBe(true);
+    expect(Object.isFrozen(ccBySf.assets)).toBe(true);
+    expect(Object.isFrozen(ccBySf.assets[0])).toBe(true);
     for (const engineId of ["studio-samples", "cc0-acoustic"]) {
       expect(parseSoundbankManifest({ ...FX_MANIFEST_CC0_VALID, engineId }).engineId).toBe(engineId);
     }
@@ -403,7 +408,15 @@ describe("AC-4: manifest schema bounds & immutability", () => {
       })
     );
 
-    for (const license of ["GPL-3.0", "CC-BY-NC-4.0", "Proprietary", ""]) {
+    for (const license of [
+      "CC-BY-SA-4.0",
+      "CC-BY-NC-4.0",
+      "CC-BY-NC-SA-4.0",
+      "CC-BY",
+      "GPL-3.0",
+      "Proprietary",
+      "",
+    ]) {
       expectInvalidPlan(() => parseSoundbankManifest({ ...FX_MANIFEST_CC0_VALID, license }));
     }
     expectInvalidPlan(() => parseSoundbankManifest({ ...FX_MANIFEST_CC0_VALID, schemaVersion: "2.0" }));

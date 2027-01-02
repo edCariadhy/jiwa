@@ -320,6 +320,15 @@ function assertValidHeader(wav: ParsedWav16, expectedRate = DEFAULT_STEM_SAMPLE_
   expect(wav.chunkSize).toBe(36 + wav.dataBytes);
 }
 
+function assertSameBytes(actual: Uint8Array, expected: Uint8Array): void {
+  expect(actual.byteLength).toBe(expected.byteLength);
+  for (let i = 0; i < expected.byteLength; i += 1) {
+    if (actual[i] !== expected[i]) {
+      throw new Error(`Byte mismatch at index ${i}: expected ${expected[i]}, got ${actual[i]}`);
+    }
+  }
+}
+
 describe("AC-1: pure RIFF/WAVE PCM16 encoder & contract purity (FX-01a..c)", () => {
   it("FX-01a: encodes canonical 44-byte little-endian stereo PCM16 RIFF/WAVE header and exact samples", () => {
     const left = new Float32Array([0, 0.5, -0.5, 1]);
@@ -366,8 +375,8 @@ describe("AC-1: pure RIFF/WAVE PCM16 encoder & contract purity (FX-01a..c)", () 
 
     expect(barrelEncodeWav16).toBe(encodeWav16);
     expect(barrelRenderStemWav).toBe(renderStemWav);
-    expect(viaPort.wavBytes).toEqual(direct.wavBytes);
-    expect(viaBarrel.wavBytes).toEqual(direct.wavBytes);
+    assertSameBytes(viaPort.wavBytes, direct.wavBytes);
+    assertSameBytes(viaBarrel.wavBytes, direct.wavBytes);
 
     const sourcePath = path.resolve(__dirname, "../stemExporter.ts");
     const source = fs.readFileSync(sourcePath, "utf8");
@@ -513,7 +522,7 @@ describe("AC-2: multi-mode stem synthesis & isolation (FX-02a..g)", () => {
     };
     const first = renderStemWav(request);
     const second = renderStemWav(request);
-    expect(second.wavBytes).toEqual(first.wavBytes);
+    assertSameBytes(second.wavBytes, first.wavBytes);
 
     expectInvalidStemExport(() =>
       renderStemWav({
