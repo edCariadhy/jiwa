@@ -11,8 +11,12 @@ import { BrowserFrameSchedulerAdapter } from "./adapters/frameScheduler";
 import { HybridSampleVoiceAdapter } from "./adapters/hybridVoiceRenderer";
 import { WebAudioPartMixBusAdapter } from "./adapters/partMixBus";
 import { FetchWebAudioSampleLoader } from "./adapters/sampleLoader";
+import { LazySoundbankLoader } from "./adapters/lazySoundbankLoader";
+import {
+  LazySoundEngineRegistry,
+  createLazyStudioEngineLoader,
+} from "./adapters/soundEngineRegistry";
 import { StudioSampleLoader } from "./adapters/studioSampleLoader";
-import { StudioSampleVoiceAdapter } from "./adapters/studioSampleVoice";
 import { SynthFallbackVoiceAdapter } from "./adapters/synthFallbackVoice";
 import { WebAudioSessionAdapter } from "./adapters/webAudioSession";
 import { type PlaybackConfig, resolvePlaybackConfig } from "./config";
@@ -22,6 +26,9 @@ import type {
   OfflineStudioAssetResolverPort,
   OfflineStudioZoneResolution,
   PlaybackQualityPort,
+  SoundbankLoaderPort,
+  SoundEngineControlPort,
+  SoundEngineRegistrar,
   StudioSampleLoaderPort,
 } from "./ports";
 import { WebAudioPlayer } from "./webAudioPlayer";
@@ -30,10 +37,12 @@ export interface LiveWebAudioPlayerCore {
   readonly config: PlaybackConfig;
   readonly player: WebAudioPlayer;
   readonly studioSampleLoader: StudioSampleLoader;
+  readonly soundbankLoader: LazySoundbankLoader;
+  readonly soundEngineRegistry: LazySoundEngineRegistry;
 }
 
 export interface LiveWebAudioPlaybackRuntime {
-  readonly player: PlaybackPort & PlaybackQualityPort;
+  readonly player: PlaybackPort & PlaybackQualityPort & SoundEngineControlPort;
   loadStemExporter(): Promise<StemExportPort>;
 }
 
@@ -42,11 +51,18 @@ export interface LazyStemExporterModules {
   readonly naturalExporter: StemExportPort;
 }
 
+export interface LiveSoundEngineRegistrationContext {
+  readonly registrar: SoundEngineRegistrar;
+  readonly soundbankLoader: SoundbankLoaderPort;
+  readonly config: PlaybackConfig;
+}
+
 export interface LiveRuntimeOptions {
   readonly loadStemExporterModules?: (deps: {
     readonly resolver: OfflineStudioAssetResolverPort;
     readonly reverbWetGain: number;
   }) => Promise<LazyStemExporterModules>;
+  readonly registerSoundEngines?: (ctx: LiveSoundEngineRegistrationContext) => void;
 }
 
 /**
@@ -103,7 +119,8 @@ export function createStudioLoaderOfflineResolver(
  * fetch() calls, zero AudioContext creation, and zero offline stem-exporter imports.
  */
 export function createLiveWebAudioPlayerCore(
-  overrides?: Partial<PlaybackConfig>
+  overrides?: Partial<PlaybackConfig>,
+  options?: Pick<LiveRuntimeOptions, "registerSoundEngines">
 ): LiveWebAudioPlayerCore {
   const config = resolvePlaybackConfig(overrides);
   const audioSession = new WebAudioSessionAdapter();
@@ -120,6 +137,15 @@ export function createLiveWebAudioPlayerCore(
     studioManifestFile: config.studioManifestFile,
     maxLoopDiscontinuity: config.maxLoopDiscontinuity,
   });
+  const soundbankLoader = new LazySoundbankLoader({
+    baseUrl: config.soundbankBaseUrl,
+    timeoutMs: config.soundbankFetchTimeoutMs,
+  });
+  const soundEngineRegistry = new LazySoundEngineRegistry({
+    forceSynth: config.forceSynth,
+    initialEngineId: config.qualityMode,
+    releaseFadeSec: config.releaseFadeSec,
+  });
   const mixBus = new WebAudioPartMixBusAdapter(audioSession);
   const synthVoice = new SynthFallbackVoiceAdapter(
     audioSession,
@@ -134,16 +160,23 @@ export function createLiveWebAudioPlayerCore(
     synthVoice
   );
   let playerRef: WebAudioPlayer | null = null;
-  const studioVoice = new StudioSampleVoiceAdapter(
-    audioSession,
-    studioSampleLoader,
-    mixBus,
-    hybridVoice,
-    {
+  soundEngineRegistry.register(
+    "studio-samples",
+    createLazyStudioEngineLoader({
+      audioSession,
+      studioSampleLoader,
+      mixBus,
+      fallbackVoice: hybridVoice,
       releaseFadeSec: config.releaseFadeSec,
-      isEnabled: () => playerRef?.getQualityMode() === "studio-samples",
-    }
+      studioDecodeTimeoutMs: config.studioDecodeTimeoutMs,
+      isEnabled: () => playerRef?.getSoundEngine() === "studio-samples",
+    })
   );
+  options?.registerSoundEngines?.({
+    registrar: soundEngineRegistry,
+    soundbankLoader,
+    config,
+  });
   const auditionVoice = new HybridAuditionVoiceAdapter(
     audioSession,
     sampleLoader,
@@ -159,15 +192,15 @@ export function createLiveWebAudioPlayerCore(
     performanceClock,
     sampleLoader,
     studioSampleLoader,
+    soundEngineRegistry,
     mixBus,
-    studioVoice,
     hybridVoice,
     synthVoice,
     auditionVoice,
     scheduler,
   });
 
-  return { config, player: playerRef, studioSampleLoader };
+  return { config, player: playerRef, studioSampleLoader, soundbankLoader, soundEngineRegistry };
 }
 
 async function defaultLoadStemExporterModules(deps: {
@@ -197,7 +230,7 @@ export function createLiveWebAudioPlaybackRuntime(
   overrides?: Partial<PlaybackConfig>,
   options?: LiveRuntimeOptions
 ): LiveWebAudioPlaybackRuntime {
-  const { config, player, studioSampleLoader } = createLiveWebAudioPlayerCore(overrides);
+  const { config, player, studioSampleLoader } = createLiveWebAudioPlayerCore(overrides, options);
   const loadModules = options?.loadStemExporterModules ?? defaultLoadStemExporterModules;
 
   let cachedExporter: StemExportPort | null = null;

@@ -9,7 +9,11 @@ import {
   createLiveWebAudioPlayerCore,
   createStudioLoaderOfflineResolver,
 } from "./liveRuntime";
-import type { PlaybackQualityMode, PlaybackQualityPort } from "./ports";
+import type {
+  PlaybackQualityMode,
+  PlaybackQualityPort,
+  SoundEngineControlPort,
+} from "./ports";
 import type { PlaybackPort } from "../contracts/playback";
 import type { PlaybackConfig } from "./config";
 
@@ -24,6 +28,44 @@ export {
   StudioSampleVoiceAdapter,
   type StudioSampleVoiceOptions,
 } from "./adapters/studioSampleVoice";
+export {
+  DEFAULT_SOUNDBANK_CACHE_NAME,
+  LazySoundbankLoader,
+  type LazySoundbankLoaderOptions,
+} from "./adapters/lazySoundbankLoader";
+export {
+  LazySoundEngineRegistry,
+  createLazyStudioEngineLoader,
+  type LazySoundEngineRegistryOptions,
+  type LazyStudioEngineLoaderDeps,
+} from "./adapters/soundEngineRegistry";
+export {
+  DEFAULT_SOUNDBANK_BASE_URL,
+  MAX_MANIFEST_ASSETS,
+  MAX_MANIFEST_JSON_BYTES,
+  MAX_PACK_TOTAL_BYTES,
+  MAX_SINGLE_ASSET_BYTES,
+  SoundbankAssetPath,
+  SoundbankBaseUrl,
+  SoundbankManifestSpecification,
+  normalizeSoundbankBaseUrl,
+  parseSoundbankManifest,
+  parseSoundbankManifestJson,
+  resolveSoundbankAssetUrl,
+  tryNormalizeSoundbankBaseUrl,
+  type RemoteSoundbankEngineId,
+  type SoundbankAssetFormat,
+  type SoundbankManifest,
+  type SoundbankManifestAsset,
+} from "./core/soundbankManifest";
+export {
+  SoundEngineActivationMachine,
+  mapLoaderFailureToFallbackReason,
+  type SoundEngineCommand,
+  type SoundEngineEffect,
+  type SoundEngineMachineConfig,
+  type SoundEngineMachineSnapshot,
+} from "./core/soundEngineMachine";
 export type {
   DecodedStudioZoneAsset,
   HallReverbBusPort,
@@ -34,6 +76,25 @@ export type {
   OfflineStudioZoneResolution,
   PlaybackQualityMode,
   PlaybackQualityPort,
+  SoundbankAssetLoadResult,
+  SoundbankLoadFailure,
+  SoundbankLoadFailureReason,
+  SoundbankLoadOptions,
+  SoundbankLoaderPort,
+  SoundbankManifestLoadResult,
+  SoundbankProgressEvent,
+  SoundEngineActivationResult,
+  SoundEngineControlPort,
+  SoundEngineFallbackReason,
+  SoundEngineId,
+  SoundEngineLoader,
+  SoundEnginePhase,
+  SoundEnginePlugin,
+  SoundEnginePluginActivateOptions,
+  SoundEnginePluginActivateResult,
+  SoundEngineRegistrar,
+  SoundEngineRegistry,
+  SoundEngineStatus,
   StudioAssetLoadResult,
   StudioSampleLoaderPort,
 } from "./ports";
@@ -161,7 +222,7 @@ export function createQualityAwareStemExporter(
 }
 
 export interface WebAudioPlaybackRuntime {
-  readonly player: PlaybackPort & PlaybackQualityPort;
+  readonly player: PlaybackPort & PlaybackQualityPort & SoundEngineControlPort;
   readonly stemExporter: StemExportPort;
 }
 
@@ -195,6 +256,6 @@ export function createWebAudioPlaybackRuntime(
  */
 export function createWebAudioPlayer(
   overrides?: Partial<PlaybackConfig>
-): PlaybackPort & PlaybackQualityPort {
+): PlaybackPort & PlaybackQualityPort & SoundEngineControlPort {
   return createWebAudioPlaybackRuntime(overrides).player;
 }

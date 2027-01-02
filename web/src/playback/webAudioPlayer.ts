@@ -12,6 +12,7 @@ import type {
   TransportState,
 } from "../contracts/playback";
 import type { PartRole } from "../contracts/score";
+import { LazySoundEngineRegistry } from "./adapters/soundEngineRegistry";
 import type { PlaybackConfig } from "./config";
 import type { PlaybackEffect } from "./core/effects";
 import { PlaybackDomainError } from "./core/errors";
@@ -38,11 +39,20 @@ import type {
   SampleDecodeResult,
   SampleLoaderPort,
   ScheduledNoteCommand,
+  SoundEngineActivationResult,
+  SoundEngineControlPort,
+  SoundEngineId,
+  SoundEngineRegistry,
+  SoundEngineStatus,
   StudioSampleLoaderPort,
   TimbreFormantBusPort,
   VocalZoneId,
   VoiceRendererPort,
 } from "./ports";
+
+function isExternalSoundEngine(id: SoundEngineId): boolean {
+  return id === "cc0-acoustic" || id === "soundfont";
+}
 
 export interface WebAudioPlayerDeps {
   readonly config: PlaybackConfig;
@@ -51,6 +61,7 @@ export interface WebAudioPlayerDeps {
   readonly performanceClock: ClockPort;
   readonly sampleLoader: SampleLoaderPort;
   readonly studioSampleLoader?: StudioSampleLoaderPort;
+  readonly soundEngineRegistry?: SoundEngineRegistry;
   readonly mixBus: PartMixBusPort &
     Partial<TimbreFormantBusPort> &
     Partial<HallReverbBusPort> &
@@ -63,10 +74,12 @@ export interface WebAudioPlayerDeps {
 }
 
 /**
- * Thin effect-interpreter facade implementing PlaybackPort & PlaybackQualityPort.
- * All state transitions, hot-swap diffing, loop-wraps, and quality fencing live in pure core.
+ * Thin effect-interpreter facade implementing PlaybackPort, PlaybackQualityPort,
+ * and SoundEngineControlPort. All state transitions live in pure core reducers.
  */
-export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
+export class WebAudioPlayer
+  implements PlaybackPort, PlaybackQualityPort, SoundEngineControlPort
+{
   private readonly config: PlaybackConfig;
   private readonly audioSession: AudioSessionPort;
   private readonly audioContextClock: ClockPort;
@@ -84,12 +97,15 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
   private readonly scheduler: FrameSchedulerPort;
   private readonly session: PlaybackSession;
   private readonly qualityMachine: StudioQualityMachine;
+  private readonly soundEngineRegistry: SoundEngineRegistry;
+  private readonly unsubRegistryStatus: () => void;
 
   private readonly playheadListeners = new Set<(frame: PlayheadFrame) => void>();
   private readonly rateChangeListeners = new Set<(rateBps: number) => void>();
   private readonly endedListeners = new Set<() => void>();
   private readonly backendListeners = new Set<(mode: AudioBackendMode) => void>();
   private readonly qualityModeListeners = new Set<(mode: PlaybackQualityMode) => void>();
+  private readonly soundEngineStatusListeners = new Set<(status: SoundEngineStatus) => void>();
 
   private activeClockKind: ClockKind = "performance";
   private lastLoadedPlan: PlaybackPlan | null = null;
@@ -121,6 +137,17 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
       deps.config.forceSynth,
       deps.config.reverbWetGain
     );
+    this.soundEngineRegistry =
+      deps.soundEngineRegistry ??
+      new LazySoundEngineRegistry({
+        forceSynth: deps.config.forceSynth,
+        initialEngineId: deps.config.qualityMode,
+        releaseFadeSec: deps.config.releaseFadeSec,
+        studioVoice: deps.studioVoice,
+      });
+    this.unsubRegistryStatus = this.soundEngineRegistry.onStatusChange((status) => {
+      this.emitSoundEngineStatus(status);
+    });
   }
 
   unlock(): void {
@@ -134,6 +161,7 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
       this.interpretEffects(res.effects);
       this.lastLoadedPlan = plan;
       this.interpretQualityEffects(this.qualityMachine.dispatch({ type: "PlanChanged", hasPlan: true }));
+      this.maybeActivateLazyStudioEngine();
     } catch (err) {
       if (err instanceof PlaybackDomainError && err.code === "ErrInvalidPlaybackPlan") {
         this.logEvent("warn", "playback.plan_rejected", { message: err.message });
@@ -152,6 +180,7 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
       this.interpretEffects(res.effects);
       this.lastLoadedPlan = plan;
       this.interpretQualityEffects(this.qualityMachine.dispatch({ type: "PlanChanged", hasPlan: true }));
+      this.maybeActivateLazyStudioEngine();
       this.logEvent("info", "playback.hot_swap_committed", {
         revision: plan.scoreRevision,
       });
@@ -182,6 +211,7 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
       this.interpretQualityEffects(
         this.qualityMachine.dispatch({ type: "PlayRequested", hasPlan: this.lastLoadedPlan !== null })
       );
+      this.maybeActivateLazyStudioEngine();
     }
   }
 
@@ -246,15 +276,80 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
   }
 
   setQualityMode(mode: PlaybackQualityMode): void {
-    const effects = this.qualityMachine.dispatch({
-      type: "SetQualityMode",
-      mode,
-      hasPlan: this.lastLoadedPlan !== null,
-    });
-    this.interpretQualityEffects(effects);
+    const effects = this.applyQualityModeInternal(mode);
     if (effects.length > 0) {
       this.logEvent("info", "playback.quality_mode_changed", { mode: this.qualityMachine.mode() });
     }
+    const target = this.qualityMachine.mode();
+    const status = this.soundEngineRegistry.getStatus();
+    if (
+      status.activeEngineId !== target ||
+      status.requestedEngineId !== target ||
+      status.phase === "loading"
+    ) {
+      if (isExternalSoundEngine(status.activeEngineId)) {
+        this.getDistinctPluginVoice()?.stopAll(this.config.releaseFadeSec);
+      }
+      void this.soundEngineRegistry.activate(target, this.getEffectivePlanEvents()).catch(() => {});
+    }
+  }
+
+  getSoundEngine(): SoundEngineId {
+    return this.soundEngineRegistry.getStatus().activeEngineId;
+  }
+
+  getSoundEngineStatus(): SoundEngineStatus {
+    return this.soundEngineRegistry.getStatus();
+  }
+
+  async setSoundEngine(id: SoundEngineId): Promise<SoundEngineActivationResult> {
+    if (this.session.internalTransportState === "disposed") {
+      const status = this.soundEngineRegistry.getStatus();
+      return {
+        ok: false,
+        activeEngineId: status.activeEngineId,
+        reason: "disposed",
+        detail: "Playback player disposed",
+        status,
+      };
+    }
+    const prevActive = this.soundEngineRegistry.getStatus().activeEngineId;
+    const res = await this.soundEngineRegistry.activate(id, this.getEffectivePlanEvents());
+    if (this.isPlayerDisposed()) return res;
+    if (!res.ok && res.reason === "cancelled") return res;
+
+    const targetQuality: PlaybackQualityMode =
+      res.activeEngineId === "studio-samples" ? "studio-samples" : "fast-offline";
+    this.applyQualityModeInternal(targetQuality);
+
+    if (
+      prevActive !== res.activeEngineId &&
+      (isExternalSoundEngine(prevActive) || isExternalSoundEngine(res.activeEngineId))
+    ) {
+      const fade = this.config.releaseFadeSec;
+      this.studioVoice?.stopAll(fade);
+      this.hybridVoice.stopAll(fade);
+      this.synthVoice.stopAll(fade);
+    }
+
+    if (res.ok) {
+      this.logEvent("info", "playback.sound_engine_changed", { engineId: res.activeEngineId });
+    } else {
+      this.logEvent("warn", "playback.sound_engine_fallback", {
+        requested: id,
+        active: res.activeEngineId,
+        reason: res.reason,
+      });
+    }
+    return res;
+  }
+
+  onSoundEngineStatus(cb: (status: SoundEngineStatus) => void): () => void {
+    if (this.session.internalTransportState === "disposed") return () => {};
+    this.soundEngineStatusListeners.add(cb);
+    return () => {
+      this.soundEngineStatusListeners.delete(cb);
+    };
   }
 
   onQualityModeChange(cb: (mode: PlaybackQualityMode) => void): () => void {
@@ -305,6 +400,9 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
       this.idlePrefetchTimer = null;
     }
     this.lastLoadedPlan = null;
+    this.unsubRegistryStatus();
+    this.soundEngineStatusListeners.clear();
+    this.soundEngineRegistry.dispose();
     this.interpretQualityEffects(this.qualityMachine.dispatch({ type: "Dispose" }));
     const res = this.session.dispatch({ type: "Dispose" });
     this.interpretEffects(res.effects);
@@ -316,7 +414,8 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
       this.rateChangeListeners.size +
       this.endedListeners.size +
       this.backendListeners.size +
-      this.qualityModeListeners.size
+      this.qualityModeListeners.size +
+      this.soundEngineStatusListeners.size
     );
   }
 
@@ -328,6 +427,7 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
     this.interpretQualityEffects(
       this.qualityMachine.dispatch({ type: "PlayRequested", hasPlan: this.lastLoadedPlan !== null })
     );
+    this.maybeActivateLazyStudioEngine();
     const bypassFetch = DEFAULT_BACKEND_SELECTION_POLICY.shouldBypassSampleFetch(
       effect.forceSynth,
       unlockStatus
@@ -462,16 +562,19 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
         this.selectVoiceForCommand(effect.command).scheduleNote(effect.command);
         break;
       case "CancelVoicesFrom":
+        this.getDistinctPluginVoice()?.cancelVoicesFrom(effect.audioStartSec);
         this.studioVoice?.cancelVoicesFrom(effect.audioStartSec);
         this.hybridVoice.cancelVoicesFrom(effect.audioStartSec);
         this.synthVoice.cancelVoicesFrom(effect.audioStartSec);
         break;
       case "FadeOutVoice":
+        this.getDistinctPluginVoice()?.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
         this.studioVoice?.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
         this.hybridVoice.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
         this.synthVoice.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
         break;
       case "SilenceVoices":
+        this.getDistinctPluginVoice()?.stopAll(effect.fadeOutSec);
         this.studioVoice?.stopAll(effect.fadeOutSec);
         this.hybridVoice.stopAll(effect.fadeOutSec);
         this.synthVoice.stopAll(effect.fadeOutSec);
@@ -503,6 +606,7 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
         this.endedListeners.clear();
         this.backendListeners.clear();
         this.qualityModeListeners.clear();
+        this.soundEngineStatusListeners.clear();
         break;
       case "DisposePartBuses":
         this.mixBus.dispose();
@@ -553,14 +657,69 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
   }
 
   private selectVoiceForCommand(cmd: ScheduledNoteCommand): VoiceRendererPort {
-    if (this.qualityMachine.isStudioActive() && this.studioVoice) {
-      if (this.session.backendMode === "hybrid-samples") return this.studioVoice;
-      const effectiveInstrument = cmd.timbre?.instrument ?? cmd.instrument;
-      if (this.studioSampleLoader?.resolveZoneAsset(effectiveInstrument, cmd.midiPitch)) {
-        return this.studioVoice;
+    if (!this.config.forceSynth) {
+      const activeId = this.soundEngineRegistry.getStatus().activeEngineId;
+      const pluginVoice = this.soundEngineRegistry.getActiveVoiceRenderer();
+      if (isExternalSoundEngine(activeId) && pluginVoice) return pluginVoice;
+      if (this.qualityMachine.isStudioActive()) {
+        const studio = this.studioVoice ?? (activeId === "studio-samples" ? pluginVoice : null);
+        if (studio) {
+          if (this.session.backendMode === "hybrid-samples") return studio;
+          const effectiveInstrument = cmd.timbre?.instrument ?? cmd.instrument;
+          if (this.studioSampleLoader?.resolveZoneAsset(effectiveInstrument, cmd.midiPitch)) {
+            return studio;
+          }
+        }
       }
     }
     return this.getActiveVoice();
+  }
+
+  private isPlayerDisposed(): boolean {
+    return this.session.internalTransportState === "disposed";
+  }
+
+  private getDistinctPluginVoice(): VoiceRendererPort | null {
+    const pluginVoice = this.soundEngineRegistry.getActiveVoiceRenderer();
+    if (
+      !pluginVoice ||
+      pluginVoice === this.studioVoice ||
+      pluginVoice === this.hybridVoice ||
+      pluginVoice === this.synthVoice
+    ) {
+      return null;
+    }
+    return pluginVoice;
+  }
+
+  private applyQualityModeInternal(mode: PlaybackQualityMode): readonly StudioQualityEffect[] {
+    const effects = this.qualityMachine.dispatch({
+      type: "SetQualityMode",
+      mode,
+      hasPlan: this.lastLoadedPlan !== null,
+    });
+    this.interpretQualityEffects(effects);
+    return effects;
+  }
+
+  private maybeActivateLazyStudioEngine(): void {
+    if (this.config.forceSynth || !this.qualityMachine.isStudioActive() || this.studioVoice) return;
+    const status = this.soundEngineRegistry.getStatus();
+    if (status.phase === "idle" && status.activeEngineId === "studio-samples") {
+      void this.soundEngineRegistry
+        .activate("studio-samples", this.getEffectivePlanEvents())
+        .catch(() => {});
+    }
+  }
+
+  private emitSoundEngineStatus(status: SoundEngineStatus): void {
+    for (const cb of Array.from(this.soundEngineStatusListeners)) {
+      try {
+        cb(status);
+      } catch {
+        // Isolate throwing status listeners.
+      }
+    }
   }
 
   private interpretQualityEffects(effects: readonly StudioQualityEffect[]): void {
