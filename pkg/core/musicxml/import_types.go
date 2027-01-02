@@ -120,8 +120,10 @@ type xmlDirection struct {
 }
 
 type xmlDirectionType struct {
-	Dynamics *xmlDynamics `xml:"dynamics"`
-	Wedge    *xmlWedge    `xml:"wedge"`
+	Dynamics   *xmlDynamics `xml:"dynamics"`
+	Wedge      *xmlWedge    `xml:"wedge"`
+	Rehearsals []string     `xml:"rehearsal"`
+	Words      []string     `xml:"words"`
 }
 
 type xmlDynamics struct {
@@ -304,11 +306,15 @@ func mapXMLDynamic(tag string) (score.DynamicLevel, bool) {
 		return lvl, false
 	}
 	switch t {
-	case "ppp", "pppp":
-		return score.DynPP, true
-	case "fff", "ffff", "sfz", "sf", "fz", "sffz":
-		return score.DynFF, true
-	case "fp", "sfp", "rf", "rfz":
+	case "pppp", "ppppp", "pppppp":
+		return score.DynPPP, true
+	case "ffff", "fffff", "ffffff":
+		return score.DynFFF, true
+	case "sffz", "sff":
+		return score.DynSFZ, true
+	case "sfpp":
+		return score.DynSFP, true
+	case "rf", "rfz":
 		return score.DynF, true
 	default:
 		return score.DynMF, true

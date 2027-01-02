@@ -185,6 +185,8 @@ func (r *spanReconciler) acceptSpan(sp score.Span) bool {
 		ok = r.acceptSlur(sp, startSlot, mNum)
 	case score.SpanDynamic:
 		ok = r.acceptDynamic(sp, mNum)
+	case score.SpanDirection:
+		ok = true
 	case score.SpanHairpin:
 		ok = r.acceptHairpin(sp, startSlot, mNum)
 	default:
