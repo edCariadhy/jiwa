@@ -94,6 +94,8 @@ export class ChromeHeaderView {
         items: [
           ["Print / Paginated View", { type: "SetLayoutMode", layoutMode: "paginated" }],
           ["Continuous Flow View", { type: "SetLayoutMode", layoutMode: "continuous" }],
+          ["Notation Lens: Notasi Angka", { type: "SetNotationLens", lens: "notasi-angka" }],
+          ["Notation Lens: Western Staff", { type: "SetNotationLens", lens: "western" }],
           ["Undo (Cmd+Z)", { type: "Undo" }],
           ["Redo (Cmd+Shift+Z)", { type: "Redo" }],
         ],
@@ -113,6 +115,8 @@ export class ChromeHeaderView {
         if (act.type === "SaveJsonRequested") item.dataset.testid = "save-btn";
         if (act.type === "OpenJsonRequested") item.dataset.testid = "open-btn";
         if (act.type === "ImportMusicXmlRequested") item.dataset.testid = "import-musicxml-btn";
+        if (act.type === "SetNotationLens" && act.lens === "notasi-angka") item.dataset.testid = "lens-notasi-angka-menu-btn";
+        if (act.type === "SetNotationLens" && act.lens === "western") item.dataset.testid = "lens-western-menu-btn";
         item.addEventListener("click", () => {
           this.fileMenu.hidden = true;
           this.cb.dispatch(act);

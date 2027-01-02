@@ -52,7 +52,7 @@ export class EditorSessionFactory {
     };
     return new EditorSession({
       posture: "arrange", substate: "Booting", transport: "Stopped", focusScope: "Canvas",
-      dslStripMode: "note", shortcutModalOpen: false, layoutMode: config.layoutMode ?? "continuous",
+      dslStripMode: "note", shortcutModalOpen: false, layoutMode: config.layoutMode ?? "continuous", notationLens: "western",
       score: null, history: EMPTY_HISTORY, diagnostics: [], cursor: CursorPosition.ghostEnd(),
       selection: null, duration: DurationSelection.DEFAULT, shadowManualOverrideOffset: null,
       chordStack: null, chordInputMode: false, pedalLock: false, rehearsal: RehearsalState.createDefault(emptyScore, false),
@@ -156,6 +156,8 @@ export class EditorSession {
       case "SetBarReviews": case "ClearBarReviews": case "SelectBarReviewMeasure": case "CloseBarReviewPopover": {
         const res = BarReviewPolicy.applyAction(action, next); return this.commit(res.state, res.effects);
       }
+      case "SetNotationLens": return action.lens === next.notationLens ? this.commit(next, effects) : this.commit({ ...next, notationLens: action.lens, errorBanner: null }, [{ type: "SwitchNotationLens", lens: action.lens }]);
+      case "NotationLensLoadFailed": return this.commit({ ...next, notationLens: "western", errorBanner: action.message }, [{ type: "AnnounceAssertive", message: action.message }]);
       default: return this.handleArrangeAction(action, next, effects);
     }
   }

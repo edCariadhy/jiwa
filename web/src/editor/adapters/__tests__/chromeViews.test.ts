@@ -963,4 +963,102 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     svg.querySelector('.jiwa-flow-conduit[data-voice="alto"]')?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     expect(toggleVoice).toHaveBeenCalledWith("alto");
   });
+
+  it("ELUI-05 (AC-5/6/8): hides lens controls in default header, exposes both under View & History menu, and keeps Cmd+K posture-agnostic", () => {
+    const dispatch = vi.fn();
+    const focusCanvas = vi.fn();
+    const header = new ChromeHeaderView({ dispatch, focusCanvas });
+    const palette = new CommandPaletteView(dispatch);
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: makeScore(), history: HIST, diagnostics: [] });
+    header.render(session.snapshot());
+
+    // Exact 6 control groups, 4 dropdown section labels, menu starts hidden
+    expect(header.root.querySelectorAll(".jiwa-header-control")).toHaveLength(6);
+    expect(header.root.querySelectorAll(".jiwa-dropdown-section-label")).toHaveLength(4);
+    const menu = header.root.querySelector(".jiwa-dropdown-menu") as HTMLDivElement;
+    expect(menu.hidden).toBe(true);
+
+    // Zero visible /notasi|angka/i nodes inside header outside hidden dropdown menu
+    const headerNonMenuNodes = Array.from(header.root.querySelectorAll("*")).filter(
+      (el) => !menu.contains(el) && el !== menu,
+    );
+    const visibleLensMatches = headerNonMenuNodes.filter((el) => {
+      if (el.children.length > 0) return false;
+      const text = `${el.textContent ?? ""} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""}`;
+      return /notasi|angka/i.test(text);
+    });
+    expect(visibleLensMatches).toHaveLength(0);
+
+    // Both lens buttons live inside the "View & History" section
+    const viewHeading = Array.from(menu.querySelectorAll(".jiwa-dropdown-section-label")).find(
+      (h) => h.textContent === "View & History",
+    )!;
+    const nodesAfterView = [];
+    for (let el = viewHeading.nextElementSibling; el && !el.classList.contains("jiwa-dropdown-section-label"); el = el.nextElementSibling) {
+      nodesAfterView.push(el);
+    }
+    const naBtn = menu.querySelector('[data-testid="lens-notasi-angka-menu-btn"]') as HTMLButtonElement;
+    const wBtn = menu.querySelector('[data-testid="lens-western-menu-btn"]') as HTMLButtonElement;
+    expect(nodesAfterView).toContain(naBtn);
+    expect(nodesAfterView).toContain(wBtn);
+
+    menu.hidden = false;
+    naBtn.click();
+    expect(menu.hidden).toBe(true);
+    expect(focusCanvas).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith({ type: "SetNotationLens", lens: "notasi-angka" });
+
+    dispatch.mockClear();
+    focusCanvas.mockClear();
+    menu.hidden = false;
+    wBtn.click();
+    expect(menu.hidden).toBe(true);
+    expect(focusCanvas).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith({ type: "SetNotationLens", lens: "western" });
+
+    // CommandPaletteView works safely if focus() is called before render(snap)
+    dispatch.mockClear();
+    palette.focus();
+    expect(palette.root.querySelectorAll(".jiwa-palette-group-heading")).toHaveLength(6);
+    expect(palette.root.textContent).toContain("Notation Lens: Notasi Angka");
+    expect(palette.root.textContent).toContain("Notation Lens: Western Staff");
+
+    // Available in Arrange, Rehearse, and read-only #s= links
+    const postures = [
+      session.snapshot(),
+      (() => {
+        const s = EditorSessionFactory.createBooting();
+        s.applyAction({ type: "BootSucceeded", score: makeScore(), history: HIST, diagnostics: [] });
+        s.applyAction({ type: "SetPosture", posture: "rehearse" });
+        return s.snapshot();
+      })(),
+      (() => {
+        const s = EditorSessionFactory.createBooting();
+        s.applyAction({
+          type: "BootSucceeded",
+          score: makeScore(),
+          history: HIST,
+          diagnostics: [],
+          linkParams: { mode: "rehearse", focus: "all" },
+        });
+        return s.snapshot();
+      })(),
+    ];
+    for (const snap of postures) {
+      dispatch.mockClear();
+      palette.render(snap);
+      palette.focus();
+      const buttons = Array.from(palette.root.querySelectorAll("button"));
+      const palNa = buttons.find((b) => b.textContent?.includes("Notation Lens: Notasi Angka")) as HTMLButtonElement;
+      const palW = buttons.find((b) => b.textContent?.includes("Notation Lens: Western Staff")) as HTMLButtonElement;
+      expect(palNa).toBeDefined();
+      expect(palW).toBeDefined();
+      expect(palNa.getAttribute("aria-pressed")).toBe("false");
+      expect(palW.getAttribute("aria-pressed")).toBe("true");
+      palNa.click();
+      expect(dispatch).toHaveBeenNthCalledWith(1, { type: "CancelFocusScope" });
+      expect(dispatch).toHaveBeenNthCalledWith(2, { type: "SetNotationLens", lens: "notasi-angka" });
+    }
+  });
 });

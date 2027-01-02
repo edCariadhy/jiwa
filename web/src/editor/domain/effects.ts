@@ -20,7 +20,7 @@ import type {
   StagePosition,
   TempoTrainerConfig,
 } from "../../contracts";
-import type { FocusScope } from "./actions";
+import type { FocusScope, NotationLens } from "./actions";
 
 export type InlineFocusTarget = "direction-editor" | "director-note-editor";
 
@@ -41,6 +41,7 @@ export type EditorEffect =
   | { readonly type: "RedoCommand" }
   | { readonly type: "CompileAndHotSwapPlan" }
   | { readonly type: "CoalescedRenderScore"; readonly layoutMode: EngraverLayoutMode }
+  | { readonly type: "SwitchNotationLens"; readonly lens: NotationLens }
   | { readonly type: "RenderOverlay" }
   | { readonly type: "UpdatePlayheadFastPath"; readonly frame: PlayheadFrame }
   | { readonly type: "SyncUnlockAudio" }

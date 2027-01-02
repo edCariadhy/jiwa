@@ -43,7 +43,7 @@ export class StudioHomeResetPlan {
     const state: EditorSnapshot = {
       ...snap, ...DirectionNotesPolicy.clearedEditors(), directorNotesVisibleInRehearse: true,
       posture: "arrange", substate: "EmptyPresetPicker", transport: "Stopped", focusScope: "Canvas",
-      shortcutModalOpen: false, score: null, history: CLEAN_HISTORY, diagnostics: [],
+      shortcutModalOpen: false, notationLens: "western", score: null, history: CLEAN_HISTORY, diagnostics: [],
       cursor: CursorPosition.ghostEnd(), selection: null, shadowManualOverrideOffset: null,
       chordStack: null, chordInputMode: false, rehearsal, loopRepCount: 1,
       activePopover: "none", lastShareLink: null, hoveredEventId: null, lastEnteredEventId: null,

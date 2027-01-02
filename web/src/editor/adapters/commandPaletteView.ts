@@ -1,4 +1,4 @@
-import type { EditorAction, EditorSnapshot } from "../domain/actions";
+import type { EditorAction, EditorSnapshot, NotationLens } from "../domain/actions";
 import { CANONICAL_PART_ROLES, PART_ROLE_LABELS, TRANSPOSITION_PRESETS } from "../domain/ensemblePartPolicy";
 
 export type PaletteCategoryId =
@@ -104,6 +104,8 @@ const PALETTE_ITEMS: readonly PaletteItem[] = [
   { label: "Load Demo: Ode to Joy (SATB)", shortcut: "", category: "score-file", action: { type: "LoadDemoRequested" } },
   { label: "Print / Paginated View", shortcut: "", category: "score-file", action: { type: "SetLayoutMode", layoutMode: "paginated" } },
   { label: "Continuous Flow View", shortcut: "", category: "score-file", action: { type: "SetLayoutMode", layoutMode: "continuous" } },
+  { label: "Notation Lens: Notasi Angka", shortcut: "", category: "score-file", action: { type: "SetNotationLens", lens: "notasi-angka" } },
+  { label: "Notation Lens: Western Staff", shortcut: "", category: "score-file", action: { type: "SetNotationLens", lens: "western" } },
   { label: "Toggle Timbre Panel", shortcut: "", category: "sound-ai", action: { type: "ToggleTimbrePanel" } },
   { label: "Reset Active Part Timbre", shortcut: "", category: "sound-ai", action: { type: "ResetPartTimbre" } },
 ];
@@ -158,6 +160,7 @@ export class CommandPaletteView {
   private readonly list: HTMLDivElement;
   private readonly dispatch: (action: EditorAction) => void;
   private arrangeAvailable = false;
+  private activeLens: NotationLens = "western";
 
   public constructor(dispatch: (action: EditorAction) => void) {
     this.dispatch = dispatch;
@@ -208,6 +211,7 @@ export class CommandPaletteView {
   public render(snap: EditorSnapshot): void {
     this.arrangeAvailable =
       snap.posture === "arrange" && snap.score !== null && !snap.rehearsal.readOnlyHashLock;
+    this.activeLens = snap.notationLens;
     const open = snap.focusScope === "CommandPalette";
     this.root.hidden = !open;
   }
@@ -235,6 +239,9 @@ export class CommandPaletteView {
         const kbd = document.createElement("kbd");
         kbd.textContent = item.shortcut;
         btn.append(labelSpan, kbd);
+        if (item.action.type === "SetNotationLens") {
+          btn.setAttribute("aria-pressed", String(item.action.lens === this.activeLens));
+        }
         btn.addEventListener("click", () => {
           this.dispatch({ type: "CancelFocusScope" });
           this.dispatch(item.action);
