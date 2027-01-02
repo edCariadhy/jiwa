@@ -79,6 +79,7 @@ async function bootstrap(): Promise<void> {
     pbAudition: playback,
     pbObs: playback,
     pbQuality: playback,
+    pbSoundEngine: playback,
     pbDispose: playback,
     files: new BrowserFileAdapter(),
     loadStemExporter,

@@ -3,7 +3,6 @@ import type { AudioUnlockStatus, ClockKind, SampleDecodeResult, ScheduledNoteCom
 import { AudioZoneCatalog, DEFAULT_AUDIO_ZONE_CATALOG } from "./audioCatalog";
 import type { ScheduledVoiceRecord } from "./hotSwap";
 import { DEFAULT_RATE_BPS } from "./tempoAndLoop";
-import { computeTimbreSignature } from "./timbrePresets";
 import type { ValidatedPlaybackPlan } from "./validatedPlan";
 
 /**
@@ -241,8 +240,9 @@ export class LookaheadWindowPolicy {
       }
       const scaledDurationSec = canonicalDurationSec / rateMult;
       const voiceId = `v_r${plan.scoreRevision}_${ev.eventId}_${idx}_${Math.round(audioStartSec * 10000)}`;
-      const timbre = plan.timbreForPart(ev.partId);
-      const timbreSignature = computeTimbreSignature(timbre);
+      const timbreProfile = plan.timbreProfileForEvent(ev);
+      const timbre = timbreProfile?.toDTO();
+      const timbreSignature = timbreProfile?.signature();
 
       commands.push({
         voiceId,

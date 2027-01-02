@@ -10,6 +10,25 @@ import { CommandPaletteView } from "./adapters/commandPaletteView";
 import { DomFocusAdapter, NativeControlKeyGuard } from "./adapters/domFocusAdapter";
 import { EditorShell } from "./adapters/editorShell";
 import { TimbrePanelView, TimbrePanelViewModel } from "./adapters/timbrePanelView";
+import {
+  BrowserSoundEnginePreferenceStore,
+  LocalSoundFontFileSpec,
+  MAX_LOCAL_SOUNDFONT_BYTES,
+  SOUND_ENGINE_STORAGE_KEY,
+  SoundEnginePreferenceVO,
+  SoundEngineStatusViewModel,
+  SoundEngineUiStateMachine,
+  type SoundEnginePreferenceStorePort,
+  type TimbreSoundEngineCallbacks,
+} from "./adapters/timbreSoundEngineSection";
+import type {
+  EditorClearLocalSoundFontResult,
+  EditorLoadLocalSoundFontResult,
+  EditorLocalSoundFontMetadata,
+  EditorSoundEngineActivationResult,
+  EditorSoundEngineId,
+  EditorSoundEngineStatus,
+} from "./adapters/editorSoundEnginePort";
 import { CUSTOM_TIMBRES_STORAGE_KEY, TimbreStorageAdapter } from "./adapters/timbreStorageAdapter";
 import { EditorSession, EditorSessionFactory } from "./domain/editorSession";
 import {
@@ -881,5 +900,318 @@ describe("NPU-02: TimbrePanelView Playback Quality selector", () => {
     expect((view.root.querySelector('[data-testid="timbre-preset-select"]') as HTMLSelectElement).disabled).toBe(true);
 
     view.root.remove();
+  });
+});
+
+function makeSeStatus(overrides?: Partial<EditorSoundEngineStatus>): EditorSoundEngineStatus {
+  return {
+    activeEngineId: "fast-offline",
+    requestedEngineId: "fast-offline",
+    phase: "idle",
+    progress: null,
+    generation: 1,
+    ...overrides,
+  };
+}
+
+function makeLocalMeta(overrides?: Partial<EditorLocalSoundFontMetadata>): EditorLocalSoundFontMetadata {
+  return {
+    name: "test-choir.sf2",
+    bytes: 4096,
+    format: "sf2",
+    presetCount: 2,
+    updatedAt: 1000,
+    storage: "memory",
+    ...overrides,
+  };
+}
+
+function makeDeferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+function makeMemoryPrefStore(initial: EditorSoundEngineId | null = null) {
+  let value: EditorSoundEngineId | null = initial;
+  const writes: EditorSoundEngineId[] = [];
+  const store: SoundEnginePreferenceStorePort = {
+    read: () => value,
+    write: (id) => { value = id; writes.push(id); },
+  };
+  return { store, writes, getValue: () => value };
+}
+
+function makeFakeFile(name: string, size: number, arrayBufferImpl?: () => Promise<ArrayBuffer>): File {
+  const blob = new Blob([new Uint8Array(0)], { type: "application/octet-stream" });
+  const file = new File([blob], name, { type: "application/octet-stream" });
+  Object.defineProperty(file, "size", { value: size, configurable: true });
+  Object.defineProperty(file, "arrayBuffer", {
+    value: arrayBufferImpl ?? (async () => new Uint8Array([1, 2, 3, 4]).buffer),
+    configurable: true,
+  });
+  return file;
+}
+
+function attachSelectedFile(input: HTMLInputElement, file: File): void {
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+async function flushUi(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise<void>((r) => queueMicrotask(r));
+}
+
+describe("SEUI-05: Sound Engine Switcher, Dropzone, FileSpec, StateMachine & Coexistence", () => {
+  it("AC-3/AC-6: omits sound engine hooks when absent and renders all hooks as native buttons when wired", () => {
+    const absent = new TimbrePanelView({ dispatch: vi.fn(), getQualityMode: () => "fast-offline", onSelectQualityMode: vi.fn() });
+    expect(absent.root.querySelector('[data-testid="sound-engine-group"]')).toBeNull();
+    expect(absent.root.querySelector('[data-testid="soundbank-status"]')).toBeNull();
+    expect(absent.root.querySelector('[data-testid="playback-quality-select"]')).not.toBeNull();
+
+    const cb: TimbreSoundEngineCallbacks = {
+      getSoundEngineStatus: () => makeSeStatus(),
+      onSelectSoundEngine: vi.fn(async (id) => ({ ok: true as const, activeEngineId: id, status: makeSeStatus({ activeEngineId: id, requestedEngineId: id, phase: "ready" }) })),
+      getLocalSoundFont: () => null,
+      onLoadLocalSoundFont: vi.fn(async () => ({ ok: true as const, metadata: makeLocalMeta() })),
+      onClearLocalSoundFont: vi.fn(async () => ({ ok: true as const, cleared: true })),
+    };
+    const pref = makeMemoryPrefStore("cc0-acoustic");
+    const view = new TimbrePanelView({ dispatch: vi.fn(), getQualityMode: () => "fast-offline", onSelectQualityMode: vi.fn(), ...cb, preferenceStore: pref.store });
+    const session = makeBootedSession();
+    session.applyAction({ type: "ToggleTimbrePanel", open: true });
+    view.render(session.snapshot());
+
+    const requiredIds = [
+      "sound-engine-group",
+      "sound-engine-mode-fast-offline",
+      "sound-engine-mode-studio-samples",
+      "sound-engine-mode-cc0-acoustic",
+      "sound-engine-mode-soundfont",
+      "soundfont-dropzone",
+      "soundfont-local-file-input",
+      "soundfont-local-pick-btn",
+      "soundfont-local-clear-btn",
+      "soundfont-local-meta",
+      "soundbank-status",
+      "playback-quality-select",
+    ];
+    for (const tid of requiredIds) {
+      expect(view.root.querySelector(`[data-testid="${tid}"]`), `missing ${tid}`).not.toBeNull();
+    }
+    for (const id of ["fast-offline", "studio-samples", "cc0-acoustic", "soundfont"] as const) {
+      const btn = view.root.querySelector(`[data-testid="sound-engine-mode-${id}"]`) as HTMLButtonElement;
+      expect(btn.tagName).toBe("BUTTON");
+      expect(btn.type).toBe("button");
+      expect(btn.getAttribute("aria-pressed")).toBe(id === "fast-offline" ? "true" : "false");
+    }
+    expect((view.root.querySelector('[data-testid="soundfont-local-pick-btn"]') as HTMLButtonElement).tagName).toBe("BUTTON");
+    const clearBtn = view.root.querySelector('[data-testid="soundfont-local-clear-btn"]') as HTMLButtonElement;
+    expect(clearBtn.tagName).toBe("BUTTON");
+    expect(clearBtn.hidden).toBe(true);
+
+    // Passive mount read populates data-saved-engine with 0 auto-switches
+    const status = view.root.querySelector('[data-testid="soundbank-status"]') as HTMLElement;
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.getAttribute("aria-live")).toBe("polite");
+    expect(status.dataset.engine).toBe("fast-offline");
+    expect(status.dataset.phase).toBe("idle");
+    expect(status.dataset.savedEngine).toBe("cc0-acoustic");
+    expect(cb.onSelectSoundEngine).not.toHaveBeenCalled();
+
+    // NativeControlKeyGuard preserves Space/Enter/Escape for native buttons
+    const plain = { ctrlKey: false, metaKey: false, altKey: false };
+    expect(NativeControlKeyGuard.classifyCanvasTargetKey("BUTTON", "", { key: "Enter", code: "Enter", ...plain })).toBe("passthrough");
+    expect(NativeControlKeyGuard.classifyCanvasTargetKey("BUTTON", "", { key: " ", code: "Space", ...plain })).toBe("forward");
+  });
+
+  it("AC-5: enforces LocalSoundFontFileSpec extension, empty, and exact 128 MiB boundaries pre-read", () => {
+    expect(LocalSoundFontFileSpec.validate(null).ok).toBe(false);
+    expect(LocalSoundFontFileSpec.validate({ name: "notes.txt", size: 100 })).toMatchObject({ ok: false, code: "unsupported-extension" });
+    expect(LocalSoundFontFileSpec.validate({ name: "choir.wav", size: 100 })).toMatchObject({ ok: false, code: "unsupported-extension" });
+    expect(LocalSoundFontFileSpec.validate({ name: "empty.sf2", size: 0 })).toMatchObject({ ok: false, code: "empty-file" });
+    expect(LocalSoundFontFileSpec.validate({ name: "exact.sf2", size: MAX_LOCAL_SOUNDFONT_BYTES })).toMatchObject({ ok: true, format: "sf2" });
+    expect(LocalSoundFontFileSpec.validate({ name: "UPPER.SF3", size: MAX_LOCAL_SOUNDFONT_BYTES })).toMatchObject({ ok: true, format: "sf3" });
+    expect(LocalSoundFontFileSpec.validate({ name: "huge.sf2", size: MAX_LOCAL_SOUNDFONT_BYTES + 1 })).toMatchObject({ ok: false, code: "size-limit-exceeded" });
+    expect(LocalSoundFontFileSpec.formatBytes(0)).toBe("0 B");
+    expect(LocalSoundFontFileSpec.formatBytes(512)).toBe("512 B");
+    expect(LocalSoundFontFileSpec.formatBytes(2048)).toBe("2.0 KB");
+    expect(LocalSoundFontFileSpec.formatBytes(2 * 1024 * 1024)).toBe("2.0 MB");
+  });
+
+  it("AC-4: validates SoundEnginePreferenceVO and tolerates corrupt/throwing localStorage", () => {
+    expect(SoundEnginePreferenceVO.parse("cc0-acoustic")?.engineId()).toBe("cc0-acoustic");
+    expect(SoundEnginePreferenceVO.parse("bogus")).toBeNull();
+    expect(SoundEnginePreferenceVO.parse(null)).toBeNull();
+
+    const orig = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const store = new BrowserSoundEnginePreferenceStore();
+    try {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: { getItem: () => "invalid-engine", setItem: () => { throw new Error("SecurityError"); } },
+      });
+      expect(store.read()).toBeNull();
+      expect(() => store.write("soundfont")).not.toThrow();
+
+      const map = new Map<string, string>();
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => { map.set(k, v); } },
+      });
+      store.write("soundfont");
+      expect(map.get(SOUND_ENGINE_STORAGE_KEY)).toBe("soundfont");
+      expect(store.read()).toBe("soundfont");
+    } finally {
+      if (orig) Object.defineProperty(globalThis, "localStorage", orig);
+    }
+  });
+
+  it("AC-3/AC-4: fences out-of-order mode switch & file.arrayBuffer promises, shows %/byte progress, and persists only on ok", async () => {
+    let status = makeSeStatus();
+    let localMeta: EditorLocalSoundFontMetadata | null = null;
+    const cc0Def = makeDeferred<EditorSoundEngineActivationResult>();
+    const fastDef = makeDeferred<EditorSoundEngineActivationResult>();
+    const onSelect = vi.fn((id: EditorSoundEngineId) => (id === "cc0-acoustic" ? cc0Def.promise : fastDef.promise));
+    const bufDef = makeDeferred<ArrayBuffer>();
+    const onLoadLocal = vi.fn(async (): Promise<EditorLoadLocalSoundFontResult> => ({ ok: true, metadata: makeLocalMeta() }));
+    const onClearLocal = vi.fn(async (): Promise<EditorClearLocalSoundFontResult> => ({ ok: true, cleared: true }));
+    const pref = makeMemoryPrefStore(null);
+
+    const view = new TimbrePanelView({
+      dispatch: vi.fn(),
+      getSoundEngineStatus: () => status,
+      onSelectSoundEngine: onSelect,
+      getLocalSoundFont: () => localMeta,
+      onLoadLocalSoundFont: onLoadLocal,
+      onClearLocalSoundFont: onClearLocal,
+      preferenceStore: pref.store,
+    });
+    const statusEl = view.root.querySelector('[data-testid="soundbank-status"]') as HTMLElement;
+    const cc0Btn = view.root.querySelector('[data-testid="sound-engine-mode-cc0-acoustic"]') as HTMLButtonElement;
+    const fastBtn = view.root.querySelector('[data-testid="sound-engine-mode-fast-offline"]') as HTMLButtonElement;
+
+    // Progress percentage & byte-only fallback formatting
+    view.syncSoundEngineStatus(makeSeStatus({
+      requestedEngineId: "cc0-acoustic", phase: "loading",
+      progress: { phase: "asset", assetPath: "cc0/a.wav", loadedBytes: 500, totalBytes: 1000, fraction: 0.42, fromCache: false },
+    }), null);
+    expect(statusEl.textContent).toContain("42%");
+    view.syncSoundEngineStatus(makeSeStatus({
+      requestedEngineId: "cc0-acoustic", phase: "loading",
+      progress: { phase: "asset", assetPath: "cc0/a.wav", loadedBytes: 2048, totalBytes: null, fraction: null, fromCache: false },
+    }), null);
+    expect(statusEl.textContent).toContain("2.0 KB");
+
+    // Stale cc0-acoustic resolving AFTER newer fast-offline click is discarded
+    cc0Btn.click();
+    expect(cc0Btn.dataset.loading).toBe("true");
+    fastBtn.click();
+    status = makeSeStatus({ activeEngineId: "fast-offline", requestedEngineId: "fast-offline", phase: "ready" });
+    fastDef.resolve({ ok: true, activeEngineId: "fast-offline", status });
+    await flushUi();
+    status = makeSeStatus({ activeEngineId: "cc0-acoustic", requestedEngineId: "cc0-acoustic", phase: "ready" });
+    cc0Def.resolve({ ok: true, activeEngineId: "cc0-acoustic", status });
+    await flushUi();
+    expect(pref.writes).toEqual(["fast-offline"]);
+    expect(statusEl.dataset.savedEngine).toBe("fast-offline");
+
+    // Stale file.arrayBuffer() resolving AFTER newer mode click never calls onLoadLocalSoundFont
+    const fileInput = view.root.querySelector('[data-testid="soundfont-local-file-input"]') as HTMLInputElement;
+    attachSelectedFile(fileInput, makeFakeFile("slow.sf2", 1024, () => bufDef.promise));
+    fastBtn.click();
+    status = makeSeStatus({ activeEngineId: "fast-offline", requestedEngineId: "fast-offline", phase: "ready" });
+    fastDef.resolve({ ok: true, activeEngineId: "fast-offline", status });
+    bufDef.resolve(new Uint8Array([9, 9]).buffer);
+    await flushUi();
+    expect(onLoadLocal).not.toHaveBeenCalled();
+
+    // Pre-read rejection never calls onLoadLocalSoundFont and resets fileInput.value
+    attachSelectedFile(fileInput, makeFakeFile("notes.txt", 100));
+    await flushUi();
+    expect(onLoadLocal).not.toHaveBeenCalled();
+    expect(statusEl.textContent).toContain("Unsupported file type");
+    expect(fileInput.value).toBe("");
+
+    // Drag-depth stability over nested children
+    const dropzone = view.root.querySelector('[data-testid="soundfont-dropzone"]') as HTMLElement;
+    dropzone.dispatchEvent(new Event("dragenter", { bubbles: true }));
+    dropzone.dispatchEvent(new Event("dragenter", { bubbles: true }));
+    dropzone.dispatchEvent(new Event("dragleave", { bubbles: true }));
+    expect(dropzone.classList.contains("is-dragover")).toBe(true);
+    dropzone.dispatchEvent(new Event("dragleave", { bubbles: true }));
+    expect(dropzone.classList.contains("is-dragover")).toBe(false);
+
+    // Clear pulls fresh status & metadata even when onSoundEngineStatus doesn't push
+    localMeta = makeLocalMeta();
+    view.syncSoundEngineStatus(makeSeStatus({ activeEngineId: "soundfont", requestedEngineId: "soundfont", phase: "ready" }), localMeta);
+    const clearBtn = view.root.querySelector('[data-testid="soundfont-local-clear-btn"]') as HTMLButtonElement;
+    expect(clearBtn.hidden).toBe(false);
+    expect(view.root.querySelector('[data-testid="soundfont-local-meta"]')?.textContent).toContain("test-choir.sf2 · SF2 · 2 presets · 4.0 KB");
+    onClearLocal.mockImplementationOnce(async () => { localMeta = null; status = makeSeStatus({ phase: "ready" }); return { ok: true, cleared: true }; });
+    clearBtn.click();
+    await flushUi();
+    expect(clearBtn.hidden).toBe(true);
+    expect(view.root.querySelector('[data-testid="soundfont-local-meta"]')?.textContent).toContain("No local SoundFont loaded");
+  });
+
+  it("AC-4/AC-6: handles ?audio=synth lock on switch and local drop, plus read-only #s= enabled parity", async () => {
+    const lockedStatus = makeSeStatus({
+      activeEngineId: "fast-offline", requestedEngineId: "cc0-acoustic", phase: "fallback",
+      fallbackReason: "force-synth-locked", detail: "Locked by ?audio=synth",
+    });
+    const pref = makeMemoryPrefStore("studio-samples");
+    const view = new TimbrePanelView({
+      dispatch: vi.fn(),
+      getQualityMode: () => "fast-offline",
+      onSelectQualityMode: vi.fn(),
+      getSoundEngineStatus: () => lockedStatus,
+      onSelectSoundEngine: vi.fn(async () => ({
+        ok: false as const, activeEngineId: "fast-offline" as const,
+        reason: "force-synth-locked" as const, detail: "Locked by ?audio=synth", status: lockedStatus,
+      })),
+      getLocalSoundFont: () => null,
+      onLoadLocalSoundFont: vi.fn(async () => ({
+        ok: false as const, reason: "force-synth-locked" as const, detail: "Locked by ?audio=synth",
+      })),
+      onClearLocalSoundFont: vi.fn(async () => ({ ok: true as const, cleared: false })),
+      preferenceStore: pref.store,
+    });
+    const session = makeBootedSession(makeScoreWithCustom(), true);
+    session.applyAction({ type: "ToggleTimbrePanel", open: true });
+    view.render(session.snapshot());
+
+    // Read-only #s= link keeps all sound engine & quality controls enabled
+    expect((view.root.querySelector('[data-testid="timbre-preset-select"]') as HTMLSelectElement).disabled).toBe(true);
+    expect((view.root.querySelector('[data-testid="playback-quality-select"]') as HTMLSelectElement).disabled).toBe(false);
+    expect((view.root.querySelector('[data-testid="sound-engine-mode-cc0-acoustic"]') as HTMLButtonElement).disabled).toBe(false);
+    expect((view.root.querySelector('[data-testid="soundfont-local-file-input"]') as HTMLInputElement).disabled).toBe(false);
+    expect((view.root.querySelector('[data-testid="soundfont-local-pick-btn"]') as HTMLButtonElement).disabled).toBe(false);
+
+    // Attempt mode switch under ?audio=synth
+    (view.root.querySelector('[data-testid="sound-engine-mode-cc0-acoustic"]') as HTMLButtonElement).click();
+    await flushUi();
+    const statusEl = view.root.querySelector('[data-testid="soundbank-status"]') as HTMLElement;
+    expect(statusEl.dataset.fallbackReason).toBe("force-synth-locked");
+    expect(statusEl.dataset.phase).toBe("fallback");
+    expect((view.root.querySelector('[data-testid="sound-engine-mode-fast-offline"]') as HTMLButtonElement).getAttribute("aria-pressed")).toBe("true");
+    expect(pref.writes).toEqual([]);
+
+    // Attempt local .sf2 upload under ?audio=synth
+    attachSelectedFile(view.root.querySelector('[data-testid="soundfont-local-file-input"]') as HTMLInputElement, makeFakeFile("choir.sf2", 1024));
+    await flushUi();
+    expect(statusEl.dataset.fallbackReason).toBe("force-synth-locked");
+    expect(statusEl.dataset.phase).toBe("fallback");
+    expect(pref.writes).toEqual([]);
+
+    // Direct SoundEngineUiStateMachine + ViewModel sanity check
+    const sm = new SoundEngineUiStateMachine(makeSeStatus(), null, null);
+    sm.dragEnter();
+    expect(SoundEngineStatusViewModel.fromState(sm.snapshot()).isDragOver).toBe(true);
+    sm.resetDrag();
+    expect(SoundEngineStatusViewModel.fromState(sm.snapshot()).isDragOver).toBe(false);
   });
 });

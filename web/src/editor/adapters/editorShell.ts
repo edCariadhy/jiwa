@@ -48,6 +48,7 @@ import {
   createLazyPanelAnchors,
   LazyStudioPanels,
   type EditorPlaybackQualityPort,
+  type EditorSoundEnginePort,
   type LazyPanelLoaderMap,
   type LazyPanelSlotName,
   type ShareSheetStemExportSlot,
@@ -115,6 +116,7 @@ export interface EditorShellDeps {
   readonly pbAudition: PlaybackAuditionPort;
   readonly pbObs: PlaybackObserverPort;
   readonly pbQuality?: EditorPlaybackQualityPort;
+  readonly pbSoundEngine?: EditorSoundEnginePort;
   readonly pbDispose?: { dispose(): void };
   readonly files: BrowserFilePort;
   readonly stemExporter?: StemExportPort;
@@ -395,6 +397,7 @@ export class EditorShell {
       pbCtrl: this.deps.pbCtrl,
       pbAudition: this.deps.pbAudition,
       pbQuality: this.deps.pbQuality,
+      pbSoundEngine: this.deps.pbSoundEngine,
       heroAuditionRuntime: {
         ensureEnginesReady: () => this.ensureEnginesReady(),
         loadDemoJson: () => this.demoLoader.load(),

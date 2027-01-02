@@ -1689,6 +1689,92 @@ button, input, select, textarea {
   font-size: var(--text-xs);
   color: var(--lint-hairline);
 }
+.jiwa-sound-engine-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+.jiwa-sound-engine-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.jiwa-sound-engine-btn {
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+.jiwa-sound-engine-btn[data-active="true"] {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: #fff;
+}
+.jiwa-sound-engine-btn[data-loading="true"] {
+  border-style: dashed;
+  opacity: 0.85;
+}
+.jiwa-soundfont-dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  min-width: 0;
+}
+.jiwa-soundfont-dropzone.is-dragover {
+  border-color: var(--accent-primary);
+  background: var(--lint-amber-bg);
+}
+.jiwa-soundfont-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.jiwa-soundfont-actions {
+  display: flex;
+  gap: 6px;
+}
+.jiwa-soundfont-actions .jiwa-btn {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-xs);
+  padding: 0 var(--space-2);
+}
+.jiwa-soundfont-meta {
+  margin: var(--space-0);
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jiwa-soundbank-status {
+  margin: var(--space-0);
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
 
 /* Modeless Choral Share Sheet */
 .jiwa-share-sheet {
@@ -2148,6 +2234,9 @@ button, input, select, textarea {
     right: var(--space-2);
     width: auto;
     bottom: 108px;
+  }
+  .jiwa-sound-engine-btn {
+    min-height: var(--touch-target-min);
   }
   .jiwa-share-sheet {
     left: var(--space-2);

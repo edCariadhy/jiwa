@@ -20,7 +20,9 @@ import {
 } from "./mixAndStage";
 import { validatePlaybackPlanDTO } from "./planValidation";
 import { LoopWindow } from "./tempoAndLoop";
-import type { TimbreProfileVO } from "./timbrePresets";
+import { BUILTIN_TIMBRE_PRESETS, TimbreProfileVO } from "./timbrePresets";
+
+export type EventTimbreLookup = Pick<TimedEvent, "partId" | "timbrePresetId">;
 
 export interface ResolvedFrameResult {
   readonly frame: PlayheadFrame;
@@ -44,6 +46,7 @@ export class ValidatedPlaybackPlan {
   private readonly primaryStaffByPart: ReadonlyMap<string, string>;
   private readonly timbresByPart: ReadonlyMap<string, TimbreProfileVO>;
   private readonly cachedPartTimbres: readonly PartTimbrePlan[];
+  private readonly eventTimbreCache = new Map<string, TimbreProfileVO>();
 
   private constructor(
     scoreRevision: number,
@@ -90,6 +93,41 @@ export class ValidatedPlaybackPlan {
 
   timbreProfileForPart(partId: string): TimbreProfileVO | undefined {
     return this.timbresByPart.get(partId);
+  }
+
+  timbreProfileForEvent(ev: EventTimbreLookup): TimbreProfileVO | undefined {
+    const partBase = this.timbresByPart.get(ev.partId);
+    const overrideId = ev.timbrePresetId;
+    if (!overrideId || overrideId === partBase?.dto.presetId) {
+      return partBase;
+    }
+    const cacheKey = `${ev.partId}\0${overrideId}`;
+    const cached = this.eventTimbreCache.get(cacheKey);
+    if (cached) return cached;
+    if (!Object.prototype.hasOwnProperty.call(BUILTIN_TIMBRE_PRESETS, overrideId)) {
+      return partBase;
+    }
+    const spec = BUILTIN_TIMBRE_PRESETS[overrideId as keyof typeof BUILTIN_TIMBRE_PRESETS];
+    const vo = TimbreProfileVO.fromDTO({
+      partId: ev.partId,
+      presetId: spec.id,
+      basePresetId: spec.id,
+      instrument: spec.instrument,
+      midiProgram: spec.midiProgram,
+      brightnessPct: spec.brightnessPct,
+      attackMs: spec.attackMs,
+      releaseMs: spec.releaseMs,
+      vibratoDepthCents: spec.vibratoDepthCents,
+      vibratoRateTenthsHz: spec.vibratoRateTenthsHz,
+      warmthPct: spec.warmthPct,
+      vowelMorphPct: spec.vowelMorphPct,
+    });
+    this.eventTimbreCache.set(cacheKey, vo);
+    return vo;
+  }
+
+  timbreForEvent(ev: EventTimbreLookup): PartTimbrePlan | undefined {
+    return this.timbreProfileForEvent(ev)?.toDTO();
   }
 
   partTimbreEntries(): readonly PartTimbrePlan[] {
