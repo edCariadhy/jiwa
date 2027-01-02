@@ -2,7 +2,6 @@ import {
   DEFAULT_SOUNDBANK_BASE_URL,
   MAX_MANIFEST_JSON_BYTES,
   MAX_SINGLE_ASSET_BYTES,
-  type SoundbankManifest,
   parseSoundbankManifestJson,
   resolveSoundbankAssetUrl,
 } from "../core/soundbankManifest";
@@ -18,6 +17,7 @@ import type {
 export const DEFAULT_SOUNDBANK_CACHE_NAME = "jiwa-soundbanks-v1";
 const DEFAULT_FETCH_TIMEOUT_MS = 15_000;
 const STRICT_UINT_RE = /^\d+$/;
+const DISPOSED_ERR: SoundbankLoadFailure = { ok: false, reason: "disposed", detail: "Soundbank loader disposed" };
 
 export interface LazySoundbankLoaderOptions {
   readonly baseUrl?: string;
@@ -42,9 +42,29 @@ interface InFlightEntry<T> {
   readonly waiters: Set<Waiter<T>>;
 }
 
-type ByteFetchOutcome =
-  | { readonly ok: true; readonly bytes: Uint8Array; readonly contentType: string }
-  | SoundbankLoadFailure;
+type ByteResult = { readonly ok: true; readonly bytes: Uint8Array; readonly contentType: string } | SoundbankLoadFailure;
+
+interface LoadSpec<T> {
+  readonly phase: "manifest" | "asset";
+  readonly path: string;
+  readonly defaultMaxBytes: number;
+  readonly defaultContentType: string;
+  readonly map: Map<string, InFlightEntry<T>>;
+  readonly options?: SoundbankLoadOptions;
+  readonly fromCache: (res: Response, url: string, maxBytes: number) => Promise<T | null>;
+  readonly toResult: (bytes: Uint8Array, url: string) => T;
+}
+
+const positiveInt = (raw: number | undefined): number | null =>
+  typeof raw === "number" && Number.isInteger(raw) && raw > 0 ? raw : null;
+
+const clampTimeout = (raw: number | undefined, fallback: number): number =>
+  raw !== undefined && Number.isFinite(raw) && raw > 0
+    ? Math.max(1, Math.min(300_000, Math.round(raw)))
+    : fallback;
+
+const isAbortError = (err: unknown): boolean =>
+  typeof err === "object" && err !== null && "name" in err && (err as { name?: unknown }).name === "AbortError";
 
 function readGlobalCachesSafely(): CacheStorage | undefined {
   try {
@@ -54,13 +74,9 @@ function readGlobalCachesSafely(): CacheStorage | undefined {
   }
 }
 
-function positiveInt(raw: number | undefined): number | null {
-  return typeof raw === "number" && Number.isInteger(raw) && raw > 0 ? raw : null;
-}
-
-function parseUncompressedContentLength(headers: Headers): number | null {
-  const encoding = headers.get("content-encoding");
-  if (encoding !== null && encoding.trim().toLowerCase() !== "identity") return null;
+function parseUncompressedLength(headers: Headers): number | null {
+  const enc = headers.get("content-encoding");
+  if (enc !== null && enc.trim().toLowerCase() !== "identity") return null;
   const raw = headers.get("content-length")?.trim();
   if (!raw || !STRICT_UINT_RE.test(raw)) return null;
   const value = Number(raw);
@@ -77,24 +93,12 @@ function concatChunks(chunks: readonly Uint8Array[], totalLen: number): Uint8Arr
   return out;
 }
 
-function isAbortError(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "name" in err &&
-    (err as { name?: unknown }).name === "AbortError"
-  );
-}
-
-function safeNotify(
-  cb: ((event: SoundbankProgressEvent) => void) | undefined,
-  event: SoundbankProgressEvent
-): void {
+function safeNotify(cb: ((event: SoundbankProgressEvent) => void) | undefined, ev: SoundbankProgressEvent): void {
   if (!cb) return;
   try {
-    cb(event);
+    cb(ev);
   } catch {
-    // Isolate throwing progress listeners so sibling waiters and downloads continue.
+    // Isolate throwing progress listeners.
   }
 }
 
@@ -103,10 +107,8 @@ function detachWaiter<T>(waiters: Set<Waiter<T>>, waiter: Waiter<T>): void {
     clearTimeout(waiter.timer);
     waiter.timer = null;
   }
-  if (waiter.cleanupAbort !== null) {
-    waiter.cleanupAbort();
-    waiter.cleanupAbort = null;
-  }
+  waiter.cleanupAbort?.();
+  waiter.cleanupAbort = null;
   waiters.delete(waiter);
 }
 
@@ -122,18 +124,14 @@ export class LazySoundbankLoader implements SoundbankLoaderPort {
   private readonly cacheName: string;
   private readonly fetchFn?: typeof fetch;
   private readonly cacheStorage?: CacheStorage;
-
   private readonly inFlightManifests = new Map<string, InFlightEntry<SoundbankManifestLoadResult>>();
   private readonly inFlightAssets = new Map<string, InFlightEntry<SoundbankAssetLoadResult>>();
+  private readonly bypassEntries = new Set<InFlightEntry<unknown>>();
   private disposed = false;
 
   constructor(options?: LazySoundbankLoaderOptions) {
     this.rawBaseUrl = options?.baseUrl ?? DEFAULT_SOUNDBANK_BASE_URL;
-    const rawTimeout = options?.timeoutMs;
-    this.timeoutMs =
-      rawTimeout !== undefined && Number.isFinite(rawTimeout) && rawTimeout > 0
-        ? Math.max(1, Math.min(300_000, Math.round(rawTimeout)))
-        : DEFAULT_FETCH_TIMEOUT_MS;
+    this.timeoutMs = clampTimeout(options?.timeoutMs, DEFAULT_FETCH_TIMEOUT_MS);
     this.maxManifestBytes = positiveInt(options?.maxManifestBytes) ?? MAX_MANIFEST_JSON_BYTES;
     this.maxAssetBytes = positiveInt(options?.maxAssetBytes) ?? MAX_SINGLE_ASSET_BYTES;
     this.cacheName = options?.cacheName ?? DEFAULT_SOUNDBANK_CACHE_NAME;
@@ -141,503 +139,316 @@ export class LazySoundbankLoader implements SoundbankLoaderPort {
     this.cacheStorage = options?.cacheStorage;
   }
 
-  async loadManifest(
-    manifestPath: string,
-    options?: SoundbankLoadOptions
-  ): Promise<SoundbankManifestLoadResult> {
-    if (this.disposed) {
-      return { ok: false, reason: "disposed", detail: "Soundbank loader disposed" };
-    }
-    const url = this.tryResolveUrl(manifestPath, options?.versionToken);
-    if (!url.ok) return url;
-    if (options?.signal?.aborted) {
-      return { ok: false, reason: "aborted", detail: "Request aborted before start" };
-    }
-
-    const maxBytes = positiveInt(options?.maxBytes) ?? this.maxManifestBytes;
-    if (!options?.bypassCache) {
-      const cached = await this.readCachedManifest(url.value, manifestPath, maxBytes, options);
-      if (cached) return cached;
-      if (this.disposed) {
-        return { ok: false, reason: "disposed", detail: "Soundbank loader disposed" };
-      }
-      if (options?.signal?.aborted) {
-        return { ok: false, reason: "aborted", detail: "Request aborted before fetch" };
-      }
-    }
-
-    return this.joinOrStartTransfer(
-      this.inFlightManifests,
-      url.value,
+  loadManifest(manifestPath: string, options?: SoundbankLoadOptions): Promise<SoundbankManifestLoadResult> {
+    return this.executeLoad<SoundbankManifestLoadResult>({
+      phase: "manifest",
+      path: manifestPath,
+      defaultMaxBytes: this.maxManifestBytes,
+      defaultContentType: "application/json",
+      map: this.inFlightManifests,
       options,
-      (entry) => this.runManifestFetch(url.value, manifestPath, maxBytes, options, entry)
-    );
+      fromCache: (res, url, maxBytes) => this.decodeCachedManifest(res, url, manifestPath, maxBytes, options),
+      toResult: (bytes, url) => this.parseManifestResult(bytes, url),
+    });
   }
 
-  async loadAsset(
-    assetPath: string,
-    options?: SoundbankLoadOptions
-  ): Promise<SoundbankAssetLoadResult> {
-    if (this.disposed) {
-      return { ok: false, reason: "disposed", detail: "Soundbank loader disposed" };
-    }
-    const url = this.tryResolveUrl(assetPath, options?.versionToken);
-    if (!url.ok) return url;
-    if (options?.signal?.aborted) {
-      return { ok: false, reason: "aborted", detail: "Request aborted before start" };
-    }
-
-    const maxBytes = positiveInt(options?.maxBytes) ?? this.maxAssetBytes;
-    if (!options?.bypassCache) {
-      const cached = await this.readCachedAsset(url.value, assetPath, maxBytes, options);
-      if (cached) return cached;
-      if (this.disposed) {
-        return { ok: false, reason: "disposed", detail: "Soundbank loader disposed" };
-      }
-      if (options?.signal?.aborted) {
-        return { ok: false, reason: "aborted", detail: "Request aborted before fetch" };
-      }
-    }
-
-    return this.joinOrStartTransfer(
-      this.inFlightAssets,
-      url.value,
+  loadAsset(assetPath: string, options?: SoundbankLoadOptions): Promise<SoundbankAssetLoadResult> {
+    return this.executeLoad<SoundbankAssetLoadResult>({
+      phase: "asset",
+      path: assetPath,
+      defaultMaxBytes: this.maxAssetBytes,
+      defaultContentType: "application/octet-stream",
+      map: this.inFlightAssets,
       options,
-      (entry) => this.runAssetFetch(url.value, assetPath, maxBytes, options, entry)
-    );
+      fromCache: (res, url, maxBytes) => this.decodeCachedAsset(res, url, assetPath, maxBytes, options),
+      toResult: (bytes, url) => ({
+        ok: true as const,
+        buffer: bytes.slice().buffer,
+        url,
+        bytes: bytes.byteLength,
+        fromCache: false,
+      }),
+    });
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    const failure: SoundbankLoadFailure = {
-      ok: false,
-      reason: "disposed",
-      detail: "Soundbank loader disposed",
-    };
-    this.abortAndClearMap(this.inFlightManifests, failure);
-    this.abortAndClearMap(this.inFlightAssets, failure);
+    this.abortEntries(this.inFlightManifests.values());
+    this.inFlightManifests.clear();
+    this.abortEntries(this.inFlightAssets.values());
+    this.inFlightAssets.clear();
+    this.abortEntries(this.bypassEntries.values());
+    this.bypassEntries.clear();
   }
 
-  private tryResolveUrl(
+  private async executeLoad<T extends { readonly ok: boolean }>(spec: LoadSpec<T>): Promise<T> {
+    const pre = this.preflight(spec.path, spec.options);
+    if (!pre.ok) return pre as unknown as T;
+    const maxBytes = positiveInt(spec.options?.maxBytes) ?? spec.defaultMaxBytes;
+    if (!spec.options?.bypassCache) {
+      const cached = await this.readCacheEntry(pre.value, maxBytes, spec.fromCache);
+      if (cached !== null) return cached;
+      if (this.disposed) return DISPOSED_ERR as unknown as T;
+      if (spec.options?.signal?.aborted) {
+        return { ok: false, reason: "aborted", detail: "Request aborted before fetch" } as unknown as T;
+      }
+    }
+    return this.joinOrStartTransfer(spec, pre.value, maxBytes);
+  }
+
+  private preflight(
     assetPath: string,
-    versionToken?: string
+    options?: SoundbankLoadOptions
   ): { readonly ok: true; readonly value: string } | SoundbankLoadFailure {
+    if (this.disposed) return DISPOSED_ERR;
     try {
-      return { ok: true, value: resolveSoundbankAssetUrl(this.rawBaseUrl, assetPath, versionToken) };
+      const value = resolveSoundbankAssetUrl(this.rawBaseUrl, assetPath, options?.versionToken);
+      if (options?.signal?.aborted) return { ok: false, reason: "aborted", detail: "Request aborted before start" };
+      return { ok: true, value };
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "Invalid soundbank URL";
-      return { ok: false, reason: "invalid-url", detail };
+      return { ok: false, reason: "invalid-url", detail: err instanceof Error ? err.message : "Invalid URL" };
     }
   }
 
   private async openCacheSafely(): Promise<Cache | null> {
     try {
       const storage = this.cacheStorage ?? readGlobalCachesSafely();
-      if (!storage || typeof storage.open !== "function") return null;
-      return await storage.open(this.cacheName);
+      return storage && typeof storage.open === "function" ? await storage.open(this.cacheName) : null;
     } catch {
       return null;
     }
   }
 
   private async evictSafely(cache: Cache, url: string): Promise<void> {
-    try {
-      await cache.delete(url);
-    } catch {
-      // Fault-isolated eviction.
-    }
+    try { await cache.delete(url); } catch { /* fault-isolated */ }
   }
 
-  private async putCacheSafely(
+  private async readCacheEntry<T>(
     url: string,
-    bytes: Uint8Array,
-    contentType: string
-  ): Promise<void> {
+    maxBytes: number,
+    decode: (res: Response, url: string, maxBytes: number) => Promise<T | null>
+  ): Promise<T | null> {
     const cache = await this.openCacheSafely();
-    if (!cache) return;
+    if (!cache) return null;
+    let matched: Response | undefined;
+    try { matched = await cache.match(url); } catch { return null; }
+    if (!matched) return null;
     try {
-      await cache.put(
-        url,
-        new Response(bytes.slice().buffer, {
-          status: 200,
-          headers: { "Content-Type": contentType },
-        })
-      );
+      const result = await decode(matched, url, maxBytes);
+      if (result === null) await this.evictSafely(cache, url);
+      return result;
     } catch {
-      // Ignore QuotaExceededError / SecurityError to keep network path healthy.
+      await this.evictSafely(cache, url);
+      return null;
     }
   }
 
-  private async readCachedManifest(
+  private async decodeCachedManifest(
+    matched: Response,
     url: string,
     manifestPath: string,
     maxBytes: number,
     options?: SoundbankLoadOptions
   ): Promise<SoundbankManifestLoadResult | null> {
-    const cache = await this.openCacheSafely();
-    if (!cache) return null;
-    let matched: Response | undefined;
-    try {
-      matched = await cache.match(url);
-    } catch {
-      return null;
-    }
-    if (!matched) return null;
-    try {
-      const text = await matched.text();
-      const encodedLen = new TextEncoder().encode(text).byteLength;
-      if (encodedLen > maxBytes) {
-        await this.evictSafely(cache, url);
-        return null;
-      }
-      const manifest: SoundbankManifest = parseSoundbankManifestJson(text);
-      safeNotify(options?.onProgress, {
-        engineId: options?.engineId,
-        phase: "manifest",
-        assetPath: manifestPath,
-        loadedBytes: encodedLen,
-        totalBytes: encodedLen,
-        fraction: 1,
-        fromCache: true,
-      });
-      return { ok: true, manifest, url, fromCache: true };
-    } catch {
-      await this.evictSafely(cache, url);
-      return null;
-    }
+    const text = await matched.text();
+    const len = new TextEncoder().encode(text).byteLength;
+    if (len > maxBytes) return null;
+    const manifest = parseSoundbankManifestJson(text);
+    this.notifyCacheHit(options, "manifest", manifestPath, len);
+    return { ok: true, manifest, url, fromCache: true };
   }
 
-  private async readCachedAsset(
+  private async decodeCachedAsset(
+    matched: Response,
     url: string,
     assetPath: string,
     maxBytes: number,
     options?: SoundbankLoadOptions
   ): Promise<SoundbankAssetLoadResult | null> {
-    const cache = await this.openCacheSafely();
-    if (!cache) return null;
-    let matched: Response | undefined;
-    try {
-      matched = await cache.match(url);
-    } catch {
-      return null;
-    }
-    if (!matched) return null;
-    try {
-      const buf = await matched.arrayBuffer();
-      if (buf.byteLength > maxBytes) {
-        await this.evictSafely(cache, url);
-        return null;
-      }
-      const copy = new Uint8Array(buf).slice().buffer;
-      safeNotify(options?.onProgress, {
-        engineId: options?.engineId,
-        phase: "asset",
-        assetPath,
-        loadedBytes: buf.byteLength,
-        totalBytes: buf.byteLength,
-        fraction: 1,
-        fromCache: true,
-      });
-      return { ok: true, buffer: copy, url, bytes: buf.byteLength, fromCache: true };
-    } catch {
-      await this.evictSafely(cache, url);
-      return null;
-    }
+    const buf = await matched.arrayBuffer();
+    if (buf.byteLength > maxBytes) return null;
+    this.notifyCacheHit(options, "asset", assetPath, buf.byteLength);
+    return { ok: true, buffer: new Uint8Array(buf).slice().buffer, url, bytes: buf.byteLength, fromCache: true };
   }
 
-  private joinOrStartTransfer<T extends { readonly ok: boolean }>(
-    map: Map<string, InFlightEntry<T>>,
-    url: string,
+  private notifyCacheHit(
     options: SoundbankLoadOptions | undefined,
-    startFn: (entry: InFlightEntry<T>) => Promise<void>
-  ): Promise<T> {
-    const existing = options?.bypassCache ? undefined : map.get(url);
-    const entry: InFlightEntry<T> = existing ?? {
-      controller: new AbortController(),
-      waiters: new Set<Waiter<T>>(),
-    };
-    const isOwner = existing === undefined;
-    if (isOwner && !options?.bypassCache) {
-      map.set(url, entry);
-    }
-
-    return new Promise<T>((resolve) => {
-      const waiter: Waiter<T> = {
-        resolve,
-        onProgress: options?.onProgress,
-        engineId: options?.engineId,
-        timer: null,
-        cleanupAbort: null,
-      };
-      entry.waiters.add(waiter);
-
-      const cancelWaiter = (reason: "timeout" | "aborted", detail: string) => {
-        if (!entry.waiters.has(waiter)) return;
-        detachWaiter(entry.waiters, waiter);
-        waiter.resolve({ ok: false, reason, detail } as unknown as T);
-        if (entry.waiters.size === 0) {
-          entry.controller.abort();
-        }
-      };
-
-      const rawTimeout = options?.timeoutMs;
-      const timeoutMs =
-        rawTimeout !== undefined && Number.isFinite(rawTimeout) && rawTimeout > 0
-          ? Math.max(1, Math.min(300_000, Math.round(rawTimeout)))
-          : this.timeoutMs;
-      waiter.timer = setTimeout(() => {
-        cancelWaiter("timeout", `Soundbank request timed out after ${timeoutMs}ms`);
-      }, timeoutMs);
-
-      const signal = options?.signal;
-      if (signal) {
-        const onAbort = () => cancelWaiter("aborted", "Soundbank request aborted by caller");
-        signal.addEventListener("abort", onAbort, { once: true });
-        waiter.cleanupAbort = () => signal.removeEventListener("abort", onAbort);
-      }
-
-      if (isOwner) {
-        void startFn(entry).finally(() => {
-          if (map.get(url) === entry) map.delete(url);
-        });
-      }
+    phase: "manifest" | "asset",
+    assetPath: string,
+    bytes: number
+  ): void {
+    safeNotify(options?.onProgress, {
+      engineId: options?.engineId,
+      phase,
+      assetPath,
+      loadedBytes: bytes,
+      totalBytes: bytes,
+      fraction: 1,
+      fromCache: true,
     });
   }
 
-  private async runManifestFetch(
-    url: string,
-    manifestPath: string,
-    maxBytes: number,
-    options: SoundbankLoadOptions | undefined,
-    entry: InFlightEntry<SoundbankManifestLoadResult>
-  ): Promise<void> {
-    const outcome = await this.fetchValidatedBytes(
-      url,
-      "manifest",
-      manifestPath,
-      maxBytes,
-      options?.expectedBytes,
-      "application/json",
-      entry
-    );
-    if (!outcome.ok) {
-      this.resolveAllWaiters(entry.waiters, () => outcome);
-      return;
-    }
-
-    let manifest: SoundbankManifest;
+  private parseManifestResult(bytes: Uint8Array, url: string): SoundbankManifestLoadResult {
     try {
-      const text = new TextDecoder().decode(outcome.bytes);
-      manifest = parseSoundbankManifestJson(text);
+      return { ok: true as const, manifest: parseSoundbankManifestJson(new TextDecoder().decode(bytes)), url, fromCache: false };
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "Invalid soundbank manifest";
-      this.resolveAllWaiters(entry.waiters, () => ({
-        ok: false as const,
-        reason: "invalid-manifest" as const,
-        detail,
-      }));
-      return;
+      return { ok: false as const, reason: "invalid-manifest" as const, detail: err instanceof Error ? err.message : "Invalid manifest" };
     }
-
-    await this.putCacheSafely(url, outcome.bytes, outcome.contentType);
-    this.resolveAllWaiters(entry.waiters, () => ({
-      ok: true as const,
-      manifest,
-      url,
-      fromCache: false,
-    }));
   }
 
-  private async runAssetFetch(
-    url: string,
-    assetPath: string,
-    maxBytes: number,
-    options: SoundbankLoadOptions | undefined,
-    entry: InFlightEntry<SoundbankAssetLoadResult>
-  ): Promise<void> {
-    const outcome = await this.fetchValidatedBytes(
-      url,
-      "asset",
-      assetPath,
-      maxBytes,
-      options?.expectedBytes,
-      "application/octet-stream",
-      entry
-    );
-    if (!outcome.ok) {
-      this.resolveAllWaiters(entry.waiters, () => outcome);
-      return;
-    }
+  private async putCacheSafely(url: string, bytes: Uint8Array, contentType: string): Promise<void> {
+    const cache = await this.openCacheSafely();
+    if (!cache) return;
+    try {
+      await cache.put(url, new Response(bytes.slice().buffer, { status: 200, headers: { "Content-Type": contentType } }));
+    } catch { /* ignore QuotaExceededError / SecurityError */ }
+  }
 
+  private joinOrStartTransfer<T extends { readonly ok: boolean }>(spec: LoadSpec<T>, url: string, maxBytes: number): Promise<T> {
+    const bypass = Boolean(spec.options?.bypassCache);
+    const existing = bypass ? undefined : spec.map.get(url);
+    const entry: InFlightEntry<T> = existing ?? { controller: new AbortController(), waiters: new Set<Waiter<T>>() };
+    const isOwner = existing === undefined;
+    if (isOwner) {
+      if (bypass) this.bypassEntries.add(entry as InFlightEntry<unknown>);
+      else spec.map.set(url, entry);
+    }
+    return new Promise<T>((resolve) => {
+      this.attachWaiter(entry, spec.options, resolve);
+      if (!isOwner) return;
+      void this.runTransfer(spec, url, maxBytes, entry).finally(() => {
+        if (bypass) this.bypassEntries.delete(entry as InFlightEntry<unknown>);
+        else if (spec.map.get(url) === entry) spec.map.delete(url);
+      });
+    });
+  }
+
+  private attachWaiter<T>(
+    entry: InFlightEntry<T>,
+    options: SoundbankLoadOptions | undefined,
+    resolve: (result: T) => void
+  ): void {
+    const waiter: Waiter<T> = { resolve, onProgress: options?.onProgress, engineId: options?.engineId, timer: null, cleanupAbort: null };
+    entry.waiters.add(waiter);
+    const cancel = (reason: "timeout" | "aborted", detail: string) => {
+      if (!entry.waiters.has(waiter)) return;
+      detachWaiter(entry.waiters, waiter);
+      waiter.resolve({ ok: false, reason, detail } as unknown as T);
+      if (entry.waiters.size === 0) entry.controller.abort();
+    };
+    const timeoutMs = clampTimeout(options?.timeoutMs, this.timeoutMs);
+    waiter.timer = setTimeout(() => cancel("timeout", `Soundbank request timed out after ${timeoutMs}ms`), timeoutMs);
+    if (!options?.signal) return;
+    const onAbort = () => cancel("aborted", "Soundbank request aborted by caller");
+    options.signal.addEventListener("abort", onAbort, { once: true });
+    waiter.cleanupAbort = () => options.signal?.removeEventListener("abort", onAbort);
+  }
+
+  private async runTransfer<T extends { readonly ok: boolean }>(
+    spec: LoadSpec<T>,
+    url: string,
+    maxBytes: number,
+    entry: InFlightEntry<T>
+  ): Promise<void> {
+    const outcome = await this.fetchValidatedBytes(spec, url, maxBytes, entry);
+    if (!outcome.ok) return this.resolveAllWaiters(entry.waiters, () => outcome as unknown as T);
+    const validated = spec.toResult(outcome.bytes, url);
+    if (!validated.ok) return this.resolveAllWaiters(entry.waiters, () => validated);
     await this.putCacheSafely(url, outcome.bytes, outcome.contentType);
-    this.resolveAllWaiters(entry.waiters, () => ({
-      ok: true as const,
-      buffer: outcome.bytes.slice().buffer,
-      url,
-      bytes: outcome.bytes.byteLength,
-      fromCache: false,
-    }));
+    this.resolveAllWaiters(entry.waiters, () => spec.toResult(outcome.bytes, url));
   }
 
   private async fetchValidatedBytes<T>(
+    spec: LoadSpec<T>,
     url: string,
-    phase: "manifest" | "asset",
-    assetPath: string,
     maxBytes: number,
-    expectedBytes: number | undefined,
-    defaultContentType: string,
     entry: InFlightEntry<T>
-  ): Promise<ByteFetchOutcome> {
-    const fetchFn =
-      this.fetchFn ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined);
-    if (!fetchFn) {
-      return { ok: false, reason: "offline", detail: "Fetch API unavailable" };
-    }
-
+  ): Promise<ByteResult> {
+    const fetchFn = this.fetchFn ?? (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined);
+    if (!fetchFn) return { ok: false, reason: "offline", detail: "Fetch API unavailable" };
     let response: Response;
     try {
       response = await fetchFn(url, { signal: entry.controller.signal });
     } catch (err) {
-      if (this.disposed) return { ok: false, reason: "disposed", detail: "Soundbank loader disposed" };
-      if (isAbortError(err) || entry.controller.signal.aborted) {
-        return { ok: false, reason: "aborted", detail: "Soundbank fetch aborted" };
-      }
-      return {
-        ok: false,
-        reason: "offline",
-        detail: err instanceof Error ? err.message : "Network fetch failed",
-      };
+      return this.mapReadError(err, entry.controller.signal, "Network fetch failed");
     }
-
-    if (
-      response.type === "opaque" ||
-      response.type === "opaqueredirect" ||
-      response.redirected === true ||
-      response.status !== 200
-    ) {
-      return {
-        ok: false,
-        reason: "http-error",
-        status: response.status,
-        detail: `Rejected soundbank response (status=${response.status}, type=${response.type})`,
-      };
+    if (response.type === "opaque" || response.type === "opaqueredirect" || response.redirected || response.status !== 200) {
+      return { ok: false, reason: "http-error", status: response.status, detail: `Rejected response (status=${response.status}, type=${response.type})` };
     }
-
-    const contentLength = parseUncompressedContentLength(response.headers);
-    const totalBytes = contentLength ?? positiveInt(expectedBytes);
+    const contentLength = parseUncompressedLength(response.headers);
     if (contentLength !== null && contentLength > maxBytes) {
       entry.controller.abort();
-      return {
-        ok: false,
-        reason: "size-limit-exceeded",
-        detail: `Content-Length (${contentLength}) exceeds limit (${maxBytes})`,
-      };
+      return { ok: false, reason: "size-limit-exceeded", detail: `Content-Length (${contentLength}) > ${maxBytes}` };
     }
-
-    const readOutcome = await this.readResponseBytes(
-      response,
-      phase,
-      assetPath,
-      totalBytes,
-      maxBytes,
-      entry
-    );
-    if (!readOutcome.ok) return readOutcome;
-
-    if (contentLength !== null && readOutcome.bytes.byteLength !== contentLength) {
-      return {
-        ok: false,
-        reason: "http-error",
-        detail: `Truncated response body (${readOutcome.bytes.byteLength}/${contentLength})`,
-      };
+    const total = contentLength ?? positiveInt(spec.options?.expectedBytes);
+    const read = response.body && typeof response.body.getReader === "function"
+      ? await this.readStreamBody(response.body.getReader(), spec.phase, spec.path, total, maxBytes, entry)
+      : await this.readBufferedBody(response, spec.phase, spec.path, total, maxBytes, entry);
+    if (!read.ok) return read;
+    if (contentLength !== null && read.bytes.byteLength !== contentLength) {
+      return { ok: false, reason: "http-error", detail: `Truncated body (${read.bytes.byteLength}/${contentLength})` };
     }
-
-    const contentType = response.headers.get("content-type") || defaultContentType;
-    return { ok: true, bytes: readOutcome.bytes, contentType };
+    return { ok: true, bytes: read.bytes, contentType: response.headers.get("content-type") || spec.defaultContentType };
   }
 
-  private async readResponseBytes<T>(
-    response: Response,
+  private async readStreamBody<T>(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
     phase: "manifest" | "asset",
     assetPath: string,
-    totalBytes: number | null,
+    total: number | null,
     maxBytes: number,
     entry: InFlightEntry<T>
   ): Promise<{ readonly ok: true; readonly bytes: Uint8Array } | SoundbankLoadFailure> {
-    if (response.body && typeof response.body.getReader === "function") {
-      const reader = response.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let loadedBytes = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value || value.byteLength === 0) continue;
-          loadedBytes += value.byteLength;
-          if (loadedBytes > maxBytes) {
-            try {
-              await reader.cancel();
-            } catch {
-              // Ignore cancel errors.
-            }
-            entry.controller.abort();
-            return {
-              ok: false,
-              reason: "size-limit-exceeded",
-              detail: `Stream exceeded maxBytes (${maxBytes})`,
-            };
-          }
-          chunks.push(value);
-          const fraction = totalBytes !== null ? Math.min(1, loadedBytes / totalBytes) : null;
-          this.broadcastProgress(entry.waiters, phase, assetPath, loadedBytes, totalBytes, fraction);
-        }
-        return { ok: true, bytes: concatChunks(chunks, loadedBytes) };
-      } catch (err) {
-        if (this.disposed) return { ok: false, reason: "disposed", detail: "Soundbank loader disposed" };
-        if (isAbortError(err) || entry.controller.signal.aborted) {
-          return { ok: false, reason: "aborted", detail: "Soundbank stream aborted" };
-        }
-        return {
-          ok: false,
-          reason: "offline",
-          detail: err instanceof Error ? err.message : "Soundbank stream failed",
-        };
-      } finally {
-        try {
-          reader.releaseLock();
-        } catch {
-          // Ignore lock release errors.
-        }
-      }
-    }
-
+    const chunks: Uint8Array[] = [];
+    let loaded = 0;
     try {
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (bytes.byteLength > maxBytes) {
-        return {
-          ok: false,
-          reason: "size-limit-exceeded",
-          detail: `Response body (${bytes.byteLength}) exceeds maxBytes (${maxBytes})`,
-        };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        loaded += value.byteLength;
+        if (loaded > maxBytes) {
+          try { await reader.cancel(); } catch { /* ignore */ }
+          entry.controller.abort();
+          return { ok: false, reason: "size-limit-exceeded", detail: `Stream exceeded maxBytes (${maxBytes})` };
+        }
+        chunks.push(value);
+        this.broadcast(entry.waiters, phase, assetPath, loaded, total, total ? Math.min(1, loaded / total) : null);
       }
-      const resolvedTotal = totalBytes ?? bytes.byteLength;
-      this.broadcastProgress(entry.waiters, phase, assetPath, bytes.byteLength, resolvedTotal, 1);
-      return { ok: true, bytes };
+      return { ok: true, bytes: concatChunks(chunks, loaded) };
     } catch (err) {
-      if (this.disposed) return { ok: false, reason: "disposed", detail: "Soundbank loader disposed" };
-      if (isAbortError(err) || entry.controller.signal.aborted) {
-        return { ok: false, reason: "aborted", detail: "Soundbank read aborted" };
-      }
-      return {
-        ok: false,
-        reason: "offline",
-        detail: err instanceof Error ? err.message : "Soundbank read failed",
-      };
+      return this.mapReadError(err, entry.controller.signal, "Soundbank stream failed");
+    } finally {
+      try { reader.releaseLock(); } catch { /* ignore */ }
     }
   }
 
-  private broadcastProgress<T>(
+  private async readBufferedBody<T>(
+    response: Response,
+    phase: "manifest" | "asset",
+    assetPath: string,
+    total: number | null,
+    maxBytes: number,
+    entry: InFlightEntry<T>
+  ): Promise<{ readonly ok: true; readonly bytes: Uint8Array } | SoundbankLoadFailure> {
+    try {
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > maxBytes) return { ok: false, reason: "size-limit-exceeded", detail: `Body (${bytes.byteLength}) > ${maxBytes}` };
+      this.broadcast(entry.waiters, phase, assetPath, bytes.byteLength, total ?? bytes.byteLength, 1);
+      return { ok: true, bytes };
+    } catch (err) {
+      return this.mapReadError(err, entry.controller.signal, "Soundbank read failed");
+    }
+  }
+
+  private mapReadError(err: unknown, signal: AbortSignal, fallback: string): SoundbankLoadFailure {
+    if (this.disposed) return DISPOSED_ERR;
+    if (isAbortError(err) || signal.aborted) return { ok: false, reason: "aborted", detail: "Soundbank transfer aborted" };
+    return { ok: false, reason: "offline", detail: err instanceof Error ? err.message : fallback };
+  }
+
+  private broadcast<T>(
     waiters: Set<Waiter<T>>,
     phase: "manifest" | "asset",
     assetPath: string,
@@ -645,31 +456,22 @@ export class LazySoundbankLoader implements SoundbankLoaderPort {
     totalBytes: number | null,
     fraction: number | null
   ): void {
-    for (const waiter of Array.from(waiters)) {
-      safeNotify(waiter.onProgress, {
-        engineId: waiter.engineId,
-        phase,
-        assetPath,
-        loadedBytes,
-        totalBytes,
-        fraction,
-        fromCache: false,
-      });
+    for (const w of Array.from(waiters)) {
+      safeNotify(w.onProgress, { engineId: w.engineId, phase, assetPath, loadedBytes, totalBytes, fraction, fromCache: false });
     }
   }
 
   private resolveAllWaiters<T>(waiters: Set<Waiter<T>>, makeResult: () => T): void {
-    for (const waiter of Array.from(waiters)) {
-      detachWaiter(waiters, waiter);
-      waiter.resolve(makeResult());
+    for (const w of Array.from(waiters)) {
+      detachWaiter(waiters, w);
+      w.resolve(makeResult());
     }
   }
 
-  private abortAndClearMap<T>(map: Map<string, InFlightEntry<T>>, failure: SoundbankLoadFailure): void {
-    for (const entry of Array.from(map.values())) {
+  private abortEntries<T>(entries: Iterable<InFlightEntry<T>>): void {
+    for (const entry of Array.from(entries)) {
       entry.controller.abort();
-      this.resolveAllWaiters(entry.waiters, () => failure as unknown as T);
+      this.resolveAllWaiters(entry.waiters, () => DISPOSED_ERR as unknown as T);
     }
-    map.clear();
   }
 }

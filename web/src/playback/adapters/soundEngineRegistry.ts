@@ -70,15 +70,12 @@ export function createLazyStudioEngineLoader(deps: LazyStudioEngineLoaderDeps): 
         }
         const events = options.events ?? [];
         if (events.length === 0) return { ok: true };
-        const res = await deps.studioSampleLoader.prefetchForEvents(
+        await deps.studioSampleLoader.prefetchForEvents(
           events,
           deps.studioDecodeTimeoutMs
         );
         if (options.signal.aborted) {
           return { ok: false, reason: "cancelled", detail: "Studio sample activation cancelled" };
-        }
-        if (!res.ok) {
-          return { ok: true };
         }
         return { ok: true };
       },
@@ -118,6 +115,21 @@ export class LazySoundEngineRegistry implements SoundEngineRegistry, SoundEngine
     });
     this.releaseFadeSec = options?.releaseFadeSec ?? 0.015;
     this.injectedStudioVoice = options?.studioVoice;
+    if (this.injectedStudioVoice) {
+      const studioVoice = this.injectedStudioVoice;
+      const fadeSec = this.releaseFadeSec;
+      const wrapper: SoundEnginePlugin = {
+        id: "studio-samples",
+        activate: async () => ({ ok: true }),
+        getVoiceRenderer: () => studioVoice,
+        deactivate: (releaseFadeSec: number) => studioVoice.stopAll(releaseFadeSec),
+        dispose: () => studioVoice.stopAll(fadeSec),
+      };
+      this.plugins.set("studio-samples", wrapper);
+      if (this.machine.activeEngineId() === "studio-samples") {
+        this.activePlugin = wrapper;
+      }
+    }
   }
 
   register(id: SoundEngineId, loader: SoundEngineLoader): void {

@@ -527,6 +527,24 @@ describe("AC-6: streaming progress, single-flight dedupe, ref-counted abort & er
     hangLoader.dispose();
     const rDisp = await disposeP;
     expect(!rDisp.ok && rDisp.reason).toBe("disposed");
+
+    // Defect 2 regression: dispose() must abort and resolve in-flight bypassCache: true transfers.
+    let bypassSignal: AbortSignal | undefined;
+    const bypassLoader = new LazySoundbankLoader({
+      fetchFn: vi.fn<typeof fetch>((_url, init) => {
+        bypassSignal = init?.signal as AbortSignal | undefined;
+        return new Promise<Response>(() => {});
+      }),
+      cacheStorage: createFakeCacheStorage().storage,
+    });
+    const bypassPromise = bypassLoader.loadAsset("bypass.ogg", { bypassCache: true, timeoutMs: 5000 });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(bypassSignal?.aborted).toBe(false);
+    bypassLoader.dispose();
+    expect(bypassSignal?.aborted).toBe(true);
+    const bypassRes = await bypassPromise;
+    expect(!bypassRes.ok && bypassRes.reason).toBe("disposed");
   });
 });
 
@@ -847,5 +865,35 @@ describe("AC-9: WebAudioPlayer & liveRuntime integration", () => {
     dedupPlayer.stop();
     expect(sharedStudio.stopped).toBe(1);
     dedupPlayer.dispose();
+
+    // Defect 1 regression: omitted soundEngineRegistry with injected studioVoice activates cleanly.
+    const injectedStudio = createFakeVoice();
+    const defaultRegPlayer = new WebAudioPlayer({
+      config: resolvePlaybackConfig({ forceSynth: false, qualityMode: "fast-offline" }, "", {}),
+      audioSession,
+      audioContextClock,
+      performanceClock,
+      sampleLoader,
+      mixBus,
+      studioVoice: injectedStudio,
+      hybridVoice: createFakeVoice(),
+      synthVoice: createFakeVoice(),
+      auditionVoice: { playChord: () => {}, stopAll: () => {} },
+      scheduler,
+    });
+    defaultRegPlayer.setQualityMode("studio-samples");
+    await Promise.resolve();
+    expect(defaultRegPlayer.getQualityMode()).toBe("studio-samples");
+    expect(defaultRegPlayer.getSoundEngine()).toBe("studio-samples");
+
+    defaultRegPlayer.setQualityMode("fast-offline");
+    await Promise.resolve();
+    expect(defaultRegPlayer.getSoundEngine()).toBe("fast-offline");
+
+    const studioAct = await defaultRegPlayer.setSoundEngine("studio-samples");
+    expect(studioAct.ok).toBe(true);
+    expect(defaultRegPlayer.getQualityMode()).toBe("studio-samples");
+    expect(defaultRegPlayer.getSoundEngine()).toBe("studio-samples");
+    defaultRegPlayer.dispose();
   });
 });
