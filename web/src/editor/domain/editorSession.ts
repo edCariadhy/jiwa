@@ -59,7 +59,7 @@ export class EditorSessionFactory {
       loopRepCount: 1, activePopover: "none", lastShareLink: null,
       hoveredEventId: null, lastEnteredEventId: null, activePlayheadFrame: null, pausedSec: 0,
       overflowActive: false, errorBanner: null, dslError: null, warnings: [],
-      timbrePanelOpen: false, timbreTargetPartId: null, storedCustomTimbres: [], hydratedCustomTimbreIds: [],
+      ...TimbrePolicy.initialSnapshotFields(),
       ...RulePackPolicy.initialSnapshotFields(),
       ...AgentBridgePolicy.initialSnapshotFields(),
       ...DirectionNotesPolicy.initialSnapshotFields(),
@@ -129,7 +129,7 @@ export class EditorSession {
       }
       case "PlayToggle": case "PlayFromStart": case "PlayheadTick": case "VisibilityHidden": case "PlaybackEnded": case "StopRequested": case "RateChanged":
         return this.handleTransportAction(action, next, effects);
-      case "HydrateStoredCustomTimbres": case "ToggleTimbrePanel": case "CloseTimbrePanel": case "SelectTimbrePart":
+      case "HydrateStoredCustomTimbres": case "ToggleTimbrePanel": case "CloseTimbrePanel": case "SelectTimbrePart": case "ToggleTimbrePart": case "SelectTimbreGroup":
       case "SetPartTimbrePreset": case "UpdatePartTimbreShape": case "ResetPartTimbre": case "SaveCustomTimbre": case "DeleteCustomTimbre": {
         const res = TimbrePolicy.applyAction(action, next);
         return this.commit(res.state.timbrePanelOpen && res.state.activePopover !== "none" ? { ...res.state, activePopover: "none" } : res.state, res.effects);
@@ -170,7 +170,7 @@ export class EditorSession {
       ...next, ...DirectionNotesPolicy.clearedEditors(), focusScope: "Canvas", directorNotesVisibleInRehearse: true,
       posture, substate: isHash ? "Navigate" : "NoteEntry",
       score: action.score, history: action.history, diagnostics: action.diagnostics,
-      cursor: CursorPosition.startOfScore(action.score), selection: null, rehearsal,
+      cursor: CursorPosition.startOfScore(action.score), selection: null, rehearsal, ...TimbrePolicy.targetsForScore(action.score),
       loopRepCount: 1, activePopover: "none", lastShareLink: null, activePlayheadFrame: null, pausedSec: 0, errorBanner: null, warnings: [],
     };
     effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode }, { type: "SyncUnloadGuard", isDirty: action.history.isDirty }, { type: "FocusCanvas" });
@@ -474,7 +474,7 @@ export class EditorSession {
       ghostDiff, ghostFullScoreRollback, barReviews, activeBarReviewMeasureId,
       rehearsal: rSync.rehearsal, loopRepCount: rSync.loopRepCount, activePopover: rSync.activePopover,
       lastShareLink: rSync.lastShareLink, activePlayheadFrame: rSync.activePlayheadFrame, pausedSec: rSync.pausedSec,
-      timbreTargetPartId: tSync.timbreTargetPartId, storedCustomTimbres: tSync.storedCustomTimbres, hydratedCustomTimbreIds: tSync.hydratedCustomTimbreIds,
+      timbreTargetPartId: tSync.timbreTargetPartId, timbreTargetPartIds: tSync.timbreTargetPartIds, storedCustomTimbres: tSync.storedCustomTimbres, hydratedCustomTimbreIds: tSync.hydratedCustomTimbreIds,
       warnings: action.origin === "load" || action.origin === "preset" ? (action.warnings ?? []) : next.warnings,
     };
     next = DirectionNotesPolicy.reconcileAfterDispatch(action.origin, next, action.score, effects);

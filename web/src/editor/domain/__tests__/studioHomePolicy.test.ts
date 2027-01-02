@@ -82,6 +82,7 @@ describe("StudioHomePolicy & CanReturnToStudioHomeSpec (SH-01, AC-6)", () => {
       shortcutModalOpen: true,
       timbrePanelOpen: true,
       timbreTargetPartId: "p_17",
+      timbreTargetPartIds: ["p_17", "p_97"],
       activePopover: "share-sheet" as const,
       lastShareLink: { url: "#s=1abc", label: "Soprano" },
       hoveredEventId: "e_1",
@@ -109,6 +110,7 @@ describe("StudioHomePolicy & CanReturnToStudioHomeSpec (SH-01, AC-6)", () => {
     expect(res.state.shortcutModalOpen).toBe(false);
     expect(res.state.timbrePanelOpen).toBe(false);
     expect(res.state.timbreTargetPartId).toBeNull();
+    expect(res.state.timbreTargetPartIds).toEqual([]);
     expect(res.state.activePopover).toBe("none");
     expect(res.state.lastShareLink).toBeNull();
     expect(res.state.hoveredEventId).toBeNull();

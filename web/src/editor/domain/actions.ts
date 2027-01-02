@@ -45,6 +45,7 @@ import type { CursorPosition } from "./cursor";
 import type { DurationSelection, DurationSlot } from "./durationSelection";
 import type { RehearsalState } from "./rehearsalState";
 import type { Selection2D } from "./selection2d";
+import type { TimbreSectionGroup } from "./timbreMultiPartPolicy";
 
 export type EditorPosture = "arrange" | "rehearse";
 export type ArrangeSubstate = "Booting" | "EmptyPresetPicker" | "NoteEntry" | "ChordStack" | "Navigate";
@@ -116,6 +117,7 @@ export interface EditorSnapshot {
   readonly warnings: readonly MusicXMLWarning[];
   readonly timbrePanelOpen: boolean;
   readonly timbreTargetPartId: string | null;
+  readonly timbreTargetPartIds: readonly string[];
   readonly storedCustomTimbres: readonly CustomTimbrePreset[];
   readonly hydratedCustomTimbreIds: readonly string[];
   readonly availableRulePacks: readonly RulePackSummary[];
@@ -302,6 +304,8 @@ export type EditorAction =
   | { readonly type: "ToggleTimbrePanel"; readonly open?: boolean; readonly partId?: string }
   | { readonly type: "CloseTimbrePanel" }
   | { readonly type: "SelectTimbrePart"; readonly partId: string }
+  | { readonly type: "ToggleTimbrePart"; readonly partId: string }
+  | { readonly type: "SelectTimbreGroup"; readonly group: TimbreSectionGroup }
   | { readonly type: "SetPartTimbrePreset"; readonly partId?: string; readonly presetId: TimbrePresetID }
   | { readonly type: "UpdatePartTimbreShape"; readonly partId?: string; readonly patch: TimbreShape }
   | { readonly type: "ResetPartTimbre"; readonly partId?: string }

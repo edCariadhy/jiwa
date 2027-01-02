@@ -288,8 +288,9 @@ export class StaffArrangePolicy {
     if (!targetPart) return { state: snap, effects: [] };
     const cursor = cursorAtPartMeasure(targetPart, snap.cursor.measureId);
     const timbreTargetPartId = snap.timbrePanelOpen ? targetPart.partId : snap.timbreTargetPartId;
+    const timbreTargetPartIds = snap.timbrePanelOpen ? [targetPart.partId] : snap.timbreTargetPartIds;
     return {
-      state: { ...snap, cursor, selection: null, timbreTargetPartId },
+      state: { ...snap, cursor, selection: null, timbreTargetPartId, timbreTargetPartIds },
       effects: [{ type: "RenderOverlay" }],
     };
   }
