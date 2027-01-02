@@ -31,6 +31,8 @@ import type {
   SetRulePackRequest,
   SetRulePackResult,
   StagePosition,
+  StudioRenderRequest,
+  StudioRenderResult,
   TempoTrainerConfig,
   TransportState,
 } from "../../contracts";
@@ -150,6 +152,11 @@ export type BarReviewOverlayPort = {
   setReviews(items: readonly BarReviewItem[]): BarReviewMap;
   clear(): void;
   subscribe(listener: (reviews: BarReviewMap) => void): () => void;
+};
+
+/** Provider-neutral BYOK studio audio-to-audio render port (type alias preserves 15 export interfaces in ports.ts) */
+export type StudioRenderPort = {
+  renderAudio(req: StudioRenderRequest): Promise<StudioRenderResult>;
 };
 
 /** 11. Playback observer subscription slice (4 methods) */
