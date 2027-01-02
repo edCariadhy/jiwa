@@ -9,6 +9,7 @@ import type {
 import { resolvePlaybackConfig } from "../config";
 import type {
   AudioSessionPort,
+  AudioSpectrumTapPort,
   AuditionNoteCommand,
   AuditionVoicePort,
   ClockPort,
@@ -32,6 +33,7 @@ export function createPlaybackTestHarness(opts?: {
   vocalResult?: SampleDecodeResult;
   decodeDeferred?: boolean;
   unlockStatus?: "running" | "resuming" | "unavailable";
+  sampleSpectrum?: AudioSpectrumTapPort["sampleSpectrum"];
 }) {
   let virtualTimeSec = 10.0;
   let lookaheadCb: (() => void) | null = null;
@@ -106,7 +108,7 @@ export function createPlaybackTestHarness(opts?: {
     dispose: vi.fn(),
   };
 
-  const mixBus: PartMixBusPort & TimbreFormantBusPort = {
+  const mixBus: PartMixBusPort & TimbreFormantBusPort & Partial<AudioSpectrumTapPort> = {
     ensurePartBus: (partId, role) => {
       ensuredBuses.set(partId, role);
     },
@@ -119,6 +121,7 @@ export function createPlaybackTestHarness(opts?: {
     applyTimbreFormants: (partId, timbre, rampSec) => {
       appliedTimbreFormants.push({ partId, timbre, rampSec });
     },
+    ...(opts?.sampleSpectrum ? { sampleSpectrum: opts.sampleSpectrum } : {}),
     dispose: vi.fn(),
   };
 

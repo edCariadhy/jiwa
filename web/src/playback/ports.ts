@@ -251,3 +251,14 @@ export interface OfflineStudioAssetResolverPort {
   ): OfflineStudioZoneResolution | undefined;
   getImpulseResponsePcm(): OfflineStereoIrPcm | null;
 }
+
+export interface AudioSpectrumFrame {
+  readonly frequencyData: Uint8Array;
+  readonly timeDomainData: Uint8Array;
+  readonly sampleRate: number;
+  readonly fftSize: number;
+}
+
+export interface AudioSpectrumTapPort {
+  sampleSpectrum(freqOut?: Uint8Array, waveOut?: Uint8Array): AudioSpectrumFrame | null;
+}

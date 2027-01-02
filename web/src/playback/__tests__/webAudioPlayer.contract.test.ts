@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AudioBackendMode, PlayheadFrame } from "../../contracts/playback";
 import { SPOTLIGHT_NON_FOCUSED_GAIN } from "../core/mixAndStage";
+import type { AudioSpectrumFrame } from "../ports";
 import { buildAbideWithMeEightBarPlan, createPlaybackTestHarness } from "./harness";
 
 describe("WebAudioPlayer PlaybackPort Contract (v2.0)", () => {
@@ -168,5 +169,48 @@ describe("WebAudioPlayer PlaybackPort Contract (v2.0)", () => {
     expect(hCP.pianoZoneCalls.flat()).toEqual([60]);
     expect(hCP.vocalZoneCalls.flat()).toEqual([]);
     hCP.player.dispose();
+  });
+
+  it("6. AC5-F1..F4: delegates sampleAudioFrame safely across transport states and fences post-dispose reads", async () => {
+    const freqOut = new Uint8Array(new ArrayBuffer(128));
+    const waveOut = new Uint8Array(new ArrayBuffer(256));
+    const fixtureFrame: AudioSpectrumFrame = {
+      frequencyData: freqOut,
+      timeDomainData: waveOut,
+      sampleRate: 48000,
+      fftSize: 256,
+    };
+
+    // AC5-F1: missing mixBus.sampleSpectrum returns null without throwing
+    const hMissing = createPlaybackTestHarness();
+    expect(() => hMissing.player.sampleAudioFrame(freqOut, waveOut)).not.toThrow();
+    expect(hMissing.player.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+    hMissing.player.dispose();
+
+    // AC5-F2 & AC5-F3: forwards caller buffers and delegates while idle, paused, and stopped
+    const sampleSpy = vi.fn(() => fixtureFrame);
+    const hTap = createPlaybackTestHarness({ forceSynth: true, sampleSpectrum: sampleSpy });
+
+    expect(hTap.player.getTransportState()).toBe("stopped");
+    expect(hTap.player.sampleAudioFrame(freqOut, waveOut)).toBe(fixtureFrame);
+    expect(sampleSpy).toHaveBeenCalledTimes(1);
+    expect(sampleSpy).toHaveBeenLastCalledWith(freqOut, waveOut);
+
+    hTap.player.loadPlan(buildAbideWithMeEightBarPlan());
+    await hTap.player.play();
+    hTap.player.pause();
+    expect(hTap.player.getTransportState()).toBe("paused");
+    expect(hTap.player.sampleAudioFrame(freqOut, waveOut)).toBe(fixtureFrame);
+    expect(sampleSpy).toHaveBeenCalledTimes(2);
+
+    hTap.player.stop();
+    expect(hTap.player.getTransportState()).toBe("stopped");
+    expect(hTap.player.sampleAudioFrame(freqOut, waveOut)).toBe(fixtureFrame);
+    expect(sampleSpy).toHaveBeenCalledTimes(3);
+
+    // AC5-F4: post-dispose returns null without calling mixBus.sampleSpectrum
+    hTap.player.dispose();
+    expect(hTap.player.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+    expect(sampleSpy).toHaveBeenCalledTimes(3);
   });
 });

@@ -40,6 +40,7 @@ import { BarReviewOverlayView } from "./barReviewOverlayView";
 import { ChromeHeaderView } from "./chromeHeaderView";
 import { createDemoLoader, type DemoLoaderPort } from "./demoLoader";
 import { DomFocusAdapter, NativeControlKeyGuard } from "./domFocusAdapter";
+import type { HeroAudioSpectrumFrame } from "./heroAuditionController";
 import { ImportErrorBannerView } from "./importErrorBannerView";
 import { ImportWarningBannerView } from "./importWarningBannerView";
 import { isWarmableAgentBridge } from "./lazyAgentBridgeAdapter";
@@ -74,6 +75,30 @@ export interface EditorMetrics {
   lastRenderDurationMs: number;
   lastHotEditCompileMs: number;
   lastKeystrokeToPaintMs: number;
+}
+
+interface AudioFrameSamplerLike {
+  sampleAudioFrame(freqOut?: Uint8Array, waveOut?: Uint8Array): HeroAudioSpectrumFrame | null;
+}
+
+function hasAudioFrameSampler(value: unknown): value is AudioFrameSamplerLike {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "sampleAudioFrame" in value &&
+    typeof (value as { sampleAudioFrame?: unknown }).sampleAudioFrame === "function"
+  );
+}
+
+/**
+ * Structurally detects an optional audio spectrum sampler on PlaybackControlPort and wraps it
+ * in a `this`-bound closure so `web_editor` never imports `web_playback` or widens locked ports.
+ */
+export function resolvePlaybackAudioFrameSampler(
+  pbCtrl: PlaybackControlPort,
+): ((freqOut?: Uint8Array, waveOut?: Uint8Array) => HeroAudioSpectrumFrame | null) | undefined {
+  if (!hasAudioFrameSampler(pbCtrl)) return undefined;
+  return (freqOut, waveOut) => pbCtrl.sampleAudioFrame(freqOut, waveOut);
 }
 
 export interface EditorShellDeps {
@@ -391,6 +416,7 @@ export class EditorShell {
           this.planLoadedInPlayback = false;
           this.audition.resetSource();
         },
+        sampleAudioFrame: resolvePlaybackAudioFrameSampler(this.deps.pbCtrl),
       },
       ensureMcpReady: () => this.ensureEnginesReady(),
       loaders: this.deps.panelLoaders,

@@ -24,6 +24,8 @@ import {
 } from "./core/studioExpression";
 import type {
   AudioSessionPort,
+  AudioSpectrumFrame,
+  AudioSpectrumTapPort,
   AuditionVoicePort,
   ClockKind,
   ClockPort,
@@ -49,7 +51,10 @@ export interface WebAudioPlayerDeps {
   readonly performanceClock: ClockPort;
   readonly sampleLoader: SampleLoaderPort;
   readonly studioSampleLoader?: StudioSampleLoaderPort;
-  readonly mixBus: PartMixBusPort & Partial<TimbreFormantBusPort> & Partial<HallReverbBusPort>;
+  readonly mixBus: PartMixBusPort &
+    Partial<TimbreFormantBusPort> &
+    Partial<HallReverbBusPort> &
+    Partial<AudioSpectrumTapPort>;
   readonly studioVoice?: VoiceRendererPort;
   readonly hybridVoice: VoiceRendererPort;
   readonly synthVoice: VoiceRendererPort;
@@ -68,7 +73,10 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
   private readonly performanceClock: ClockPort;
   private readonly sampleLoader: SampleLoaderPort;
   private readonly studioSampleLoader?: StudioSampleLoaderPort;
-  private readonly mixBus: PartMixBusPort & Partial<TimbreFormantBusPort> & Partial<HallReverbBusPort>;
+  private readonly mixBus: PartMixBusPort &
+    Partial<TimbreFormantBusPort> &
+    Partial<HallReverbBusPort> &
+    Partial<AudioSpectrumTapPort>;
   private readonly studioVoice?: VoiceRendererPort;
   private readonly hybridVoice: VoiceRendererPort;
   private readonly synthVoice: VoiceRendererPort;
@@ -226,6 +234,11 @@ export class WebAudioPlayer implements PlaybackPort, PlaybackQualityPort {
 
   getTransportState(): TransportState {
     return this.session.transportState;
+  }
+
+  sampleAudioFrame(freqOut?: Uint8Array, waveOut?: Uint8Array): AudioSpectrumFrame | null {
+    if (this.session.internalTransportState === "disposed") return null;
+    return this.mixBus.sampleSpectrum?.(freqOut, waveOut) ?? null;
   }
 
   getQualityMode(): PlaybackQualityMode {
