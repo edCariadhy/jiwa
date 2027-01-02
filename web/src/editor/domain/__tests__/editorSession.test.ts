@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HistoryMeta, ScoreDTO } from "../../../contracts";
 import { Rational } from "../../../contracts";
 import { EditorSessionFactory } from "../editorSession";
+import { KeyIntentPolicy } from "../keyIntentPolicy";
 
 const CLEAN_HIST: HistoryMeta = {
   revision: 1,
@@ -1160,15 +1161,12 @@ describe("EditorSession Aggregate Root Reducer", () => {
       mixState: remDone.state.rehearsal.mixState,
     });
 
-    // NoteEntry AddDynamic with selection === null resolves cursor event first (non-silent)
+    // NoteEntry AddDynamic with selection === null resolves cursor event first (non-silent, atomic SetDynamic)
     const dynRes = session.applyAction({ type: "AddDynamic", level: "mf" });
     expect(dynRes.effects).toContainEqual({
       type: "DispatchCommand",
       origin: "edit",
-      command: {
-        type: "AddSpan",
-        span: { kind: "dynamic", staffId: "s_t", startEventId: "e_t1", level: "mf" },
-      },
+      command: { type: "SetDynamic", staffId: "s_t", startEventId: "e_t1", level: "mf" },
     });
 
     // Sole-part RemovePart guard blocks dispatch with polite announcement & errorBanner === null
@@ -1181,5 +1179,169 @@ describe("EditorSession Aggregate Root Reducer", () => {
     expect(blocked.effects).toEqual([
       { type: "AnnouncePolite", message: "Cannot remove the only remaining part." },
     ]);
+  });
+});
+
+describe("EditorSession expressive directions, SetDynamic & 12-trigger inline teardown (AC-1..AC-4)", () => {
+  function bootWithDirections() {
+    const base = makeScore();
+    const score: ScoreDTO = {
+      ...base,
+      spans: [
+        { spanId: "dir_1", kind: "direction", staffId: "s_s", startEventId: "e_s1", category: "expression", text: "dolce", placement: "above" },
+      ],
+      directorNotes: [
+        { noteId: "dn_1", measureId: "m1", text: "Start soft" },
+      ],
+    };
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [] });
+    return { session, score };
+  }
+
+  it("emits atomic SetDynamic (sfz -> mf alias -> null clear), multi-staff batch, and guards dyn_*/dir_*/dn_* IDs (AC1-01..05, AC1-B1..B2, AC2-03)", () => {
+    const { session, score } = bootWithDirections();
+
+    const sfz = session.applyAction({ type: "SetDynamic", level: "sfz" });
+    expect(sfz.effects).toContainEqual({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "SetDynamic", staffId: "s_s", startEventId: "e_s1", level: "sfz" },
+    });
+
+    const mfAlias = session.applyAction({ type: "AddDynamic", level: "mf" });
+    expect(mfAlias.effects).toContainEqual({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "SetDynamic", staffId: "s_s", startEventId: "e_s1", level: "mf" },
+    });
+
+    const cleared = session.applyAction({ type: "SetDynamic", level: null });
+    expect(cleared.effects).toContainEqual({
+      type: "DispatchCommand",
+      origin: "edit",
+      command: { type: "SetDynamic", staffId: "s_s", startEventId: "e_s1", level: null },
+    });
+
+    // Multi-staff vertical slice emits one atomic BatchCommand of SetDynamic
+    session.applyAction({ type: "SelectVerticalSlice" });
+    const sliceDyn = session.applyAction({ type: "SetDynamic", level: "ff" });
+    const batchEff = sliceDyn.effects.find((e) => e.type === "DispatchCommand");
+    expect(batchEff && batchEff.type === "DispatchCommand" && batchEff.command.type).toBe("BatchCommand");
+    if (batchEff && batchEff.type === "DispatchCommand" && batchEff.command.type === "BatchCommand") {
+      expect(batchEff.command.commands.every((c) => c.type === "SetDynamic")).toBe(true);
+      expect(batchEff.command.commands.length).toBeGreaterThanOrEqual(2);
+    }
+
+    // Non-event createdEventId prefixes never overwrite lastEnteredEventId
+    session.applyAction({ type: "DispatchSucceeded", origin: "edit", score, history: CLEAN_HIST, diagnostics: [], createdEventId: "e_s1" });
+    expect(session.snapshot().lastEnteredEventId).toBe("e_s1");
+    for (const nonEventId of ["dyn_1", "dir_7", "dn_2"]) {
+      session.applyAction({ type: "DispatchSucceeded", origin: "edit", score, history: CLEAN_HIST, diagnostics: [], createdEventId: nonEventId });
+      expect(session.snapshot().lastEnteredEventId, nonEventId).toBe("e_s1");
+    }
+
+    // Empty score never dispatches empty BatchCommand
+    const emptySession = EditorSessionFactory.createBooting();
+    const emptyScore: ScoreDTO = { ...score, parts: [] };
+    emptySession.applyAction({ type: "BootSucceeded", score: emptyScore, history: CLEAN_HIST, diagnostics: [] });
+    const emptyDyn = emptySession.applyAction({ type: "SetDynamic", level: "pp" });
+    expect(emptyDyn.effects.some((e) => e.type === "DispatchCommand")).toBe(false);
+    expect(emptyDyn.effects).toEqual([{ type: "AnnouncePolite", message: "No note selected for dynamic." }]);
+  });
+
+  it("isolates InlineTokenEditor keys, keeps openKey constant on PlayheadTick, and toggles notes under hash-lock (AC3-B1, AC3-B2)", () => {
+    const { session, score } = bootWithDirections();
+    const open = session.applyAction({ type: "OpenDirectionEditor" });
+    const openKey = open.state.directionEditor?.openKey;
+    expect(open.state.focusScope).toBe("InlineTokenEditor");
+    expect(openKey).toBe(1);
+
+    // KeyIntentPolicy blocks A-G, Space, and backslash while mapping Escape -> CancelFocusScope
+    const ctx = { posture: "arrange" as const, substate: "NoteEntry" as const, focusScope: "InlineTokenEditor" as const, readOnlyHashLock: false, shortcutModalOpen: false };
+    for (const key of ["a", "b", "c", "d", "e", "f", "g", "A", "G", " ", "\\"]) {
+      expect(KeyIntentPolicy.resolve({ key, code: key === " " ? "Space" : "", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }, ctx), key).toBeNull();
+    }
+    expect(KeyIntentPolicy.resolve({ key: "Escape", code: "Escape", shiftKey: false, ctrlKey: false, metaKey: false, altKey: false }, ctx)).toEqual({ type: "CancelFocusScope" });
+
+    // PlayheadTick while open keeps openKey constant & never re-emits FocusScopeElement
+    session.applyAction({ type: "PlayToggle" });
+    const frame = {
+      timeSec: 0.5,
+      effectiveRateBps: 10000,
+      activeMeasureId: "m1",
+      activeEventIdsByStaff: { s_s: "e_s1" },
+      progressInMeasure: 0.25,
+      activeEventId: "e_s1",
+      progressInEvent: 0.5,
+    };
+    const tick = session.applyAction({ type: "PlayheadTick", frame });
+    expect(tick.state.directionEditor?.openKey).toBe(openKey);
+    expect(tick.effects).toEqual([{ type: "UpdatePlayheadFastPath", frame }]);
+
+    // ToggleDirectorNotesInRehearse works under readOnlyHashLock with zero AST mutation
+    const locked = EditorSessionFactory.createBooting();
+    locked.applyAction({ type: "BootSucceeded", score, history: CLEAN_HIST, diagnostics: [], linkParams: { mode: "rehearse", focus: "all", rate: 1 } });
+    const toggled = locked.applyAction({ type: "ToggleDirectorNotesInRehearse" });
+    expect(toggled.state.directorNotesVisibleInRehearse).toBe(false);
+    expect(toggled.state.history.isDirty).toBe(false);
+    expect(toggled.effects).toEqual([{ type: "RenderOverlay" }, { type: "AnnouncePolite", message: "Director notes hidden." }]);
+  });
+
+  it("executes all 12 atomic inline-editor teardown triggers plus OpenFocusScope/OpenAgentBridge mutual exclusion (AC3)", () => {
+    const assertTornDown = (res: ReturnType<ReturnType<typeof EditorSessionFactory.createBooting>["applyAction"]>, label: string) => {
+      expect(res.state.directionEditor, label).toBeNull();
+      expect(res.state.directorNoteEditor, label).toBeNull();
+      expect(res.state.focusScope, label).toBe("Canvas");
+      expect(res.effects.some((e) => e.type === "FocusCanvas"), `${label} FocusCanvas`).toBe(true);
+    };
+
+    const triggers: readonly [string, (s: ReturnType<typeof bootWithDirections>["session"], sc: ScoreDTO) => ReturnType<typeof s.applyAction>][] = [
+      ["1. CancelFocusScope", (s) => s.applyAction({ type: "CancelFocusScope" })],
+      ["2. SaveDirectionEditor", (s) => s.applyAction({ type: "SaveDirectionEditor", category: "expression", text: "cantabile" })],
+      ["3a. DeleteDirectionEditor", (s) => s.applyAction({ type: "DeleteDirectionEditor" })],
+      ["3b. CloseDirectionEditor", (s) => s.applyAction({ type: "CloseDirectionEditor" })],
+      ["4. Undo", (s) => s.applyAction({ type: "Undo" })],
+      ["5. Redo", (s) => s.applyAction({ type: "Redo" })],
+      ["6. TogglePosture", (s) => s.applyAction({ type: "TogglePosture" })],
+      ["7. SetPosture", (s) => s.applyAction({ type: "SetPosture", posture: "rehearse" })],
+      ["9. BootSucceeded", (s, sc) => s.applyAction({ type: "BootSucceeded", score: sc, history: CLEAN_HIST, diagnostics: [] })],
+      ["10a. DispatchSucceeded(load)", (s, sc) => s.applyAction({ type: "DispatchSucceeded", origin: "load", score: sc, history: CLEAN_HIST, diagnostics: [] })],
+      ["10b. DispatchSucceeded(preset)", (s, sc) => s.applyAction({ type: "DispatchSucceeded", origin: "preset", score: sc, history: CLEAN_HIST, diagnostics: [] })],
+      ["11. ReturnToStudioHome", (s) => s.applyAction({ type: "ReturnToStudioHome" })],
+      ["12. Orphaned span after edit", (s, sc) => s.applyAction({ type: "DispatchSucceeded", origin: "edit", score: { ...sc, spans: [] }, history: CLEAN_HIST, diagnostics: [] })],
+    ];
+
+    for (const [label, fire] of triggers) {
+      const { session, score } = bootWithDirections();
+      session.applyAction({ type: "ToggleDirectorNotesInRehearse", visible: false });
+      session.applyAction({ type: "OpenDirectionEditorById", spanId: "dir_1" });
+      expect(session.snapshot().directionEditor).not.toBeNull();
+      const res = fire(session, score);
+      assertTornDown(res, label);
+      if (label.startsWith("9.") || label.startsWith("10") || label.startsWith("11.")) {
+        expect(res.state.directorNotesVisibleInRehearse, `${label} resets visibility`).toBe(true);
+      }
+    }
+
+    // 8. ForkToArrange (from rehearse hash-lock with pre-set editor snapshot)
+    const { session: forkSession, score: forkScore } = bootWithDirections();
+    forkSession.applyAction({ type: "BootSucceeded", score: forkScore, history: CLEAN_HIST, diagnostics: [], linkParams: { mode: "rehearse", focus: "all", rate: 1 } });
+    const forkRes = forkSession.applyAction({ type: "ForkToArrange" });
+    assertTornDown(forkRes, "8. ForkToArrange");
+
+    // Mutual exclusion with OpenFocusScope & OpenAgentBridge
+    const { session: excl } = bootWithDirections();
+    excl.applyAction({ type: "OpenDirectorNoteEditor", measureId: "m1" });
+    expect(excl.snapshot().directorNoteEditor).not.toBeNull();
+    const cmdPal = excl.applyAction({ type: "OpenFocusScope", scope: "CommandPalette" });
+    expect(cmdPal.state.directorNoteEditor).toBeNull();
+    expect(cmdPal.state.focusScope).toBe("CommandPalette");
+
+    excl.applyAction({ type: "CancelFocusScope" });
+    excl.applyAction({ type: "OpenDirectionEditor" });
+    const agent = excl.applyAction({ type: "OpenAgentBridge" });
+    expect(agent.state.directionEditor).toBeNull();
+    expect(agent.state.agentModalOpen).toBe(true);
   });
 });

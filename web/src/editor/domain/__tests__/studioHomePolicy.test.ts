@@ -166,4 +166,30 @@ describe("StudioHomePolicy & CanReturnToStudioHomeSpec (SH-01, AC-6)", () => {
     expect(snap.substate).toBe("EmptyPresetPicker");
     expect(snap.errorBanner).toBe("Invalid rehearsal link");
   });
+
+  it("tears down open inline direction/note editors, resets directorNotesVisibleInRehearse, and appends FocusCanvas on return", () => {
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: makeScore(), history: DIRTY_HIST, diagnostics: [] });
+    session.applyAction({ type: "ToggleDirectorNotesInRehearse", visible: false });
+    session.applyAction({ type: "OpenDirectionEditor" });
+    const openSnap = session.snapshot();
+    expect(openSnap.directionEditor).not.toBeNull();
+    expect(openSnap.directorNotesVisibleInRehearse).toBe(false);
+
+    const plan = StudioHomeResetPlan.forSnapshot(openSnap);
+    expect(plan.requiresFocusCanvas()).toBe(true);
+
+    const res = StudioHomePolicy.buildReturnReset(openSnap);
+    expect(res.state.directionEditor).toBeNull();
+    expect(res.state.directorNoteEditor).toBeNull();
+    expect(res.state.directorNotesVisibleInRehearse).toBe(true);
+    expect(res.state.focusScope).toBe("Canvas");
+    expect(res.effects.map((e) => e.type)).toEqual([
+      "StopPlayback",
+      "SyncUnloadGuard",
+      "SyncSpotlightCssAttr",
+      "SyncMixState",
+      "FocusCanvas",
+    ]);
+  });
 });

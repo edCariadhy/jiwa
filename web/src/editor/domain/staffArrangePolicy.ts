@@ -347,10 +347,14 @@ export class StaffArrangePolicy {
       return { cursor: nextCursor, selection: survivingSel, lastEnteredEventId: safeLast };
     }
 
+    const verifiedCreatedEventId =
+      createdEventId && CursorPosition.findEventById(nextScore, createdEventId)
+        ? createdEventId
+        : undefined;
     return {
       cursor: nextCursor,
       selection: prevSelection,
-      lastEnteredEventId: createdEventId ?? prevLastEnteredEventId,
+      lastEnteredEventId: verifiedCreatedEventId ?? prevLastEnteredEventId,
     };
   }
 
@@ -361,26 +365,35 @@ export class StaffArrangePolicy {
   ): LocatedEvent | null {
     const atCursor = cursor.resolveEventAt(score);
     if (atCursor) return atCursor;
-    if (!lastEnteredEventId) return null;
-    return CursorPosition.findEventById(score, lastEnteredEventId);
+    const lastLoc = lastEnteredEventId ? CursorPosition.findEventById(score, lastEnteredEventId) : null;
+    if (lastLoc && (cursor.staffId === null || lastLoc.staffId === cursor.staffId)) {
+      return lastLoc;
+    }
+    const prev = CursorPosition.previousEventBeforeSlot(
+      score,
+      cursor.staffId,
+      cursor.voiceSlot,
+      cursor.measureId,
+      cursor.offset,
+    );
+    if (prev) return prev;
+    const firstOnStaff = cursor.staffId ? CursorPosition.flattenEvents(score, cursor.staffId)[0] : undefined;
+    return firstOnStaff ?? CursorPosition.flattenEvents(score)[0] ?? lastLoc ?? null;
   }
 
   public static buildFallbackDynamicCommand(
     score: ScoreDTO,
     cursor: CursorPosition,
     lastEnteredEventId: string | null,
-    level: DynamicLevel,
+    level: DynamicLevel | null,
   ): Command | null {
     const loc = StaffArrangePolicy.resolveDynamicFallbackEvent(score, cursor, lastEnteredEventId);
     if (!loc) return null;
     return {
-      type: "AddSpan",
-      span: {
-        kind: "dynamic",
-        staffId: loc.staffId,
-        startEventId: loc.event.eventId,
-        level,
-      },
+      type: "SetDynamic",
+      staffId: loc.staffId,
+      startEventId: loc.event.eventId,
+      level,
     };
   }
 }

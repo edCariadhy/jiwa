@@ -6,6 +6,7 @@ import { BarReviewPolicy } from "./barReviewPolicy";
 import { ChordStackSession } from "./chordStack";
 import { ChordVoicePolicy } from "./chordVoicePolicy";
 import { CursorPosition, getTimeSignatureAt } from "./cursor";
+import { DirectionNotesPolicy } from "./directionNotesPolicy";
 import { DurationSelection } from "./durationSelection";
 import type { EditorEffect } from "./effects";
 import { EnsemblePartPolicy } from "./ensemblePartPolicy";
@@ -61,6 +62,7 @@ export class EditorSessionFactory {
       timbrePanelOpen: false, timbreTargetPartId: null, storedCustomTimbres: [], hydratedCustomTimbreIds: [],
       ...RulePackPolicy.initialSnapshotFields(),
       ...AgentBridgePolicy.initialSnapshotFields(),
+      ...DirectionNotesPolicy.initialSnapshotFields(),
     }, config.overflowFlashMs ?? 600);
   }
 }
@@ -103,10 +105,10 @@ export class EditorSession {
       case "ImportMusicXmlRequested": return this.commit(next, [{ type: "PickAndImportMusicXml" }]);
       case "SaveJsonRequested": return this.commit(next, [{ type: "SaveJson" }]);
       case "ExportMusicXmlRequested": return this.commit(next, [{ type: "ExportMusicXml" }]);
-      case "OpenFocusScope": { const m = action.stripMode ?? next.dslStripMode; return this.commit({ ...next, focusScope: action.scope, dslStripMode: m, dslError: null }, [{ type: "FocusScopeElement", scope: action.scope, stripMode: m }]); }
+      case "OpenFocusScope": { const m = action.stripMode ?? next.dslStripMode; return this.commit({ ...next, ...DirectionNotesPolicy.clearedEditors(), focusScope: action.scope, dslStripMode: m, dslError: null }, [{ type: "FocusScopeElement", scope: action.scope, stripMode: m }]); }
       case "CancelFocusScope": {
         const closingModal = next.focusScope === "AgentModal";
-        return this.commit({ ...next, focusScope: "Canvas", dslError: null, ...(closingModal ? { agentModalOpen: false, agentBusy: false } : {}) }, [{ type: "FocusCanvas" }]);
+        return this.commit({ ...next, ...DirectionNotesPolicy.clearedEditors(), focusScope: "Canvas", dslError: null, ...(closingModal ? { agentModalOpen: false, agentBusy: false } : {}) }, [{ type: "FocusCanvas" }]);
       }
       case "ToggleShortcutModal": { const open = !next.shortcutModalOpen; return this.commit({ ...next, shortcutModalOpen: open }, open ? [] : [{ type: "FocusCanvas" }]); }
       case "DismissError": return this.commit({ ...next, errorBanner: null, overflowActive: false }, effects);
@@ -114,7 +116,7 @@ export class EditorSession {
       case "TogglePosture": return this.handleTogglePosture(next, effects);
       case "SetPosture": return action.posture === next.posture ? this.commit(next, effects) : this.handleTogglePosture(next, effects);
       case "SaveSucceeded": return this.commit({ ...next, history: action.history }, [{ type: "SyncUnloadGuard", isDirty: action.history.isDirty }]);
-      case "ForkToArrange": return this.commit({ ...next, posture: "arrange", substate: "Navigate", activePopover: "none", rehearsal: next.rehearsal.withUnlockedHash() }, [{ type: "ClearLocationHash" }, { type: "SyncSpotlightCssAttr", staffN: null }, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
+      case "ForkToArrange": return this.commit({ ...next, ...DirectionNotesPolicy.clearedEditors(), focusScope: "Canvas", posture: "arrange", substate: "Navigate", activePopover: "none", rehearsal: next.rehearsal.withUnlockedHash() }, [{ type: "ClearLocationHash" }, { type: "SyncSpotlightCssAttr", staffN: null }, { type: "RenderOverlay" }, { type: "FocusCanvas" }]);
       case "PointerHoverEvent": return next.hoveredEventId === action.eventId ? this.commit(next, effects) : this.commit({ ...next, hoveredEventId: action.eventId }, [{ type: "RenderOverlay" }]);
       case "SetLayoutMode": return this.commit({ ...next, layoutMode: action.layoutMode }, next.score ? [{ type: "CoalescedRenderScore", layoutMode: action.layoutMode }] : []);
       case "FocusPart": { const res = StaffArrangePolicy.applyFocusPart(action.partId, next); return this.commit(res.state, res.effects); }
@@ -139,7 +141,14 @@ export class EditorSession {
       case "OpenAgentBridge": case "CloseAgentBridge": case "UpdateAgentInstruction": case "UpdateAgentReplyDraft":
       case "CopyAgentPromptRequested": case "SubmitAgentReply": case "RequestByokCompose": case "ByokComposeSucceeded":
       case "ByokComposeFailed": case "AgentValidationSucceeded": case "AgentValidationFailed": {
-        const res = AgentBridgePolicy.applyAction(action, next); return this.commit(res.state, res.effects);
+        const res = AgentBridgePolicy.applyAction(action, next);
+        return this.commit(action.type === "OpenAgentBridge" && res.state.agentModalOpen ? { ...res.state, ...DirectionNotesPolicy.clearedEditors() } : res.state, res.effects);
+      }
+      case "SetDynamic": case "AddDynamic": case "QuickTechniqueDirection":
+      case "OpenDirectionEditor": case "OpenDirectionEditorById": case "SaveDirectionEditor": case "DeleteDirectionEditor": case "CloseDirectionEditor":
+      case "OpenDirectorNoteEditor": case "SaveDirectorNoteEditor": case "DeleteDirectorNoteEditor": case "CloseDirectorNoteEditor":
+      case "ToggleDirectorNotesInRehearse": {
+        const res = DirectionNotesPolicy.applyAction(action, next); return this.commit(res.state, res.effects);
       }
       case "ToggleGhostAudition": case "AcceptGhostDiff": case "CancelGhostDiff": {
         const res = GhostDiffPolicy.applyAction(action, next); return this.commit(res.state, res.effects);
@@ -158,7 +167,8 @@ export class EditorSession {
       : RehearsalState.createDefault(action.score, false);
     const posture: EditorPosture = isHash ? "rehearse" : "arrange";
     next = {
-      ...next, posture, substate: isHash ? "Navigate" : "NoteEntry",
+      ...next, ...DirectionNotesPolicy.clearedEditors(), focusScope: "Canvas", directorNotesVisibleInRehearse: true,
+      posture, substate: isHash ? "Navigate" : "NoteEntry",
       score: action.score, history: action.history, diagnostics: action.diagnostics,
       cursor: CursorPosition.startOfScore(action.score), selection: null, rehearsal,
       loopRepCount: 1, activePopover: "none", lastShareLink: null, activePlayheadFrame: null, pausedSec: 0, errorBanner: null, warnings: [],
@@ -177,6 +187,7 @@ export class EditorSession {
       return this.commit(next, [{ type: "AnnouncePolite", message: "Read-only rehearsal link — click Edit copy to edit." }]);
     }
     const toRehearse = next.posture === "arrange";
+    next = DirectionNotesPolicy.closeInlineEditorsIfOpen(next, effects);
     next = { ...next, posture: toRehearse ? "rehearse" : "arrange", substate: toRehearse ? "Navigate" : next.substate === "ChordStack" ? "NoteEntry" : next.substate, chordStack: null, chordInputMode: false, activePopover: "none" };
     if (toRehearse) { const airgap = AgentBridgePolicy.applyRehearseAirgap(next); next = airgap.state; effects.push(...airgap.effects); }
     effects.push({ type: "SyncMixState", mixState: next.rehearsal.mixState }, { type: "RenderOverlay" }, { type: "AnnouncePolite", message: toRehearse ? "Rehearse posture" : "Arrange posture" });
@@ -267,21 +278,15 @@ export class EditorSession {
         next = this.stopIfPaused(next, effects);
         return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: { type: "ApplyVoicingTransform", kind: action.kind, measureId: info.measureId, offset: info.offset, pedalLock: next.pedalLock } }]);
       }
-      case "TransposeSelection": case "DeleteSelection": case "AddDynamic": {
+      case "TransposeSelection": case "DeleteSelection": {
         const sel = next.selection;
         if (!score) return this.commit(next, effects);
         if (sel) {
           next = this.stopIfPaused(next, effects);
           const cmd = action.type === "TransposeSelection"
             ? sel.buildTransposeBatch(score, { diatonicSteps: action.diatonicSteps, octaves: action.octaves })
-            : action.type === "DeleteSelection" ? sel.buildDeleteBatch(score) : sel.buildDynamicBatch(score, action.level);
+            : sel.buildDeleteBatch(score);
           return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: cmd }]);
-        }
-        if (action.type === "AddDynamic") {
-          const dynCmd = StaffArrangePolicy.buildFallbackDynamicCommand(score, next.cursor, next.lastEnteredEventId, action.level);
-          if (!dynCmd) return this.commit(next, effects);
-          next = this.stopIfPaused(next, effects);
-          return this.commit(next, [...effects, { type: "DispatchCommand", origin: "edit", command: dynCmd }]);
         }
         const fallbackLoc = (next.lastEnteredEventId ? CursorPosition.findEventById(score, next.lastEnteredEventId) : null)
           ?? CursorPosition.previousEventBeforeSlot(score, next.cursor.staffId, next.cursor.voiceSlot, next.cursor.measureId, next.cursor.offset);
@@ -344,7 +349,7 @@ export class EditorSession {
         return this.commit(next, [...effects, { type: "DispatchDslStrip", request: { input: action.input, mode: action.mode, staffId, measureId, voiceId, offset }, advanceBar: Boolean(action.advanceBar) }]);
       }
       case "Undo": case "Redo": {
-        next = this.stopIfPaused(next, effects);
+        next = DirectionNotesPolicy.closeInlineEditorsIfOpen(this.stopIfPaused(next, effects), effects);
         if (next.ghostDiff !== null) { next = { ...next, ghostDiff: null }; effects.push({ type: "TeardownGhostDiffAudio" }); }
         const rb = next.ghostFullScoreRollback ? FullScoreRollbackVO.from(next.ghostFullScoreRollback) : null;
         if (action.type === "Undo" && rb?.canUndo()) return this.commit({ ...next, ghostFullScoreRollback: rb.markUndone() }, [...effects, { type: "CommitGhostFullScore", scoreJson: rb.toState().beforeJson }]);
@@ -472,6 +477,7 @@ export class EditorSession {
       timbreTargetPartId: tSync.timbreTargetPartId, storedCustomTimbres: tSync.storedCustomTimbres, hydratedCustomTimbreIds: tSync.hydratedCustomTimbreIds,
       warnings: action.origin === "load" || action.origin === "preset" ? (action.warnings ?? []) : next.warnings,
     };
+    next = DirectionNotesPolicy.reconcileAfterDispatch(action.origin, next, action.score, effects);
     if (this.hotEditSpec.isSatisfiedBy({ posture: next.posture, transport: next.transport }) || (action.origin === "timbre" && next.transport === "Playing")) effects.push({ type: "CompileAndHotSwapPlan" });
     if (action.origin !== "timbre") effects.push({ type: "CoalescedRenderScore", layoutMode: next.layoutMode });
     effects.push(...rSync.effects, ...tSync.effects, { type: "SyncUnloadGuard", isDirty: action.history.isDirty });
