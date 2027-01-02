@@ -54,3 +54,10 @@ Implemented the 4-engine playback switcher (`Fast Offline`, `Studio Samples`, `C
 - **Two implementation adjustments discovered during verification:**
   1. Replaced template-literal button `testId` construction with explicit literal `testId` fields in `ENGINE_OPTIONS` so the frozen oracle's static source check recognizes all four mode button IDs cleanly.
   2. In `SEUI-06.5`, navigated via `about:blank` before `/#s=...` so Chromium performs a full cold boot of the rehearsal hash link instead of a same-origin hash-only jump; in `SEUI-06.3`, attached mocked soundbank routes so clearing an active local SoundFont cleanly handles the player's fallback check for a hosted SoundFont manifest while preserving strict `guard.assertZeroErrors()`.
+
+## CI Self-Heal Attempt 1/3 (PR #139 `d847c5a`)
+
+- **Observed failure:** GitHub Actions run [`53263154489`](https://github.com/edCariadhy/jiwa/actions/runs/53263154489/job/164946537404) passed `633/634` Vitest tests and failed only the untouched performance gate at `web/src/core-client/__tests__/gate2Parity.test.ts:321` (`p95=15.199ms` vs `< 15ms` budget, `+0.199ms` shared-runner contention while all 72 files ran concurrently).
+- **Root cause & blast radius:** PR #139 contains **zero** changes under `pkg/**`, `web/src/core-client/**`, or `web/public/jiwa-core.wasm` (verified via `git diff --name-only cb787a2..d847c5a`). `gate2Parity.test.ts` was left untouched (no weakened oracle).
+- **Local verification:** `npm --prefix web run test -- src/core-client/__tests__/gate2Parity.test.ts` passed `6/6` with `cold boot=26.83ms`, `p95=2.461ms` (budget `< 15ms`), and `heapDelta=2.20 MB`.
+- **Action:** Triggering a fresh PR CI run via `bizwf handoff` without modifying `gate2Parity.test.ts` or any out-of-scope core/WASM path.
