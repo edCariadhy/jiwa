@@ -34,8 +34,11 @@ export function createPlaybackTestHarness(opts?: {
   decodeDeferred?: boolean;
   unlockStatus?: "running" | "resuming" | "unavailable";
   sampleSpectrum?: AudioSpectrumTapPort["sampleSpectrum"];
+  initialAudioTimeSec?: number;
+  initialPerformanceTimeSec?: number;
 }) {
-  let virtualTimeSec = 10.0;
+  let audioTimeSec = opts?.initialAudioTimeSec ?? 10.0;
+  let performanceTimeSec = opts?.initialPerformanceTimeSec ?? 10.0;
   let lookaheadCb: (() => void) | null = null;
   let playheadCb: (() => void) | null = null;
   let unlockCalls = 0;
@@ -67,20 +70,20 @@ export function createPlaybackTestHarness(opts?: {
       return opts?.unlockStatus ?? "running";
     },
     probeClockAdvance: async () => opts?.clockAdvances ?? true,
-    getCurrentTimeSec: () => virtualTimeSec,
+    getCurrentTimeSec: () => audioTimeSec,
     close: async () => {
       closeCalls++;
     },
   };
 
   const audioContextClock: ClockPort = {
-    nowSec: () => virtualTimeSec,
+    nowSec: () => audioTimeSec,
     isRunning: () => true,
     kind: () => "audio-context",
   };
 
   const performanceClock: ClockPort = {
-    nowSec: () => virtualTimeSec,
+    nowSec: () => performanceTimeSec,
     isRunning: () => true,
     kind: () => "performance",
   };
@@ -195,14 +198,26 @@ export function createPlaybackTestHarness(opts?: {
   return {
     player,
     advanceTime: (deltaSec: number) => {
-      virtualTimeSec += deltaSec;
+      audioTimeSec += deltaSec;
+      performanceTimeSec += deltaSec;
       for (const [id, endSec] of activeVoices.entries()) {
-        if (virtualTimeSec >= endSec) {
+        if (audioTimeSec >= endSec) {
           activeVoices.delete(id);
         }
       }
     },
-    nowSec: () => virtualTimeSec,
+    advanceAudioTime: (deltaSec: number) => {
+      audioTimeSec += deltaSec;
+      for (const [id, endSec] of activeVoices.entries()) {
+        if (audioTimeSec >= endSec) {
+          activeVoices.delete(id);
+        }
+      }
+    },
+    advancePerformanceTime: (deltaSec: number) => {
+      performanceTimeSec += deltaSec;
+    },
+    nowSec: () => audioTimeSec,
     tickLookahead: () => lookaheadCb?.(),
     tickPlayhead: () => playheadCb?.(),
     hasActiveTimers: () => lookaheadCb !== null || playheadCb !== null,
