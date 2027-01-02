@@ -78,6 +78,7 @@ Implemented Wave 1 (`OFRP-01` through `OFRP-06`) within the exact declared write
   - `cd web && npx playwright test e2e/byok-studio-render-and-desktop-rail.spec.ts --reporter=list`: `3 passed (6.6s)` (BYOK Studio Render + live resize/Rehearse/sticky `#s=` airgap + mobile `390x844` overflow/airgap)
   - `bizwf ontology check --repo . --json`: `status: "ok"` (`252` files, `0` diagnostics)
   - `RATCHETS_OK` & `GATE_OK` (zero diff on forbidden/protected paths)
+- **PR #155 Scope Cleanup:** Removed the two accidentally swept Wave 2 files (`web/e2e/byok-studio-render-and-desktop-rail.spec.ts` and `docs/epics/desktop-sustainability-rail-funding-and-e2e/domains/dual-viewport-byok-and-rail-e2e/06-software.md`) via a normal follow-up revert commit so PR #155 strictly contains `web/src/main.ts` and `docs/epics/desktop-sustainability-rail-funding-and-e2e/domains/oss-funding-and-rail-policy-ui/06-software.md` (with `0701271` preserved in git history for Wave 2).
 
 ## Non-Blocking Note
 
