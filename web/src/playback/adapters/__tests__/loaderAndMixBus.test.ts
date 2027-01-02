@@ -22,8 +22,20 @@ function createFakeParam(initial = 1) {
 function createFakeAudioEnv(decodedChannelData?: Float32Array) {
   const biquads: Array<{ type: BiquadFilterType; frequency: ReturnType<typeof createFakeParam>; Q: ReturnType<typeof createFakeParam> }> = [];
   const panners: Array<{ pan: ReturnType<typeof createFakeParam> }> = [];
-  const compressors: Array<{ threshold: ReturnType<typeof createFakeParam>; ratio: ReturnType<typeof createFakeParam> }> = [];
-  const gains: Array<{ gain: ReturnType<typeof createFakeParam> }> = [];
+  const compressors: Array<{
+    threshold: ReturnType<typeof createFakeParam>;
+    knee: ReturnType<typeof createFakeParam>;
+    ratio: ReturnType<typeof createFakeParam>;
+    attack: ReturnType<typeof createFakeParam>;
+    release: ReturnType<typeof createFakeParam>;
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
+  const gains: Array<{
+    gain: ReturnType<typeof createFakeParam>;
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
 
   const sampleRate = 44100;
   const rawSamples = decodedChannelData ?? new Float32Array(sampleRate);
@@ -74,6 +86,12 @@ function createFakeAudioEnv(decodedChannelData?: Float32Array) {
       panners.push(p);
       return p as unknown as StereoPannerNode;
     }),
+    createConvolver: vi.fn(() => ({
+      buffer: null as AudioBuffer | null,
+      normalize: true,
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    })),
     createDynamicsCompressor: vi.fn(() => {
       const c = {
         threshold: createFakeParam(-24),
@@ -251,5 +269,83 @@ describe("WebAudioPartMixBusAdapter", () => {
     expect(bus.getPartTelemetry("p_live")!.pianoSendGain).toBe(1.0);
 
     bus.dispose();
+  });
+
+  it("AC-4: wires headroomTrim (0.42) -> safety peak limiter (-2 dB, 4, 12:1, 0.003, 0.08) -> destination with reverb summed pre-trim", () => {
+    const env = createFakeAudioEnv();
+    const bus = new WebAudioPartMixBusAdapter(env.session, { initialReverbWetGain: 0.3 });
+
+    const master1 = bus.getMasterNode();
+    const master2 = bus.getMasterNode();
+    expect(master1).not.toBeNull();
+    expect(master2).toBe(master1);
+    expect(env.compressors).toHaveLength(1);
+
+    const headroomTrim = env.gains[0]!;
+    const limiter = env.compressors[0]!;
+    expect(master1).toBe(headroomTrim);
+    expect(headroomTrim.gain.setValueAtTime).toHaveBeenCalledWith(0.42, 2.0);
+    expect(headroomTrim.gain.value).toBeCloseTo(0.42, 4);
+    expect(headroomTrim.connect).toHaveBeenCalledWith(limiter);
+    expect(headroomTrim.connect).not.toHaveBeenCalledWith(env.ctx.destination);
+    expect(limiter.connect).toHaveBeenCalledWith(env.ctx.destination);
+
+    expect(limiter.threshold.value).toBeCloseTo(-2, 4);
+    expect(limiter.knee.value).toBeCloseTo(4, 4);
+    expect(limiter.ratio.value).toBeCloseTo(12, 4);
+    expect(limiter.attack.value).toBeCloseTo(0.003, 5);
+    expect(limiter.release.value).toBeCloseTo(0.08, 4);
+
+    // Dry part bus and wet reverb return both connect into headroomTrim (pre-limiter)
+    bus.ensurePartBus("p_s", "soprano");
+    const reverbReturn = env.gains.find(
+      (g) => g !== headroomTrim && g.connect.mock.calls.some((call) => call[0] === headroomTrim)
+    );
+    expect(reverbReturn).toBeDefined();
+    expect(env.compressors).toHaveLength(1);
+
+    bus.dispose();
+  });
+
+  it("AC-5: falls back cleanly without createDynamicsCompressor and disposes masterOut + masterLimiter idempotently", () => {
+    const env = createFakeAudioEnv();
+    const bus = new WebAudioPartMixBusAdapter(env.session);
+    bus.getMasterNode();
+    const headroomTrim = env.gains[0]!;
+    const limiter = env.compressors[0]!;
+
+    // First dispose disconnects both nodes; throwing on masterOut must not skip limiter
+    headroomTrim.disconnect.mockImplementationOnce(() => {
+      throw new Error("disconnect boom");
+    });
+    expect(() => bus.dispose()).not.toThrow();
+    expect(headroomTrim.disconnect).toHaveBeenCalledTimes(1);
+    expect(limiter.disconnect).toHaveBeenCalledTimes(1);
+
+    // Second dispose is a safe no-op
+    expect(() => bus.dispose()).not.toThrow();
+    expect(headroomTrim.disconnect).toHaveBeenCalledTimes(1);
+    expect(limiter.disconnect).toHaveBeenCalledTimes(1);
+
+    // Headless context lacking createDynamicsCompressor
+    const fallbackGain = { gain: createFakeParam(1), connect: vi.fn(), disconnect: vi.fn() };
+    const fallbackCtx = {
+      state: "running" as AudioContextState,
+      currentTime: 1.0,
+      destination: {} as AudioDestinationNode,
+      resume: vi.fn(() => Promise.resolve()),
+      close: vi.fn(() => Promise.resolve()),
+      createGain: vi.fn(() => fallbackGain as unknown as GainNode),
+    } as unknown as AudioContext;
+    const fallbackSession = new WebAudioSessionAdapter(() => fallbackCtx);
+    fallbackSession.unlockSync();
+    const fallbackBus = new WebAudioPartMixBusAdapter(fallbackSession);
+
+    const master = fallbackBus.getMasterNode();
+    expect(master).toBe(fallbackGain);
+    expect(fallbackGain.gain.setValueAtTime).toHaveBeenCalledWith(0.42, 1.0);
+    expect(fallbackGain.connect).toHaveBeenCalledWith(fallbackCtx.destination);
+    expect(() => fallbackBus.dispose()).not.toThrow();
+    expect(fallbackGain.disconnect).toHaveBeenCalledTimes(1);
   });
 });

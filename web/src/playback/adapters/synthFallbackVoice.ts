@@ -1,8 +1,13 @@
 import type { InstrumentKind } from "../../contracts/playback";
+import { velocityToBrightnessScale, velocityToMusicalGain } from "../core/studioExpression";
 import { TimbreProfileVO } from "../core/timbrePresets";
 import type { ScheduledNoteCommand, VoiceRendererPort } from "../ports";
 import type { WebAudioPartMixBusAdapter } from "./partMixBus";
 import type { WebAudioSessionAdapter } from "./webAudioSession";
+
+function clampLiveCutoffHz(baseCutoffHz: number, velocity: number): number {
+  return Math.max(200, Math.min(18000, baseCutoffHz * velocityToBrightnessScale(velocity)));
+}
 
 interface SynthTimbreSpec {
   readonly osc1: OscillatorType;
@@ -135,9 +140,14 @@ export class SynthFallbackVoiceAdapter implements VoiceRendererPort {
     const osc2Gain = ctx.createGain();
     osc2Gain.gain.setValueAtTime(osc2GainValue, start);
 
+    const startCutoff = clampLiveCutoffHz(cutoffHz, cmd.velocity);
+    const endCutoff = clampLiveCutoffHz(cutoffHz, cmd.endVelocity);
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
-    filter.frequency.setValueAtTime(cutoffHz, start);
+    filter.frequency.setValueAtTime(startCutoff, start);
+    if (Math.abs(endCutoff - startCutoff) > 1 && noteEnd > start) {
+      filter.frequency.linearRampToValueAtTime(endCutoff, noteEnd);
+    }
     filter.Q.setValueAtTime(filterQ, start);
 
     let lfo: OscillatorNode | undefined;
@@ -155,8 +165,8 @@ export class SynthFallbackVoiceAdapter implements VoiceRendererPort {
 
     // Envelope GainNode MUST be allocated last (voices.test.ts createdGains.at(-1) invariant).
     const env = ctx.createGain();
-    const startPeak = Math.max(0.001, Math.min(1, (cmd.velocity / 127) * 0.85));
-    const endPeak = Math.max(0.001, Math.min(1, (cmd.endVelocity / 127) * 0.85));
+    const startPeak = velocityToMusicalGain(cmd.velocity, 0.85);
+    const endPeak = velocityToMusicalGain(cmd.endVelocity, 0.85);
     const sustainGain = Math.max(0.0001, endPeak * sustainRatio);
     const attackEnd = start + attackSec;
     const releaseEnd = noteEnd + releaseSec;

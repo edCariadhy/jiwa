@@ -79,6 +79,7 @@ export class WebAudioPartMixBusAdapter
   private readonly telemetry = new Map<string, PartBusTelemetry>();
   private readonly partReverbSends = new Map<string, number>();
   private masterOut: AudioNode | null = null;
+  private masterLimiter: DynamicsCompressorNode | null = null;
   private masterCtx: AudioContext | null = null;
   private convolver: ConvolverNode | null = null;
   private reverbReturnGain: GainNode | null = null;
@@ -476,6 +477,12 @@ export class WebAudioPartMixBusAdapter
       // Ignore
     }
     this.masterOut = null;
+    try {
+      this.masterLimiter?.disconnect();
+    } catch {
+      // Ignore
+    }
+    this.masterLimiter = null;
     this.masterCtx = null;
   }
 
@@ -550,24 +557,24 @@ export class WebAudioPartMixBusAdapter
     if (this.masterOut && this.masterCtx === ctx) {
       return this.masterOut;
     }
-    let node: AudioNode;
+    const headroomTrim = ctx.createGain();
+    headroomTrim.gain.setValueAtTime(0.42, ctx.currentTime);
     if (typeof ctx.createDynamicsCompressor === "function") {
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.setValueAtTime(-12, ctx.currentTime);
-      comp.knee.setValueAtTime(12, ctx.currentTime);
-      comp.ratio.setValueAtTime(4, ctx.currentTime);
-      comp.attack.setValueAtTime(0.005, ctx.currentTime);
-      comp.release.setValueAtTime(0.12, ctx.currentTime);
-      comp.connect(ctx.destination);
-      node = comp;
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.setValueAtTime(-2, ctx.currentTime);
+      limiter.knee.setValueAtTime(4, ctx.currentTime);
+      limiter.ratio.setValueAtTime(12, ctx.currentTime);
+      limiter.attack.setValueAtTime(0.003, ctx.currentTime);
+      limiter.release.setValueAtTime(0.08, ctx.currentTime);
+      headroomTrim.connect(limiter);
+      limiter.connect(ctx.destination);
+      this.masterLimiter = limiter;
     } else {
-      const gain = ctx.createGain();
-      gain.gain.setValueAtTime(0.85, ctx.currentTime);
-      gain.connect(ctx.destination);
-      node = gain;
+      headroomTrim.connect(ctx.destination);
+      this.masterLimiter = null;
     }
-    this.masterOut = node;
+    this.masterOut = headroomTrim;
     this.masterCtx = ctx;
-    return node;
+    return headroomTrim;
   }
 }
