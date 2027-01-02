@@ -61,4 +61,13 @@ Fixed three verified playback-layer issues blocking real human `CC-BY-4.0` chora
 - **`bizwf ontology check`:** PASS (`OK ontology check passed (240 files checked)`).
 - **LOC Ceiling (`<= 500`):** All 7 modified runtime files pass (`365`, `379`, `361`, `376`, `485`, `454`, `453`).
 - **Protected Path Diff Check:** `git diff --name-only main -- pkg cmd web/src/contracts web/src/core-client web/src/editor web/src/engraver web/src/playback/ports.ts docs/ontology.cue` returned empty.
-- **Total Diff Scope:** `13 files changed, 322 insertions(+), 39 deletions(-)` strictly within `05b-tasks.md` write scope.
+- **Total Diff Scope:** `13 files changed, 322 insertions(+), 39 deletions(-)` strictly within `05b-tasks.md` write scope (plus test-only CI timeout fix below).
+
+---
+
+## CI Self-Heal Revision (Attempt 1/3 — PR #142 `b8b9f92`)
+
+- **Failure:** GitHub Actions `build` job timed out at `5000ms` in `web/src/playback/core/__tests__/stemExporter.test.ts:355` (`FX-01c`).
+- **Root Cause:** Unrelated to the playback DSP/license changes (`stemExporter.ts` and `stemExporter.test.ts` were untouched). Vitest's recursive `toEqual` over full stereo `Uint8Array` WAV buffers took `~700ms` per comparison (`FX-01c` did 2 comparisons = `1517ms` solo locally; `FX-02g` did 1 = `699ms`), pushing `FX-01c` over the `5000ms` timeout under parallel CI runner contention.
+- **Fix:** Added a strict byte-for-byte `assertSameBytes(actual, expected)` helper in `web/src/playback/core/__tests__/stemExporter.test.ts` (checks exact `byteLength` and every byte with exact first-mismatch reporting — zero weakened assertions) and replaced the 3 `wavBytes` `toEqual` calls in `FX-01c` and `FX-02g`.
+- **Verification:** `FX-01c` dropped from `1517ms` to `160ms` (9.5x faster), `FX-02g` from `699ms` to `72ms` (9.7x faster), full file `17/17` passed in `1.46s`; `typecheck`, `bizwf ontology check`, and `bizwf check --epic acoustic-choir-dsp-and-cc-by-license` all passed.
