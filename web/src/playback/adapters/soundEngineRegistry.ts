@@ -4,7 +4,10 @@ import {
   type SoundEngineEffect,
 } from "../core/soundEngineMachine";
 import type {
+  LocalSoundFontMetadata,
+  LocalSoundFontStorePort,
   SoundbankLoaderPort,
+  SoundEngineActivateOptions,
   SoundEngineActivationResult,
   SoundEngineFallbackReason,
   SoundEngineId,
@@ -112,6 +115,25 @@ export function createLazyCc0AcousticEngineLoader(
   };
 }
 
+export interface LazySoundfontEngineLoaderDeps {
+  readonly soundbankLoader: SoundbankLoaderPort;
+  readonly getLocalStore: () => Promise<LocalSoundFontStorePort>;
+  readonly audioSession: WebAudioSessionAdapter;
+  readonly mixBus: WebAudioPartMixBusAdapter;
+  readonly fallbackVoice: VoiceRendererPort;
+  readonly manifestPath?: string;
+  readonly releaseFadeSec?: number;
+  readonly onLocalMetadataLoaded?: (meta: LocalSoundFontMetadata | null) => void;
+}
+
+/** Lazy dynamic import() loader isolating SoundfontEngine in its own chunk. */
+export function createLazySoundfontEngineLoader(deps: LazySoundfontEngineLoaderDeps): SoundEngineLoader {
+  return async (): Promise<SoundEnginePlugin> => {
+    const { SoundfontEngine } = await import("./soundfontEngine");
+    return new SoundfontEngine(deps);
+  };
+}
+
 /**
  * Thin effect interpreter over SoundEngineActivationMachine supporting lazy registration,
  * monotonic generation fencing, outgoing teardown, and zero cold-boot I/O.
@@ -178,57 +200,21 @@ export class LazySoundEngineRegistry implements SoundEngineRegistry, SoundEngine
     };
   }
 
-  activate(
-    id: SoundEngineId,
-    events?: readonly TimedEvent[]
-  ): Promise<SoundEngineActivationResult> {
+  activate(id: SoundEngineId, events?: readonly TimedEvent[], options?: SoundEngineActivateOptions): Promise<SoundEngineActivationResult> {
     if (this.machine.isDisposed()) {
       const status = this.machine.status();
-      return Promise.resolve({
-        ok: false,
-        activeEngineId: status.activeEngineId,
-        reason: "disposed",
-        detail: status.detail ?? "Sound engine registry disposed",
-        status,
-      });
+      return Promise.resolve({ ok: false, activeEngineId: status.activeEngineId, reason: "disposed", detail: status.detail ?? "Sound engine registry disposed", status });
     }
-
     const isRegistered = id === "fast-offline" || this.loaders.has(id) || this.plugins.has(id);
-    const effects = this.machine.dispatch({
-      type: "RequestActivation",
-      engineId: id,
-      isRegistered,
-    });
+    const effects = this.machine.dispatch({ type: "RequestActivation", engineId: id, isRegistered, forceReload: options?.forceReload });
     const statusAfter = this.machine.status();
-
-    if (effects.length === 0) {
-      return Promise.resolve({
-        ok: true,
-        activeEngineId: statusAfter.activeEngineId,
-        status: statusAfter,
-      });
-    }
-
-    const willInvokeLoader = effects.some((fx) => fx.type === "InvokeLoader");
-    if (!willInvokeLoader) {
+    if (effects.length === 0) return Promise.resolve({ ok: true, activeEngineId: statusAfter.activeEngineId, status: statusAfter });
+    if (!effects.some((fx) => fx.type === "InvokeLoader")) {
       this.interpretEffects(effects, events);
       const finalStatus = this.machine.status();
-      if (finalStatus.phase === "ready") {
-        return Promise.resolve({
-          ok: true,
-          activeEngineId: finalStatus.activeEngineId,
-          status: finalStatus,
-        });
-      }
-      return Promise.resolve({
-        ok: false,
-        activeEngineId: finalStatus.activeEngineId,
-        reason: finalStatus.fallbackReason ?? "load-failed",
-        detail: finalStatus.detail ?? "Sound engine activation fell back",
-        status: finalStatus,
-      });
+      if (finalStatus.phase === "ready") return Promise.resolve({ ok: true, activeEngineId: finalStatus.activeEngineId, status: finalStatus });
+      return Promise.resolve({ ok: false, activeEngineId: finalStatus.activeEngineId, reason: finalStatus.fallbackReason ?? "load-failed", detail: finalStatus.detail ?? "Sound engine activation fell back", status: finalStatus });
     }
-
     return new Promise<SoundEngineActivationResult>((resolve) => {
       this.pending.set(statusAfter.generation, { generation: statusAfter.generation, resolve });
       this.interpretEffects(effects, events);

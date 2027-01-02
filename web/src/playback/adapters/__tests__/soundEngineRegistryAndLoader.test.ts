@@ -602,28 +602,24 @@ describe("AC-7 & AC-8: 4-mode lazy registry, generation fencing, teardown & forc
     expect(studioPlugin.id).toBe("studio-samples");
     studioPlugin.dispose();
 
-    // Static source checks: zero *soundfont* non-test filenames and zero static acoustic/studio imports in cold boot.
+    // Static source checks: zero static soundfont / cc0Acoustic / StudioSampleVoiceAdapter imports in cold boot.
     const playbackDir = path.resolve(__dirname, "../..");
+    const srcDir = path.resolve(playbackDir, "..");
     const liveRuntimeSrc = fs.readFileSync(path.join(playbackDir, "liveRuntime.ts"), "utf8");
     const registrySrc = fs.readFileSync(path.join(playbackDir, "adapters/soundEngineRegistry.ts"), "utf8");
+    const playerSrc = fs.readFileSync(path.join(playbackDir, "webAudioPlayer.ts"), "utf8");
+    const mainSrc = fs.readFileSync(path.join(srcDir, "main.ts"), "utf8");
     expect(liveRuntimeSrc).not.toMatch(/import\s+\{\s*StudioSampleVoiceAdapter\s*\}/);
     expect(liveRuntimeSrc).not.toMatch(/^\s*import\b[^;]*cc0Acoustic/m);
     expect(registrySrc).not.toMatch(/^\s*import\b[^;]*cc0Acoustic/m);
-
-    const badNames: string[] = [];
-    const walk = (dir: string) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) {
-          if (entry.name === "__tests__") continue;
-          walk(full);
-        } else if (entry.name.endsWith(".ts") && !entry.name.includes(".test.")) {
-          if (entry.name.toLowerCase().includes("soundfont")) badNames.push(full);
-        }
-      }
-    };
-    walk(playbackDir);
-    expect(badNames).toEqual([]);
+    for (const [label, src] of [
+      ["liveRuntime.ts", liveRuntimeSrc],
+      ["soundEngineRegistry.ts", registrySrc],
+      ["webAudioPlayer.ts", playerSrc],
+      ["main.ts", mainSrc],
+    ] as const) {
+      expect(src, `static soundfont import in ${label}`).not.toMatch(/^\s*import\b[^;]*from\s+["'][^"']*soundfont[^"']*["']/im);
+    }
   });
 
   it("fences stale rapid switches & progress, deactivates outgoing plugins, skips self-deactivate, and honors forceSynth", async () => {
@@ -737,8 +733,9 @@ describe("AC-9: WebAudioPlayer & liveRuntime integration", () => {
       live.player.dispose();
       compat.dispose();
 
-      // Default cc0-acoustic registration stays lazy (0 cold-boot I/O) and overridable.
+      // Default cc0-acoustic & soundfont registrations stay lazy (0 cold-boot I/O) and overridable.
       let overrideUsed = false;
+      let sfOverrideUsed = false;
       const core = createLiveWebAudioPlayerCore(undefined, {
         registerSoundEngines: ({ registrar }) => {
           registrar.register("cc0-acoustic", async () => {
@@ -751,11 +748,23 @@ describe("AC-9: WebAudioPlayer & liveRuntime integration", () => {
               dispose: () => {},
             };
           });
+          registrar.register("soundfont", async () => {
+            sfOverrideUsed = true;
+            return {
+              id: "soundfont",
+              activate: async () => ({ ok: true }),
+              getVoiceRenderer: () => createFakeVoice(),
+              deactivate: () => {},
+              dispose: () => {},
+            };
+          });
         },
       });
       expect(fetchSpy).toHaveBeenCalledTimes(0);
       expect((await core.soundEngineRegistry.activate("cc0-acoustic")).ok).toBe(true);
       expect(overrideUsed).toBe(true);
+      expect((await core.soundEngineRegistry.activate("soundfont")).ok).toBe(true);
+      expect(sfOverrideUsed).toBe(true);
       core.player.dispose();
       core.soundbankLoader.dispose();
     } finally {

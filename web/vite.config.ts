@@ -33,6 +33,7 @@ function fileContentHash(relPath: string): string {
 
 const SHARE_STEM_RE = /\/src\/playback\/core\/(stemExporter|naturalStemRenderer)(\.|$)|\/src\/editor\/adapters\/shareSheetView(\.|$)/;
 const CC0_ACOUSTIC_RE = /\/src\/playback\/(core\/cc0AcousticCatalog|adapters\/cc0AcousticEngine)(\.|$)/;
+const SOUNDFONT_RE = /\/src\/playback\/(core\/soundfont\w*|adapters\/soundfont\w*)(\.|$)/;
 const AGENT_RE = /\/src\/core-client\/(wasmMcpClient|mcpTypes)(\.|$)|\/src\/editor\/adapters\/(agentBridgeModalView|browserAgentBridgeAdapter|byokComposeAdapter)(\.|$)/;
 const ARRANGE_RE = /\/src\/editor\/adapters\/(arrangeLeftDockView|arrangeNotationPaletteView|arrangeRightInspectorView|choralLinterRailView|ghostDiffBarView|miniDslStripView|cursorMicroHudView|onCanvasTokenView)(\.|$)/;
 const TIMBRE_RE = /\/src\/editor\/adapters\/timbrePanelView(\.|$)/;
@@ -52,6 +53,7 @@ function classifyManualChunk(rawId: string): string | undefined {
   if (MODALS_RE.test(id)) return "modals";
   if (id.includes("/src/engraver/")) return "engraver";
   if (CC0_ACOUSTIC_RE.test(id)) return "cc0-acoustic";
+  if (SOUNDFONT_RE.test(id)) return "soundfont";
   if (id.includes("/src/playback/")) return "playback";
   if (id.includes("/src/editor/domain/")) return "editor-domain";
   return undefined;

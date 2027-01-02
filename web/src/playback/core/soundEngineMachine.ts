@@ -13,7 +13,7 @@ export interface SoundEngineMachineConfig {
 }
 
 export type SoundEngineCommand =
-  | { readonly type: "RequestActivation"; readonly engineId: SoundEngineId; readonly isRegistered: boolean }
+  | { readonly type: "RequestActivation"; readonly engineId: SoundEngineId; readonly isRegistered: boolean; readonly forceReload?: boolean }
   | { readonly type: "ProgressReported"; readonly generation: number; readonly progress: SoundbankProgressEvent }
   | { readonly type: "PluginLoaded"; readonly generation: number; readonly engineId: SoundEngineId }
   | { readonly type: "PluginActivated"; readonly generation: number; readonly engineId: SoundEngineId }
@@ -114,7 +114,7 @@ export class SoundEngineActivationMachine {
         this.generation += 1;
         return [{ type: "AbortPending" }, { type: "DisposeAllPlugins" }, { type: "ClearListeners" }];
       case "RequestActivation":
-        return this.handleRequest(cmd.engineId, cmd.isRegistered);
+        return this.handleRequest(cmd.engineId, cmd.isRegistered, cmd.forceReload ?? false);
       case "ProgressReported":
         if (cmd.generation !== this.generation || this.phase !== "loading") return [];
         this.progress = cmd.progress;
@@ -160,12 +160,12 @@ export class SoundEngineActivationMachine {
     return fx;
   }
 
-  private handleRequest(engineId: SoundEngineId, isRegistered: boolean): readonly SoundEngineEffect[] {
+  private handleRequest(engineId: SoundEngineId, isRegistered: boolean, forceReload = false): readonly SoundEngineEffect[] {
     const prior = this.currentActiveId;
     if (this.forceSynth && engineId !== "fast-offline") {
       return this.enterFallback(prior, engineId, "force-synth-locked", "Locked to offline synth by configuration", true);
     }
-    if (this.phase === "ready" && engineId === prior) return [];
+    if (!forceReload && this.phase === "ready" && engineId === prior) return [];
     if (engineId === "fast-offline") {
       if (prior !== "fast-offline" || this.phase === "loading" || this.phase === "fallback") {
         this.generation += 1;

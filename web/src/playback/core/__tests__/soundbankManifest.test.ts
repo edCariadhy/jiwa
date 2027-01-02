@@ -148,6 +148,9 @@ describe("AC-1: consumer-owned ports & frozen contracts", () => {
       setSoundEngine: true,
       getSoundEngineStatus: true,
       onSoundEngineStatus: true,
+      loadLocalSoundFont: true,
+      clearLocalSoundFont: true,
+      getLocalSoundFont: true,
     };
     const qualityPortKeys: Record<keyof PlaybackQualityPort, true> = {
       getQualityMode: true,
@@ -158,7 +161,7 @@ describe("AC-1: consumer-owned ports & frozen contracts", () => {
     expect(Object.keys(pluginKeys)).toHaveLength(5);
     expect(Object.keys(registrarKeys)).toHaveLength(1);
     expect(Object.keys(registryKeys)).toHaveLength(5);
-    expect(Object.keys(controlKeys)).toHaveLength(4);
+    expect(Object.keys(controlKeys)).toHaveLength(7);
     expect(Object.keys(qualityPortKeys)).toHaveLength(3);
   });
 
@@ -486,8 +489,24 @@ describe("SD-1: SoundEngineActivationMachine pure reducer", () => {
     expect(machine.status().phase).toBe("ready");
     expect(act.some((e) => e.type === "NotifyStatus")).toBe(true);
 
-    // Same-engine ready reactivation is idempotent.
+    // Same-engine ready reactivation is idempotent without forceReload.
     expect(machine.dispatch({ type: "RequestActivation", engineId: "soundfont", isRegistered: true })).toEqual([]);
+
+    // forceReload bumps generation, aborts pending work, and re-invokes loader without self-deactivating.
+    const reloadFx = machine.dispatch({
+      type: "RequestActivation",
+      engineId: "soundfont",
+      isRegistered: true,
+      forceReload: true,
+    });
+    const gen3 = machine.status().generation;
+    expect(gen3).toBe(gen2 + 1);
+    expect(reloadFx.some((e) => e.type === "AbortPending")).toBe(true);
+    expect(reloadFx.some((e) => e.type === "InvokeLoader" && e.engineId === "soundfont" && e.generation === gen3)).toBe(true);
+    const reloadAct = machine.dispatch({ type: "PluginActivated", generation: gen3, engineId: "soundfont" });
+    expect(reloadAct.some((e) => e.type === "DeactivateOutgoing")).toBe(false);
+    expect(machine.activeEngineId()).toBe("soundfont");
+    expect(machine.status().phase).toBe("ready");
 
     // Unregistered fallback deactivates outgoing.
     const unreg = machine.dispatch({ type: "RequestActivation", engineId: "cc0-acoustic", isRegistered: false });
