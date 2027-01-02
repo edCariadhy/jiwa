@@ -42,10 +42,6 @@ export interface SoundbankManifestAsset {
   readonly sha256?: string;
   readonly family?: string;
   readonly rootMidi?: number;
-  readonly minVelocity?: number;
-  readonly maxVelocity?: number;
-  readonly minMidi?: number;
-  readonly maxMidi?: number;
   readonly sampleRate?: number;
   readonly loop?: boolean;
   readonly loopStartSample?: number;
@@ -208,17 +204,6 @@ function readInt(obj: Record<string, unknown>, key: string, min: number, max: nu
   return val;
 }
 
-function readOptionalInt(
-  obj: Record<string, unknown>,
-  key: string,
-  min: number,
-  max: number,
-  label: string
-): number | undefined {
-  if (!hasOwn(obj, key) || obj[key] === undefined) return undefined;
-  return readInt(obj, key, min, max, label);
-}
-
 function readOptionalString(obj: Record<string, unknown>, key: string, label: string): string | undefined {
   if (!hasOwn(obj, key) || obj[key] === undefined) return undefined;
   const val = obj[key];
@@ -244,25 +229,19 @@ function parseManifestAsset(raw: unknown, idx: number): { asset: SoundbankManife
   const family = readOptionalString(obj, "family", label);
   if (family !== undefined && family.length > MAX_FAMILY_LEN) invalid(`${label}.family exceeds ${MAX_FAMILY_LEN} chars`);
 
-  const rootMidi = readOptionalInt(obj, "rootMidi", 0, 127, label);
-  const minVelocity = readOptionalInt(obj, "minVelocity", 0, 127, label);
-  const maxVelocity = readOptionalInt(obj, "maxVelocity", 0, 127, label);
-  const minMidi = readOptionalInt(obj, "minMidi", 0, 127, label);
-  const maxMidi = readOptionalInt(obj, "maxMidi", 0, 127, label);
-  if (minVelocity !== undefined && maxVelocity !== undefined && minVelocity > maxVelocity) {
-    invalid(`${label}.minVelocity (${minVelocity}) must not exceed maxVelocity (${maxVelocity})`);
-  }
-  if (minMidi !== undefined && maxMidi !== undefined && minMidi > maxMidi) {
-    invalid(`${label}.minMidi (${minMidi}) must not exceed maxMidi (${maxMidi})`);
-  }
+  const rootMidi = hasOwn(obj, "rootMidi") && obj["rootMidi"] !== undefined ? readInt(obj, "rootMidi", 0, 127, label) : undefined;
   const srRaw = hasOwn(obj, "sampleRate") ? obj["sampleRate"] : undefined;
   if (srRaw !== undefined && (typeof srRaw !== "number" || !Number.isFinite(srRaw) || srRaw < 8000 || srRaw > 192_000)) {
     invalid(`${label}.sampleRate must be in [8000, 192000]`);
   }
   const hasLoop = hasOwn(obj, "loop") && obj["loop"] !== undefined;
   if (hasLoop && typeof obj["loop"] !== "boolean") invalid(`${label}.loop must be a boolean`);
-  const loopStart = readOptionalInt(obj, "loopStartSample", 0, Number.MAX_SAFE_INTEGER, label);
-  const loopEnd = readOptionalInt(obj, "loopEndSample", 0, Number.MAX_SAFE_INTEGER, label);
+  const loopStart = hasOwn(obj, "loopStartSample") && obj["loopStartSample"] !== undefined
+    ? readInt(obj, "loopStartSample", 0, Number.MAX_SAFE_INTEGER, label)
+    : undefined;
+  const loopEnd = hasOwn(obj, "loopEndSample") && obj["loopEndSample"] !== undefined
+    ? readInt(obj, "loopEndSample", 0, Number.MAX_SAFE_INTEGER, label)
+    : undefined;
   if (obj["loop"] === true && loopStart !== undefined && loopEnd !== undefined && loopEnd <= loopStart) {
     invalid(`${label}.loopEndSample must exceed loopStartSample`);
   }
@@ -278,10 +257,6 @@ function parseManifestAsset(raw: unknown, idx: number): { asset: SoundbankManife
       ...(sha256 !== undefined ? { sha256 } : {}),
       ...(family !== undefined ? { family } : {}),
       ...(rootMidi !== undefined ? { rootMidi } : {}),
-      ...(minVelocity !== undefined ? { minVelocity } : {}),
-      ...(maxVelocity !== undefined ? { maxVelocity } : {}),
-      ...(minMidi !== undefined ? { minMidi } : {}),
-      ...(maxMidi !== undefined ? { maxMidi } : {}),
       ...(srRaw !== undefined ? { sampleRate: srRaw } : {}),
       ...(hasLoop ? { loop: obj["loop"] as boolean } : {}),
       ...(loopStart !== undefined ? { loopStartSample: loopStart } : {}),
