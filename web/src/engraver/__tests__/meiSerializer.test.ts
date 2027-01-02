@@ -3,6 +3,9 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type {
   ClefKind,
+  DirectionCategory,
+  DirectionPlacement,
+  DynamicLevel,
   EventDTO,
   LyricDTO,
   MeasureDTO,
@@ -15,6 +18,7 @@ import type {
 } from "../../contracts/score";
 import { EngraverError } from "../core/errors";
 import { MeiSerializer } from "../core/meiSerializer";
+import { validateEngraverInput } from "../core/validate";
 
 function buildSingleMelodyScore(
   title: string,
@@ -1647,5 +1651,273 @@ describe("MeiSerializer", () => {
       spans: [],
     }).xml;
     expect(quartetXml.match(/<staffGrp symbol="bracket" bar\.thru="true">/g)).toHaveLength(1);
+  });
+
+  describe("Expressive dynamics and score directions (AC-5, AC-6)", () => {
+    const ALL_DYNAMICS: readonly DynamicLevel[] = [
+      "ppp", "pp", "p", "mp", "mf", "f", "ff", "fff",
+      "sfz", "sf", "fz", "fp", "sfp",
+    ];
+    const c4: Pitch = { step: "C", alter: 0, octave: 4 };
+    const e4: Pitch = { step: "E", alter: 0, octave: 4 };
+    const g4: Pitch = { step: "G", alter: 0, octave: 4 };
+    const c5: Pitch = { step: "C", alter: 0, octave: 5 };
+
+    function makeDirScore(spans: readonly SpanDTO[]): ScoreDTO {
+      return {
+        schemaVersion: "2.0",
+        nextId: 100,
+        metadata: { title: "Directions Test", composer: "Sari" },
+        measureMap: [
+          {
+            measureId: "m1",
+            index: 0,
+            timeSignature: { beats: 4, beatType: 4 },
+            keySignature: { fifths: 0, mode: "major" },
+          },
+          {
+            measureId: "m2",
+            index: 1,
+            timeSignature: { beats: 6, beatType: 8 },
+          },
+        ],
+        parts: [
+          {
+            partId: "p1",
+            name: "Violin I",
+            shortName: "Vln I",
+            role: "violin",
+            staves: [
+              {
+                staffId: "s1",
+                clef: "treble",
+                measures: [
+                  {
+                    measureId: "m1",
+                    voices: [
+                      {
+                        voiceId: "v1_m1",
+                        events: [
+                          {
+                            eventId: "ev_gr",
+                            kind: "note",
+                            duration: { num: 0, den: 1 },
+                            pitch: e4,
+                            grace: { kind: "acciaccatura", displayDuration: { num: 1, den: 16 } },
+                          },
+                          { eventId: "ev_1", kind: "note", duration: { num: 1, den: 4 }, pitch: c5 },
+                          { eventId: "ev_2", kind: "chord", duration: { num: 1, den: 8 }, pitches: [c4, e4, g4] },
+                          { eventId: "ev_3", kind: "rest", duration: { num: 1, den: 8 } },
+                          { eventId: "ev_4", kind: "note", duration: { num: 1, den: 2 }, pitch: g4 },
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    measureId: "m2",
+                    voices: [
+                      {
+                        voiceId: "v1_m2",
+                        events: [
+                          { eventId: "ev_5", kind: "note", duration: { num: 3, den: 8 }, pitch: g4 },
+                          { eventId: "ev_6", kind: "note", duration: { num: 3, den: 8 }, pitch: c5 },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            partId: "p2",
+            name: "Viola",
+            shortName: "Vla",
+            role: "viola",
+            staves: [
+              {
+                staffId: "s2",
+                clef: "alto",
+                measures: [
+                  {
+                    measureId: "m1",
+                    voices: [
+                      {
+                        voiceId: "v2_m1",
+                        events: [{ eventId: "ev_mrest", kind: "rest", duration: { num: 1, den: 1 } }],
+                      },
+                    ],
+                  },
+                  {
+                    measureId: "m2",
+                    voices: [
+                      {
+                        voiceId: "v2_m2",
+                        events: [{ eventId: "ev_v2_2", kind: "note", duration: { num: 3, den: 4 }, pitch: c4 }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        spans,
+      };
+    }
+
+    function expectRejected(span: SpanDTO): void {
+      const score = makeDirScore([span]);
+      expect(validateEngraverInput(score).length).toBeGreaterThan(0);
+      expect(() => serializer.serialize(score)).toThrowError(EngraverError);
+      try {
+        serializer.serialize(score);
+      } catch (err) {
+        expect(err).toBeInstanceOf(EngraverError);
+        expect((err as EngraverError).code).toBe("ErrInvalidScoreInput");
+      }
+    }
+
+    it("serializes all 13 canonical DynamicLevel tokens to <dynam>", () => {
+      const anchors = ["ev_gr", "ev_1", "ev_2", "ev_3", "ev_4", "ev_5", "ev_6"];
+      for (let i = 0; i < ALL_DYNAMICS.length; i++) {
+        const level = ALL_DYNAMICS[i]!;
+        const anchor = anchors[i % anchors.length]!;
+        const xml = serializer.serialize(
+          makeDirScore([{ spanId: `dyn_${i}`, kind: "dynamic", staffId: "s1", startEventId: anchor, level }])
+        ).xml;
+        expect(xml).toContain(`<dynam xml:id="dyn_${i}" staff="1" startid="#${anchor}">${level}</dynam>`);
+      }
+    });
+
+    it("serializes all 4 DirectionCategory values, default/explicit placements, co-location, and all 5 anchor kinds", () => {
+      const spans: SpanDTO[] = [
+        { spanId: "sp_tech_def", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "technique", text: "pizz." },
+        { spanId: "sp_tech_bel", kind: "direction", staffId: "s1", startEventId: "ev_2", category: "technique", text: "sul tasto", placement: "below" },
+        { spanId: "sp_expr_def", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "expression", text: "dolce" },
+        { spanId: "sp_expr_abv", kind: "direction", staffId: "s1", startEventId: "ev_3", category: "expression", text: "espress.", placement: "above" },
+        { spanId: "sp_tempo", kind: "direction", staffId: "s1", startEventId: "ev_gr", category: "tempo", text: "rit." },
+        { spanId: "sp_reh_a", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "rehearsal", text: "A" },
+        { spanId: "sp_reh_mrest", kind: "direction", staffId: "s2", startEventId: "ev_mrest", category: "rehearsal", text: "M" },
+        { spanId: "sp_dyn_mrest", kind: "dynamic", staffId: "s2", startEventId: "ev_mrest", level: "sfz" },
+        { spanId: "sp_dyn_gr", kind: "dynamic", staffId: "s1", startEventId: "ev_gr", level: "fp" },
+      ];
+
+      const xml = serializer.serialize(makeDirScore(spans)).xml;
+      expect(xml).toContain('<dir xml:id="sp_tech_def" staff="1" startid="#ev_1" place="above">pizz.</dir>');
+      expect(xml).toContain('<dir xml:id="sp_tech_bel" staff="1" startid="#ev_2" place="below">sul tasto</dir>');
+      expect(xml).toContain('<dir xml:id="sp_expr_def" staff="1" startid="#ev_1" place="below"><rend fontstyle="italic">dolce</rend></dir>');
+      expect(xml).toContain('<dir xml:id="sp_expr_abv" staff="1" startid="#ev_3" place="above"><rend fontstyle="italic">espress.</rend></dir>');
+      expect(xml).toContain('<tempo xml:id="sp_tempo" staff="1" startid="#ev_gr" place="above">rit.</tempo>');
+      expect(xml).toContain('<reh xml:id="sp_reh_a" staff="1" tstamp="1" place="above"><rend rend="box">A</rend></reh>');
+      expect(xml).toContain('<reh xml:id="sp_reh_mrest" staff="2" tstamp="1" place="above"><rend rend="box">M</rend></reh>');
+      expect(xml).toContain('<dynam xml:id="sp_dyn_mrest" staff="2" startid="#ev_mrest">sfz</dynam>');
+      expect(xml).toContain('<dynam xml:id="sp_dyn_gr" staff="1" startid="#ev_gr">fp</dynam>');
+
+      // Regex mutant killers: <reh> must never use startid; <dir> must never carry fontstyle="italic" directly
+      expect(xml).not.toMatch(/<reh\b[^>]*\bstartid=/);
+      expect(xml).not.toMatch(/<dir\b[^>]*\bfontstyle=/);
+    });
+
+    it("computes exact 1-based MEI @tstamp for beat 0, integer/fractional onsets, meter change 6/8, and grace notes", () => {
+      const spans: SpanDTO[] = [
+        { spanId: "r_gr", kind: "direction", staffId: "s1", startEventId: "ev_gr", category: "rehearsal", text: "G" },
+        { spanId: "r_0", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "rehearsal", text: "A" },
+        { spanId: "r_frac", kind: "direction", staffId: "s1", startEventId: "ev_3", category: "rehearsal", text: "B" },
+        { spanId: "r_2", kind: "direction", staffId: "s1", startEventId: "ev_4", category: "rehearsal", text: "C" },
+        { spanId: "r_68", kind: "direction", staffId: "s1", startEventId: "ev_6", category: "rehearsal", text: "D" },
+      ];
+      const xml = serializer.serialize(makeDirScore(spans)).xml;
+      expect(xml).toContain('<reh xml:id="r_gr" staff="1" tstamp="1" place="above"><rend rend="box">G</rend></reh>');
+      expect(xml).toContain('<reh xml:id="r_0" staff="1" tstamp="1" place="above"><rend rend="box">A</rend></reh>');
+      expect(xml).toContain('<reh xml:id="r_frac" staff="1" tstamp="2.5" place="above"><rend rend="box">B</rend></reh>');
+      expect(xml).toContain('<reh xml:id="r_2" staff="1" tstamp="3" place="above"><rend rend="box">C</rend></reh>');
+      expect(xml).toContain('<reh xml:id="r_68" staff="1" tstamp="4" place="above"><rend rend="box">D</rend></reh>');
+      expect(xml).not.toContain('tstamp="0"');
+    });
+
+    it("trims whitespace, escapes XML special characters, and counts UTF-8 runes (120 astral runes pass, 121 fail)", () => {
+      const rawText = `  A&B <"c"> 'd'  `;
+      const xmlEsc = serializer.serialize(
+        makeDirScore([
+          { spanId: "sp_esc", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "expression", text: rawText },
+          { spanId: 'sp_"id"', kind: "direction", staffId: "s1", startEventId: "ev_2", category: "tempo", text: "  Lento & cantabile  " },
+        ])
+      ).xml;
+      expect(xmlEsc).toContain(
+        '<dir xml:id="sp_esc" staff="1" startid="#ev_1" place="below"><rend fontstyle="italic">A&amp;B &lt;&quot;c&quot;&gt; &apos;d&apos;</rend></dir>'
+      );
+      expect(xmlEsc).toContain(
+        '<tempo xml:id="sp_&quot;id&quot;" staff="1" startid="#ev_2" place="above">Lento &amp; cantabile</tempo>'
+      );
+
+      // UTF-8 rune count mutant killer: "𝄞" has UTF-16 length 2, rune length 1
+      const astral120 = "𝄞".repeat(120);
+      expect(astral120.length).toBe(240);
+      const xml120 = serializer.serialize(
+        makeDirScore([{ spanId: "sp_120", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "expression", text: astral120 }])
+      ).xml;
+      expect(xml120).toContain(`<rend fontstyle="italic">${astral120}</rend>`);
+
+      expectRejected({ spanId: "sp_121a", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "technique", text: "a".repeat(121) });
+      expectRejected({ spanId: "sp_121u", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "technique", text: "𝄞".repeat(121) });
+    });
+
+    it("rejects duplicate dynamics, invalid enums, blank text, unknown kinds, and stray cross-kind fields", () => {
+      // Duplicate dynamic on same (staffId, startEventId)
+      const dupDyn = makeDirScore([
+        { spanId: "d1", kind: "dynamic", staffId: "s1", startEventId: "ev_1", level: "p" },
+        { spanId: "d2", kind: "dynamic", staffId: "s1", startEventId: "ev_1", level: "f" },
+      ]);
+      expect(validateEngraverInput(dupDyn).length).toBeGreaterThan(0);
+      expect(() => serializer.serialize(dupDyn)).toThrowError(EngraverError);
+
+      // Invalid dynamic levels & hairpin direction
+      for (const bad of ["rfz", "", "MF"]) {
+        expectRejected({ spanId: "bd", kind: "dynamic", staffId: "s1", startEventId: "ev_1", level: bad as DynamicLevel });
+      }
+      expectRejected({ spanId: "bh", kind: "hairpin", staffId: "s1", startEventId: "ev_1", endEventId: "ev_4", direction: "swell" as "cresc" });
+
+      // Invalid direction category, placement, blank text
+      expectRejected({ spanId: "bc", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "mood" as DirectionCategory, text: "dolce" });
+      expectRejected({ spanId: "bp", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "tempo", text: "rit.", placement: "left" as DirectionPlacement });
+      expectRejected({ spanId: "bt1", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "technique", text: "" });
+      expectRejected({ spanId: "bt2", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "technique", text: "   \t\n  " });
+
+      // Unknown span kind
+      expectRejected({ spanId: "uk", kind: "glissando", staffId: "s1", startEventId: "ev_1" } as unknown as SpanDTO);
+
+      // Stray cross-kind fields
+      const strayDynamic = [
+        { endEventId: "ev_4" },
+        { direction: "cresc" },
+        { category: "tempo" },
+        { text: "rit." },
+        { placement: "above" },
+        { tiePitch: c4 },
+      ];
+      for (const extra of strayDynamic) {
+        expectRejected({ spanId: "sd", kind: "dynamic", staffId: "s1", startEventId: "ev_1", level: "mf", ...extra } as unknown as SpanDTO);
+      }
+
+      const strayDirection = [
+        { level: "mf" },
+        { direction: "cresc" },
+        { endEventId: "ev_4" },
+        { tiePitch: c4 },
+      ];
+      for (const extra of strayDirection) {
+        expectRejected({ spanId: "sr", kind: "direction", staffId: "s1", startEventId: "ev_1", category: "tempo", text: "rit.", ...extra } as unknown as SpanDTO);
+      }
+
+      const strayOtherKinds: SpanDTO[] = [
+        { spanId: "st", kind: "tie", staffId: "s1", voiceSlot: 0, startEventId: "ev_1", endEventId: "ev_1", text: "bad" } as unknown as SpanDTO,
+        { spanId: "ss", kind: "slur", staffId: "s1", voiceSlot: 0, startEventId: "ev_1", endEventId: "ev_4", category: "tempo" } as unknown as SpanDTO,
+        { spanId: "sh", kind: "hairpin", staffId: "s1", startEventId: "ev_1", endEventId: "ev_4", direction: "cresc", placement: "below" } as unknown as SpanDTO,
+      ];
+      for (const s of strayOtherKinds) {
+        expectRejected(s);
+      }
+    });
   });
 });

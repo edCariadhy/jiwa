@@ -1,3 +1,4 @@
+import { Rational } from "../../contracts/rational";
 import type {
   ChordEventDTO,
   EventDTO,
@@ -8,6 +9,7 @@ import type {
 } from "../../contracts/score";
 import { BarAccidentalState, type ResolvedAccidental } from "./accidentals";
 import { MetricBeamPolicy, type VoiceBeamItem } from "./beaming";
+import { formatMeiTstamp } from "./directions";
 import type { DurationSpec } from "./duration";
 import { EngraverError, type MeiDocument } from "./errors";
 import { EventExpressionSpec } from "./expression";
@@ -85,6 +87,12 @@ export class MeiSerializer implements MeiSerializerPort {
     const staffEntries: StaffRenderEntry[] = [];
     const staffNByStaffId = new Map<string, number>();
     const eventLocationById = new Map<string, EventLocation>();
+    const beatTypeByMeasureIdx: number[] = [];
+    let activeBeatType = score.measureMap[0]!.timeSignature!.beatType;
+    for (const meta of score.measureMap) {
+      activeBeatType = meta.timeSignature?.beatType ?? activeBeatType;
+      beatTypeByMeasureIdx.push(activeBeatType);
+    }
 
     for (const part of score.parts) {
       const transposition = TranspositionSpec.fromDTO(part.transpose);
@@ -92,17 +100,23 @@ export class MeiSerializer implements MeiSerializerPort {
         const staffN = staffEntries.length + 1;
         staffEntries.push({ part, staff, staffN, transposition });
         staffNByStaffId.set(staff.staffId, staffN);
-        for (const measure of staff.measures) {
+        for (let mIdx = 0; mIdx < staff.measures.length; mIdx++) {
+          const measure = staff.measures[mIdx]!;
+          const beatType = beatTypeByMeasureIdx[mIdx]!;
           for (let vIdx = 0; vIdx < measure.voices.length; vIdx++) {
             const voice = measure.voices[vIdx]!;
+            let onset = Rational.ZERO;
             for (const ev of voice.events) {
+              const isGrace = ev.kind !== "rest" && ev.grace !== undefined;
               eventLocationById.set(ev.eventId, {
                 measureId: measure.measureId,
                 staffId: staff.staffId,
                 voiceId: voice.voiceId,
                 voiceSlot: vIdx as VoiceSlot,
                 event: ev,
+                tstamp: formatMeiTstamp(onset, beatType, isGrace),
               });
+              onset = onset.add(Rational.fromFraction(ev.duration));
             }
           }
         }

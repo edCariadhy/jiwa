@@ -1200,6 +1200,150 @@ function buildCorelliTrioFixture(): ScoreDTO {
   };
 }
 
+function buildExpressiveDirectionsScore(): ScoreDTO {
+  const mkQuarter = (eventId: string, step: PitchStep, octave: number): EventDTO => ({
+    eventId,
+    kind: "note",
+    duration: { num: 1, den: 4 },
+    pitch: { step, alter: 0, octave },
+  });
+  const mkBar = (measureId: string, voiceId: string, events: readonly EventDTO[]): MeasureDTO => ({
+    measureId,
+    voices: [{ voiceId, events }],
+  });
+  const qBar = (mIdx: number, prefix: string, step: PitchStep, octave: number): MeasureDTO =>
+    mkBar(`m_dir_${mIdx}`, `v_dir_${prefix}_${mIdx}`, [
+      mkQuarter(`e_dir_${prefix}_${mIdx}_0`, step, octave),
+      mkQuarter(`e_dir_${prefix}_${mIdx}_1`, step, octave),
+      mkQuarter(`e_dir_${prefix}_${mIdx}_2`, step, octave),
+      mkQuarter(`e_dir_${prefix}_${mIdx}_3`, step, octave),
+    ]);
+
+  const allDynamics: readonly DynamicLevel[] = [
+    "ppp", "pp", "p", "mp", "mf", "f", "ff", "fff",
+    "sfz", "sf", "fz", "fp", "sfp",
+  ];
+  const dynamicTargets: Array<{ staffId: string; eventId: string }> = [
+    { staffId: "s_dir_v1", eventId: "e_dir_v1_1_0" },
+    { staffId: "s_dir_v1", eventId: "e_dir_v1_1_2" },
+    { staffId: "s_dir_v1", eventId: "e_dir_v1_2_0" },
+    { staffId: "s_dir_v1", eventId: "e_dir_v1_2_2" },
+    { staffId: "s_dir_v1", eventId: "e_dir_v1_3_0" },
+    { staffId: "s_dir_v1", eventId: "e_dir_v1_3_2" },
+    { staffId: "s_dir_v1", eventId: "e_dir_v1_4_0" },
+    { staffId: "s_dir_v1", eventId: "e_dir_v1_4_2" },
+    { staffId: "s_dir_v2", eventId: "e_dir_v2_1_0" },
+    { staffId: "s_dir_v2", eventId: "e_dir_v2_2_0" },
+    { staffId: "s_dir_v2", eventId: "e_dir_v2_3_0" },
+    { staffId: "s_dir_va", eventId: "e_dir_va_2_0" },
+    { staffId: "s_dir_vc", eventId: "e_dir_vc_2_0" },
+  ];
+
+  const spans: SpanDTO[] = [
+    ...allDynamics.map((level, idx) => ({
+      spanId: `sp-dyn-${idx}`,
+      kind: "dynamic" as const,
+      staffId: dynamicTargets[idx]!.staffId,
+      startEventId: dynamicTargets[idx]!.eventId,
+      level,
+    })),
+    { spanId: "sp-tech-pizz", kind: "direction", staffId: "s_dir_v1", startEventId: "e_dir_v1_1_0", category: "technique", text: "pizz." },
+    { spanId: "sp-expr-dolce", kind: "direction", staffId: "s_dir_v1", startEventId: "e_dir_v1_1_0", category: "expression", text: "dolce" },
+    { spanId: "sp-reh-a", kind: "direction", staffId: "s_dir_v1", startEventId: "e_dir_v1_1_0", category: "rehearsal", text: "A" },
+    { spanId: "sp-tech-arco", kind: "direction", staffId: "s_dir_v1", startEventId: "e_dir_v1_2_0", category: "technique", text: "arco" },
+    { spanId: "sp-tempo-rit", kind: "direction", staffId: "s_dir_v1", startEventId: "e_dir_v1_2_2", category: "tempo", text: "rit." },
+    { spanId: "sp-reh-b", kind: "direction", staffId: "s_dir_v1", startEventId: "e_dir_v1_3_2", category: "rehearsal", text: "B" },
+  ];
+
+  return {
+    schemaVersion: "2.0",
+    nextId: 600,
+    metadata: { title: "Expressive Directions Quartet", composer: "Sari" },
+    measureMap: [
+      {
+        measureId: "m_dir_1",
+        index: 0,
+        timeSignature: { beats: 4, beatType: 4 },
+        keySignature: { fifths: 0, mode: "major" },
+        tempo: { beatUnit: { num: 1, den: 4 }, bpm: 108 },
+      },
+      { measureId: "m_dir_2", index: 1 },
+      { measureId: "m_dir_3", index: 2 },
+      { measureId: "m_dir_4", index: 3 },
+    ],
+    parts: [
+      {
+        partId: "p_dir_v1",
+        name: "Violin I",
+        shortName: "Vln I",
+        role: "violin",
+        staves: [
+          {
+            staffId: "s_dir_v1",
+            clef: "treble",
+            measures: [qBar(1, "v1", "C", 5), qBar(2, "v1", "D", 5), qBar(3, "v1", "E", 5), qBar(4, "v1", "C", 5)],
+          },
+        ],
+      },
+      {
+        partId: "p_dir_v2",
+        name: "Violin II",
+        shortName: "Vln II",
+        role: "violin",
+        staves: [
+          {
+            staffId: "s_dir_v2",
+            clef: "treble",
+            measures: [
+              qBar(1, "v2", "G", 4),
+              qBar(2, "v2", "A", 4),
+              qBar(3, "v2", "G", 4),
+              mkBar("m_dir_4", "v_dir_v2_4", [{ eventId: "e_dir_v2_4_mrest", kind: "rest", duration: { num: 1, den: 1 } }]),
+            ],
+          },
+        ],
+      },
+      {
+        partId: "p_dir_va",
+        name: "Viola",
+        shortName: "Vla",
+        role: "viola",
+        staves: [
+          {
+            staffId: "s_dir_va",
+            clef: "alto",
+            measures: [
+              mkBar("m_dir_1", "v_dir_va_1", [{ eventId: "e_dir_va_1_mrest", kind: "rest", duration: { num: 1, den: 1 } }]),
+              qBar(2, "va", "C", 4),
+              mkBar("m_dir_3", "v_dir_va_3", [{ eventId: "e_dir_va_3_mrest", kind: "rest", duration: { num: 1, den: 1 } }]),
+              mkBar("m_dir_4", "v_dir_va_4", [{ eventId: "e_dir_va_4_mrest", kind: "rest", duration: { num: 1, den: 1 } }]),
+            ],
+          },
+        ],
+      },
+      {
+        partId: "p_dir_vc",
+        name: "Cello",
+        shortName: "Vc",
+        role: "cello",
+        staves: [
+          {
+            staffId: "s_dir_vc",
+            clef: "bass",
+            measures: [
+              mkBar("m_dir_1", "v_dir_vc_1", [{ eventId: "e_dir_vc_1_mrest", kind: "rest", duration: { num: 1, den: 1 } }]),
+              qBar(2, "vc", "C", 3),
+              mkBar("m_dir_3", "v_dir_vc_3", [{ eventId: "e_dir_vc_3_mrest", kind: "rest", duration: { num: 1, den: 1 } }]),
+              mkBar("m_dir_4", "v_dir_vc_4", [{ eventId: "e_dir_vc_4_mrest", kind: "rest", duration: { num: 1, den: 1 } }]),
+            ],
+          },
+        ],
+      },
+    ],
+    spans,
+  };
+}
+
 function p95(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const idx = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
@@ -1329,6 +1473,7 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   const mixedKeyChangeScore = buildMixedKeyChangeCancellationScore();
   const mozartQuartetScore = buildMozartQuartetFixture();
   const corelliTrioScore = buildCorelliTrioFixture();
+  const expressiveDirScore = buildExpressiveDirectionsScore();
 
   const report = await page.evaluate(
     async ({
@@ -1345,6 +1490,7 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
       mixedKeyChangeScore,
       mozartQuartetScore,
       corelliTrioScore,
+      expressiveDirScore,
     }) => {
       const factory = (window as unknown as {
         __createVerovioEngraver: () => {
@@ -1633,6 +1779,34 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
       const corelliRes = verifyRendered(corelliTrioScore, "continuous");
       const corelliStats = inspectSvgMetrics(corelliRes.pages.map((p) => p.svgMarkup).join("\n"));
 
+      // Fixture 13 (AC-7): Expressive dynamics (13) & score directions (4 categories)
+      const dirRes = verifyRendered(expressiveDirScore, "continuous");
+      const dirHost = document.createElement("div");
+      dirHost.style.position = "fixed";
+      dirHost.style.left = "-100000px";
+      dirHost.style.visibility = "hidden";
+      dirHost.innerHTML = dirRes.pages.map((p) => p.svgMarkup).join("\n");
+      document.body.appendChild(dirHost);
+      const countDirPositive = (selector: string): number => {
+        let valid = 0;
+        for (const el of Array.from(dirHost.querySelectorAll(selector))) {
+          const box = (el as unknown as SVGGraphicsElement).getBBox();
+          if (box.width > 0 && box.height > 0) valid += 1;
+        }
+        return valid;
+      };
+      const dirDynamVisible = countDirPositive("g.dynam");
+      const dirDirVisible = countDirPositive("g.dir");
+      const dirTempoVisible = countDirPositive("g.tempo");
+      const dirRehVisible = countDirPositive("g.reh");
+      const dirDolceItalic = Array.from(dirHost.querySelectorAll("g.dir tspan")).some(
+        (el) =>
+          (el.textContent ?? "").includes("dolce") &&
+          (el.getAttribute("font-style") === "italic" || getComputedStyle(el).fontStyle === "italic")
+      );
+      dirHost.remove();
+      const dirLeakedSpanIds = Array.from(dirRes.events.keys()).filter((id) => id.startsWith("sp-"));
+
       engraver.dispose();
 
       // Lifecycle check: 10 sequential init -> render -> dispose cycles
@@ -1706,6 +1880,12 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
         corelliEvents: corelliRes.events.size,
         corelliStaves: corelliRes.staves.length,
         corelliGrpSyms: corelliStats.grpSymCount,
+        dirDynamVisible,
+        dirDirVisible,
+        dirTempoVisible,
+        dirRehVisible,
+        dirDolceItalic,
+        dirLeakedSpanIds,
         leakedHosts,
       };
     },
@@ -1723,6 +1903,7 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
       mixedKeyChangeScore,
       mozartQuartetScore,
       corelliTrioScore,
+      expressiveDirScore,
     }
   );
 
@@ -1800,5 +1981,11 @@ test("Gate #1: Multistaff Verovio 4.5.1 Continuous Flow, Latency SLAs, 100% Hit-
   expect(report.corelliEvents).toBe(3);
   expect(report.corelliStaves).toBe(3);
   expect(report.corelliGrpSyms).toBe(1);
+  expect(report.dirDynamVisible).toBeGreaterThanOrEqual(13);
+  expect(report.dirDirVisible).toBeGreaterThanOrEqual(3);
+  expect(report.dirTempoVisible).toBeGreaterThanOrEqual(1);
+  expect(report.dirRehVisible).toBeGreaterThanOrEqual(2);
+  expect(report.dirDolceItalic).toBe(true);
+  expect(report.dirLeakedSpanIds).toEqual([]);
   expect(report.leakedHosts).toBe(0);
 });
