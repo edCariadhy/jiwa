@@ -4,13 +4,11 @@ import type { PlaybackAuditionPort, PlaybackControlPort } from "../domain/ports"
 import type { RehearsalState } from "../domain/rehearsalState";
 import type { HeroAuditionController, HeroAuditionRuntime } from "./heroAuditionController";
 
-export type EditorPlaybackQualityMode = "fast-offline" | "studio-samples";
-
-export interface EditorPlaybackQualityPort {
-  getQualityMode(): EditorPlaybackQualityMode;
-  setQualityMode(mode: EditorPlaybackQualityMode): void;
-  onQualityModeChange(cb: (mode: EditorPlaybackQualityMode) => void): () => void;
-}
+import type {
+  EditorLocalSoundFontMetadata, EditorPlaybackQualityMode,
+  EditorPlaybackQualityPort, EditorSoundEnginePort, EditorSoundEngineStatus,
+} from "./editorSoundEnginePort";
+export type * from "./editorSoundEnginePort";
 export interface ShareSheetStemExportSlot {
   readonly enabled: boolean;
   readonly busyTarget: string | null;
@@ -32,7 +30,10 @@ export interface RenderableView { readonly root: HTMLElement; render(snap: Edito
 export interface FocusableView extends RenderableView { focus(): void; }
 export interface MiniDslFocusableView extends RenderableView { focus(mode: "note" | "lyric"): void; }
 export interface RightInspectorHandle extends RenderableView { attachTimbrePanel(panel: RenderableView | null): void; }
-export interface TimbrePanelHandle extends RenderableView { syncQualityMode(mode: EditorPlaybackQualityMode): void; }
+export interface TimbrePanelHandle extends RenderableView {
+  syncQualityMode(mode: EditorPlaybackQualityMode): void;
+  syncSoundEngineStatus?(status: EditorSoundEngineStatus, localMeta: EditorLocalSoundFontMetadata | null): void;
+}
 export interface ArrangePanelBundle {
   readonly leftDock: RenderableView;
   readonly rightInspector: RightInspectorHandle;
@@ -155,19 +156,12 @@ export interface LazyPanelAnchors {
 }
 
 export function createLazyPanelAnchors(): LazyPanelAnchors {
+  const c = (name: string) => document.createComment(`jiwa-anchor:${name}`);
   return {
-    leftDock: document.createComment("jiwa-anchor:left-dock"),
-    rightInspector: document.createComment("jiwa-anchor:right-inspector"),
-    tokenView: document.createComment("jiwa-anchor:token-view"),
-    emptyPreset: document.createComment("jiwa-anchor:empty-preset"),
-    microHud: document.createComment("jiwa-anchor:micro-hud"),
-    dslStrip: document.createComment("jiwa-anchor:dsl-strip"),
-    timbrePanel: document.createComment("jiwa-anchor:timbre-panel"),
-    shareSheet: document.createComment("jiwa-anchor:share-sheet"),
-    commandPalette: document.createComment("jiwa-anchor:command-palette"),
-    shortcutModal: document.createComment("jiwa-anchor:shortcut-modal"),
-    ghostDiffBar: document.createComment("jiwa-anchor:ghost-diff-bar"),
-    agentModal: document.createComment("jiwa-anchor:agent-modal"),
+    leftDock: c("left-dock"), rightInspector: c("right-inspector"), tokenView: c("token-view"),
+    emptyPreset: c("empty-preset"), microHud: c("micro-hud"), dslStrip: c("dsl-strip"),
+    timbrePanel: c("timbre-panel"), shareSheet: c("share-sheet"), commandPalette: c("command-palette"),
+    shortcutModal: c("shortcut-modal"), ghostDiffBar: c("ghost-diff-bar"), agentModal: c("agent-modal"),
   };
 }
 
@@ -192,6 +186,7 @@ export interface LazyStudioPanelsDeps {
   readonly pbCtrl: PlaybackControlPort;
   readonly pbAudition: PlaybackAuditionPort;
   readonly pbQuality?: EditorPlaybackQualityPort;
+  readonly pbSoundEngine?: EditorSoundEnginePort;
   readonly heroAuditionRuntime?: HeroAuditionRuntime;
   readonly ensureMcpReady?: () => Promise<void>;
   readonly loaders?: Partial<LazyPanelLoaderMap>;
@@ -235,6 +230,7 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
   private readonly emptyPresetSlot = new SingleFlightSlot<RenderableView>("emptyPreset");
   private pendingFocus: DeferredFocusIntent | null = null;
   private pbQualityUnsub: (() => void) | null = null;
+  private pbSoundEngineUnsub: (() => void) | null = null;
   private heroAudition: HeroAuditionController | null = null;
   private disposed = false;
 
@@ -325,6 +321,8 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
     this.heroAudition = null;
     this.pbQualityUnsub?.();
     this.pbQualityUnsub = null;
+    this.pbSoundEngineUnsub?.();
+    this.pbSoundEngineUnsub = null;
     for (const slot of this.allSlots()) slot.markDisposed();
   }
 
@@ -338,12 +336,8 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
   }
 
   private renderArrangeBundle(b: ArrangePanelBundle, snap: EditorSnapshot): void {
-    b.tokenView.render(snap);
-    b.leftDock.render(snap);
-    b.rightInspector.render(snap);
-    b.microHud.render(snap);
-    b.dslStrip.render(snap);
-    b.ghostDiffBar.render(snap);
+    b.tokenView.render(snap); b.leftDock.render(snap); b.rightInspector.render(snap);
+    b.microHud.render(snap); b.dslStrip.render(snap); b.ghostDiffBar.render(snap);
   }
 
   private mountArrange(bundle: ArrangePanelBundle): void {
@@ -362,12 +356,17 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
   }
 
   private mountTimbre(view: TimbrePanelHandle): void {
-    const pbQuality = this.deps.pbQuality;
+    const { pbQuality, pbSoundEngine } = this.deps;
     if (pbQuality) {
       view.syncQualityMode(pbQuality.getQualityMode());
       this.pbQualityUnsub?.();
-      this.pbQualityUnsub = pbQuality.onQualityModeChange((mode) => {
-        if (!this.disposed) view.syncQualityMode(mode);
+      this.pbQualityUnsub = pbQuality.onQualityModeChange((mode) => { if (!this.disposed) view.syncQualityMode(mode); });
+    }
+    if (pbSoundEngine) {
+      view.syncSoundEngineStatus?.(pbSoundEngine.getSoundEngineStatus(), pbSoundEngine.getLocalSoundFont());
+      this.pbSoundEngineUnsub?.();
+      this.pbSoundEngineUnsub = pbSoundEngine.onSoundEngineStatus((status) => {
+        if (!this.disposed) view.syncSoundEngineStatus?.(status, pbSoundEngine.getLocalSoundFont());
       });
     }
     const arrange = this.arrangeSlot.get();
@@ -465,9 +464,18 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
       }),
       timbrePanel: async () => {
         const { TimbrePanelView } = await import("./timbrePanelView");
-        return new TimbrePanelView(pbQuality
-          ? { dispatch, getQualityMode: () => pbQuality.getQualityMode(), onSelectQualityMode: (mode) => pbQuality.setQualityMode(mode) }
-          : { dispatch });
+        const { pbCtrl, pbSoundEngine } = this.deps;
+        return new TimbrePanelView({
+          dispatch,
+          ...(pbQuality ? { getQualityMode: () => pbQuality.getQualityMode(), onSelectQualityMode: (mode) => pbQuality.setQualityMode(mode) } : {}),
+          ...(pbSoundEngine ? {
+            getSoundEngineStatus: () => pbSoundEngine.getSoundEngineStatus(),
+            onSelectSoundEngine: (id) => { pbCtrl.unlock(); return pbSoundEngine.setSoundEngine(id); },
+            getLocalSoundFont: () => pbSoundEngine.getLocalSoundFont(),
+            onLoadLocalSoundFont: (buffer, name) => { pbCtrl.unlock(); return pbSoundEngine.loadLocalSoundFont(buffer, name); },
+            onClearLocalSoundFont: () => pbSoundEngine.clearLocalSoundFont(),
+          } : {}),
+        });
       },
       shareSheet: async () => {
         const { ShareSheetView, StemExportTarget } = await import("./shareSheetView");

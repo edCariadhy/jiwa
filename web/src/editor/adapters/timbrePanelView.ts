@@ -7,34 +7,31 @@ import {
   TimbrePolicy,
 } from "../domain/timbrePolicy";
 
-export type EditorPlaybackQualityMode = "fast-offline" | "studio-samples";
+import type {
+  EditorLocalSoundFontMetadata, EditorPlaybackQualityMode,
+  EditorPlaybackQualityPort, EditorSoundEngineStatus,
+} from "./editorSoundEnginePort";
+import { TimbreSoundEngineSectionView, type SoundEnginePreferenceStorePort, type TimbreSoundEngineCallbacks } from "./timbreSoundEngineSection";
 
-export interface EditorPlaybackQualityPort {
-  getQualityMode(): EditorPlaybackQualityMode;
-  setQualityMode(mode: EditorPlaybackQualityMode): void;
-  onQualityModeChange(cb: (mode: EditorPlaybackQualityMode) => void): () => void;
-}
+export type { EditorPlaybackQualityMode, EditorPlaybackQualityPort };
 
-export interface TimbrePanelCallbacks {
+export interface TimbrePanelCallbacks extends Partial<TimbreSoundEngineCallbacks> {
   readonly dispatch: (action: EditorAction) => void;
   readonly getQualityMode?: () => EditorPlaybackQualityMode;
   readonly onSelectQualityMode?: (mode: EditorPlaybackQualityMode) => void;
+  readonly preferenceStore?: SoundEnginePreferenceStorePort;
 }
 
-type SliderFieldKey =
-  | "brightnessPct"
-  | "attackMs"
-  | "releaseMs"
-  | "vibratoDepthCents"
-  | "warmthPct"
-  | "vowelMorphPct";
-
-interface SliderSpec {
-  readonly field: SliderFieldKey;
-  readonly testId: string;
-  readonly label: string;
-  readonly format: (value: number) => string;
+function hasSoundEngineCallbacks(cb: TimbrePanelCallbacks): cb is TimbrePanelCallbacks & TimbreSoundEngineCallbacks {
+  return Boolean(
+    cb.getSoundEngineStatus && cb.onSelectSoundEngine && cb.getLocalSoundFont &&
+    cb.onLoadLocalSoundFont && cb.onClearLocalSoundFont
+  );
 }
+
+type SliderFieldKey = "brightnessPct" | "attackMs" | "releaseMs" | "vibratoDepthCents" | "warmthPct" | "vowelMorphPct";
+
+interface SliderSpec { readonly field: SliderFieldKey; readonly testId: string; readonly label: string; readonly format: (value: number) => string; }
 
 const SLIDER_SPECS: readonly SliderSpec[] = [
   { field: "brightnessPct", testId: "timbre-slider-brightness", label: "Brightness", format: (v) => `${v}%` },
@@ -42,19 +39,10 @@ const SLIDER_SPECS: readonly SliderSpec[] = [
   { field: "releaseMs", testId: "timbre-slider-release", label: "Release", format: (v) => `${v} ms` },
   { field: "vibratoDepthCents", testId: "timbre-slider-vibrato-depth", label: "Vibrato", format: (v) => `${v} ct` },
   { field: "warmthPct", testId: "timbre-slider-warmth", label: "Warmth", format: (v) => `${v}%` },
-  {
-    field: "vowelMorphPct",
-    testId: "timbre-slider-vowel-morph",
-    label: "Vowel Morph",
-    format: (v) => TimbrePanelViewModel.formatVowelMorph(v),
-  },
+  { field: "vowelMorphPct", testId: "timbre-slider-vowel-morph", label: "Vowel Morph", format: (v) => TimbrePanelViewModel.formatVowelMorph(v) },
 ];
 
-interface SliderControl {
-  readonly spec: SliderSpec;
-  readonly input: HTMLInputElement;
-  readonly output: HTMLOutputElement;
-}
+interface SliderControl { readonly spec: SliderSpec; readonly input: HTMLInputElement; readonly output: HTMLOutputElement; }
 
 /**
  * Pure presentation Value Object projecting EditorSnapshot into renderable timbre drawer state.
@@ -70,12 +58,8 @@ export class TimbrePanelViewModel {
   public readonly isCustomSelected: boolean;
 
   private constructor(params: {
-    readonly visible: boolean;
-    readonly parts: readonly PartDTO[];
-    readonly activePartId: string | null;
-    readonly plan: PartTimbrePlan | null;
-    readonly customPresets: readonly CustomTimbrePreset[];
-    readonly readOnly: boolean;
+    readonly visible: boolean; readonly parts: readonly PartDTO[]; readonly activePartId: string | null;
+    readonly plan: PartTimbrePlan | null; readonly customPresets: readonly CustomTimbrePreset[]; readonly readOnly: boolean;
   }) {
     this.visible = params.visible;
     this.parts = params.parts;
@@ -145,6 +129,7 @@ export class TimbrePanelView {
   public readonly root: HTMLElement;
   private readonly cb: TimbrePanelCallbacks;
   private readonly readOnlyBanner: HTMLParagraphElement;
+  private readonly soundEngineSection: TimbreSoundEngineSectionView | null;
   private readonly qualitySelect: HTMLSelectElement | null;
   private readonly partSelect: HTMLSelectElement;
   private readonly presetSelect: HTMLSelectElement;
@@ -175,35 +160,20 @@ export class TimbrePanelView {
 
     this.root.addEventListener("keydown", (ev) => {
       if (ev.key !== "Escape") return;
-      ev.preventDefault();
-      ev.stopPropagation();
-      this.cb.dispatch({ type: "CloseTimbrePanel" });
+      ev.preventDefault(); ev.stopPropagation(); this.cb.dispatch({ type: "CloseTimbrePanel" });
     });
 
-    const header = document.createElement("div");
-    header.className = "jiwa-timbre-header";
-    const title = document.createElement("h2");
-    title.className = "jiwa-timbre-title";
-    title.textContent = "Playback Timbre";
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className = "jiwa-btn";
-    closeBtn.dataset.testid = "timbre-close-btn";
-    closeBtn.setAttribute("aria-label", "Close Playback Timbre");
-    closeBtn.textContent = "×";
-    closeBtn.addEventListener("click", () => {
-      this.cb.dispatch({ type: "CloseTimbrePanel" });
-    });
+    const header = document.createElement("div"); header.className = "jiwa-timbre-header";
+    const title = document.createElement("h2"); title.className = "jiwa-timbre-title"; title.textContent = "Playback Timbre";
+    const closeBtn = document.createElement("button"); closeBtn.type = "button"; closeBtn.className = "jiwa-btn";
+    closeBtn.dataset.testid = "timbre-close-btn"; closeBtn.setAttribute("aria-label", "Close Playback Timbre"); closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => this.cb.dispatch({ type: "CloseTimbrePanel" }));
     header.append(title, closeBtn);
 
-    this.readOnlyBanner = document.createElement("p");
-    this.readOnlyBanner.className = "jiwa-timbre-readonly";
-    this.readOnlyBanner.textContent = "Read-only rehearsal link — timbre editing is disabled.";
-    this.readOnlyBanner.hidden = true;
-    this.qualitySelect =
-      cb.getQualityMode && cb.onSelectQualityMode
-        ? this.buildQualitySelect(cb.getQualityMode, cb.onSelectQualityMode)
-        : null;
+    this.readOnlyBanner = document.createElement("p"); this.readOnlyBanner.className = "jiwa-timbre-readonly";
+    this.readOnlyBanner.textContent = "Read-only rehearsal link — timbre editing is disabled."; this.readOnlyBanner.hidden = true;
+    this.soundEngineSection = hasSoundEngineCallbacks(cb) ? new TimbreSoundEngineSectionView(cb, cb.preferenceStore) : null;
+    this.qualitySelect = cb.getQualityMode && cb.onSelectQualityMode ? this.buildQualitySelect(cb.getQualityMode, cb.onSelectQualityMode) : null;
 
     this.partSelect = document.createElement("select");
     this.partSelect.className = "jiwa-timbre-select";
@@ -336,16 +306,11 @@ export class TimbrePanelView {
     this.feedback.setAttribute("aria-live", "polite");
 
     this.root.append(header, this.readOnlyBanner);
-    if (this.qualitySelect) {
-      this.root.appendChild(this.buildField("Playback Quality", this.qualitySelect));
-    }
+    if (this.soundEngineSection) this.root.appendChild(this.soundEngineSection.root);
+    if (this.qualitySelect) this.root.appendChild(this.buildField("Playback Quality", this.qualitySelect));
     this.root.append(
-      this.buildField("Part", this.partSelect),
-      this.buildField("Preset", this.presetSelect),
-      slidersWrap,
-      this.resetBtn,
-      customSection,
-      this.feedback,
+      this.buildField("Part", this.partSelect), this.buildField("Preset", this.presetSelect),
+      slidersWrap, this.resetBtn, customSection, this.feedback,
     );
     this.rebuildPresetOptions([]);
   }
@@ -354,6 +319,10 @@ export class TimbrePanelView {
     if (this.qualitySelect && this.qualitySelect.value !== mode) {
       this.qualitySelect.value = mode;
     }
+  }
+
+  public syncSoundEngineStatus(status: EditorSoundEngineStatus, localMeta: EditorLocalSoundFontMetadata | null): void {
+    this.soundEngineSection?.syncStatus(status, localMeta);
   }
 
   public render(snap: EditorSnapshot): void {
@@ -382,6 +351,7 @@ export class TimbrePanelView {
 
     const disabled = !vm.canMutate;
     this.readOnlyBanner.hidden = !vm.readOnly;
+    this.soundEngineSection?.syncEnabledState();
     if (this.qualitySelect) {
       this.qualitySelect.disabled = false;
       if (this.cb.getQualityMode) this.syncQualityMode(this.cb.getQualityMode());

@@ -39,8 +39,12 @@ import {
   LazyStudioPanels,
   SingleFlightSlot,
   type ArrangePanelBundle,
+  type EditorLocalSoundFontMetadata,
   type EditorPlaybackQualityMode,
   type EditorPlaybackQualityPort,
+  type EditorSoundEngineId,
+  type EditorSoundEnginePort,
+  type EditorSoundEngineStatus,
   type FocusableView,
   type LazyPanelLoaderMap,
   type MiniDslFocusableView,
@@ -786,5 +790,119 @@ describe("LazyStudioPanels T1–T8", () => {
       shellB.dispose();
       subSpy.mockRestore();
     }
+  });
+
+  it("T11: invokes pbCtrl.unlock() synchronously before switch/load, syncs status pushes, unsubs once on double dispose, and supports legacy handle", async () => {
+    const { app, anchors } = makeCoordinatorHost();
+    const callOrder: string[] = [];
+    const statusListeners = new Set<(s: EditorSoundEngineStatus) => void>();
+    const unsubSpy = vi.fn();
+    let currentStatus: EditorSoundEngineStatus = {
+      activeEngineId: "fast-offline", requestedEngineId: "fast-offline", phase: "idle", progress: null, generation: 1,
+    };
+    let currentMeta: EditorLocalSoundFontMetadata | null = null;
+    const pbSoundEngine: EditorSoundEnginePort = {
+      getSoundEngine: () => currentStatus.activeEngineId,
+      setSoundEngine: vi.fn(async (id: EditorSoundEngineId) => {
+        callOrder.push(`setSoundEngine:${id}`);
+        currentStatus = { activeEngineId: id, requestedEngineId: id, phase: "ready", progress: null, generation: 2 };
+        return { ok: true as const, activeEngineId: id, status: currentStatus };
+      }),
+      getSoundEngineStatus: () => currentStatus,
+      onSoundEngineStatus: (cb) => {
+        statusListeners.add(cb);
+        return () => { statusListeners.delete(cb); unsubSpy(); };
+      },
+      loadLocalSoundFont: vi.fn(async (_buf, name) => {
+        callOrder.push(`loadLocalSoundFont:${name}`);
+        currentMeta = { name, bytes: 128, format: "sf2", presetCount: 1, updatedAt: 1, storage: "memory" };
+        return { ok: true as const, metadata: currentMeta };
+      }),
+      clearLocalSoundFont: vi.fn(async () => {
+        callOrder.push("clearLocalSoundFont");
+        currentMeta = null;
+        return { ok: true as const, cleared: true };
+      }),
+      getLocalSoundFont: () => currentMeta,
+    };
+    const pbCtrl = {
+      unlock: () => { callOrder.push("unlock"); },
+      play: async () => undefined,
+      pause: () => 0,
+      stop: () => undefined,
+    };
+
+    const snap = makeSnapshot({ posture: "rehearse", timbrePanelOpen: true });
+    const panels = new LazyStudioPanels({
+      dispatch: () => undefined,
+      focusCanvas: () => undefined,
+      getLatestSnapshot: () => snap,
+      getStemExportSlot: () => null,
+      copyTextSafely: () => undefined,
+      floatingHost: app,
+      anchors,
+      pbCtrl,
+      pbAudition: { auditionChord: () => undefined },
+      pbSoundEngine,
+    });
+    panels.render(snap);
+    await panels.whenSettled();
+
+    // Default TimbrePanelView mounted with initial status sync
+    const statusEl = app.querySelector('[data-testid="soundbank-status"]') as HTMLElement;
+    expect(statusEl).not.toBeNull();
+    expect(statusEl.dataset.engine).toBe("fast-offline");
+
+    // Clicking mode calls unlock() synchronously BEFORE setSoundEngine()
+    (app.querySelector('[data-testid="sound-engine-mode-cc0-acoustic"]') as HTMLButtonElement).click();
+    await flushAsyncChain();
+    expect(callOrder.slice(0, 2)).toEqual(["unlock", "setSoundEngine:cc0-acoustic"]);
+
+    // Uploading local .sf2 calls unlock() synchronously BEFORE loadLocalSoundFont()
+    callOrder.length = 0;
+    const input = app.querySelector('[data-testid="soundfont-local-file-input"]') as HTMLInputElement;
+    const file = new File([new Uint8Array([1, 2, 3, 4])], "choir.sf2", { type: "application/octet-stream" });
+    Object.defineProperty(file, "arrayBuffer", { value: async () => new Uint8Array([1, 2, 3, 4]).buffer });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await flushAsyncChain();
+    expect(callOrder.slice(0, 2)).toEqual(["unlock", "loadLocalSoundFont:choir.sf2"]);
+
+    // Push update reaches mounted view
+    currentStatus = { activeEngineId: "studio-samples", requestedEngineId: "studio-samples", phase: "ready", progress: null, generation: 3 };
+    for (const cb of statusListeners) cb(currentStatus);
+    expect(statusEl.dataset.engine).toBe("studio-samples");
+
+    // Double dispose unsubscribes exactly once and ignores subsequent pushes
+    panels.dispose();
+    panels.dispose();
+    expect(unsubSpy).toHaveBeenCalledTimes(1);
+    currentStatus = { activeEngineId: "cc0-acoustic", requestedEngineId: "cc0-acoustic", phase: "ready", progress: null, generation: 4 };
+    for (const cb of statusListeners) cb(currentStatus);
+    expect(statusEl.dataset.engine).toBe("studio-samples");
+
+    // Legacy mock TimbrePanelHandle omitting syncSoundEngineStatus still works
+    const host2 = makeCoordinatorHost();
+    const panels2 = new LazyStudioPanels({
+      dispatch: () => undefined,
+      focusCanvas: () => undefined,
+      getLatestSnapshot: () => snap,
+      getStemExportSlot: () => null,
+      copyTextSafely: () => undefined,
+      floatingHost: host2.app,
+      anchors: host2.anchors,
+      pbCtrl,
+      pbAudition: { auditionChord: () => undefined },
+      pbSoundEngine,
+      loaders: {
+        timbrePanel: async (): Promise<TimbrePanelHandle> => ({
+          ...makeView("timbre-panel"),
+          syncQualityMode: () => undefined,
+        }),
+      },
+    });
+    panels2.render(snap);
+    await panels2.whenSettled();
+    panels2.dispose();
   });
 });

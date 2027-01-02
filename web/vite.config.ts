@@ -36,7 +36,7 @@ const CC0_ACOUSTIC_RE = /\/src\/playback\/(core\/cc0AcousticCatalog|adapters\/cc
 const SOUNDFONT_RE = /\/src\/playback\/(core\/soundfont\w*|adapters\/soundfont\w*)(\.|$)/;
 const AGENT_RE = /\/src\/core-client\/(wasmMcpClient|mcpTypes)(\.|$)|\/src\/editor\/adapters\/(agentBridgeModalView|browserAgentBridgeAdapter|byokComposeAdapter)(\.|$)/;
 const ARRANGE_RE = /\/src\/editor\/adapters\/(arrangeLeftDockView|arrangeNotationPaletteView|arrangeRightInspectorView|choralLinterRailView|ghostDiffBarView|miniDslStripView|cursorMicroHudView|onCanvasTokenView)(\.|$)/;
-const TIMBRE_RE = /\/src\/editor\/adapters\/timbrePanelView(\.|$)/;
+const TIMBRE_RE = /\/src\/editor\/adapters\/(timbrePanelView|timbreSoundEngineSection)(\.|$)/;
 const MODALS_RE = /\/src\/editor\/adapters\/(commandPaletteView|shortcutModalView|emptyPresetView)(\.|$)/;
 
 /**
