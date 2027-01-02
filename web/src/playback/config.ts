@@ -1,7 +1,13 @@
+import {
+  DEFAULT_SOUNDBANK_BASE_URL,
+  tryNormalizeSoundbankBaseUrl,
+} from "./core/soundbankManifest";
 import type { PlaybackLoggerPort, PlaybackQualityMode } from "./ports";
 
 export interface PlaybackConfig {
   readonly audioBaseUrl: string;
+  readonly soundbankBaseUrl: string;
+  readonly soundbankFetchTimeoutMs: number;
   readonly forceSynth: boolean;
   readonly qualityMode: PlaybackQualityMode;
   readonly studioManifestFile: string;
@@ -21,6 +27,8 @@ export interface PlaybackConfig {
 
 export const DEFAULT_PLAYBACK_CONFIG: Omit<PlaybackConfig, "forceSynth" | "logger"> = {
   audioBaseUrl: "./audio",
+  soundbankBaseUrl: DEFAULT_SOUNDBANK_BASE_URL,
+  soundbankFetchTimeoutMs: 15000,
   qualityMode: "fast-offline",
   studioManifestFile: "studio-bank.json",
   studioDecodeTimeoutMs: 4000,
@@ -76,17 +84,36 @@ function normalizeStudioManifestFile(raw: string | undefined): string {
   return trimmed.length > 0 ? trimmed : DEFAULT_PLAYBACK_CONFIG.studioManifestFile;
 }
 
+function normalizeSoundbankFetchTimeoutMs(raw: number | undefined): number {
+  if (raw === undefined || !Number.isFinite(raw)) {
+    return DEFAULT_PLAYBACK_CONFIG.soundbankFetchTimeoutMs;
+  }
+  return Math.max(1, Math.min(300_000, Math.round(raw)));
+}
+
+function readMetaEnv(): Readonly<Record<string, string | undefined>> | undefined {
+  return (import.meta as { env?: Readonly<Record<string, string | undefined>> }).env;
+}
+
 export function resolvePlaybackConfig(
   overrides?: Partial<PlaybackConfig>,
-  querySearch?: string
+  querySearch?: string,
+  env?: Readonly<Record<string, string | undefined>>
 ): PlaybackConfig {
   const forceSynth = overrides?.forceSynth ?? readForceSynthFromQuery(querySearch);
   const qualityMode: PlaybackQualityMode = forceSynth
     ? "fast-offline"
     : overrides?.qualityMode ?? readQualityModeFromQuery(querySearch);
+  const metaEnv = readMetaEnv();
+  const soundbankBaseUrl =
+    tryNormalizeSoundbankBaseUrl(overrides?.soundbankBaseUrl) ??
+    tryNormalizeSoundbankBaseUrl(env?.VITE_SOUNDBANK_BASE_URL ?? metaEnv?.VITE_SOUNDBANK_BASE_URL) ??
+    DEFAULT_SOUNDBANK_BASE_URL;
 
   return {
     audioBaseUrl: overrides?.audioBaseUrl ?? DEFAULT_PLAYBACK_CONFIG.audioBaseUrl,
+    soundbankBaseUrl,
+    soundbankFetchTimeoutMs: normalizeSoundbankFetchTimeoutMs(overrides?.soundbankFetchTimeoutMs),
     forceSynth,
     qualityMode,
     studioManifestFile: normalizeStudioManifestFile(overrides?.studioManifestFile),

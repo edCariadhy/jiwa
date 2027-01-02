@@ -1,6 +1,7 @@
 import type { InstrumentKind, PartTimbrePlan, TimedEvent } from "../contracts/playback";
 import type { PartRole, VoiceSlot } from "../contracts/score";
 import type { StudioBankCatalog, StudioBankFamily } from "./core/studioBankCatalog";
+import type { SoundbankManifest } from "./core/soundbankManifest";
 
 export type AudioUnlockStatus = "running" | "resuming" | "unavailable";
 
@@ -261,4 +262,134 @@ export interface AudioSpectrumFrame {
 
 export interface AudioSpectrumTapPort {
   sampleSpectrum(freqOut?: Uint8Array, waveOut?: Uint8Array): AudioSpectrumFrame | null;
+}
+
+export type SoundEngineId = "fast-offline" | "studio-samples" | "cc0-acoustic" | "soundfont";
+export type SoundEnginePhase = "idle" | "loading" | "ready" | "fallback" | "error";
+
+export type SoundEngineFallbackReason =
+  | "force-synth-locked"
+  | "not-registered"
+  | "load-failed"
+  | "activation-failed"
+  | "offline"
+  | "http-error"
+  | "timeout"
+  | "invalid-manifest"
+  | "cancelled"
+  | "disposed";
+
+export interface SoundbankProgressEvent {
+  readonly engineId?: SoundEngineId;
+  readonly phase: "manifest" | "asset";
+  readonly assetPath: string;
+  readonly loadedBytes: number;
+  readonly totalBytes: number | null;
+  readonly fraction: number | null;
+  readonly fromCache: boolean;
+}
+
+export interface SoundEngineStatus {
+  readonly activeEngineId: SoundEngineId;
+  readonly requestedEngineId: SoundEngineId;
+  readonly phase: SoundEnginePhase;
+  readonly progress: SoundbankProgressEvent | null;
+  readonly fallbackReason?: SoundEngineFallbackReason;
+  readonly detail?: string;
+  readonly generation: number;
+}
+
+export type SoundbankLoadFailureReason =
+  | "invalid-url"
+  | "offline"
+  | "http-error"
+  | "timeout"
+  | "invalid-manifest"
+  | "size-limit-exceeded"
+  | "aborted"
+  | "disposed";
+
+export interface SoundbankLoadFailure {
+  readonly ok: false;
+  readonly reason: SoundbankLoadFailureReason;
+  readonly detail: string;
+  readonly status?: number;
+}
+
+export type SoundbankManifestLoadResult =
+  | { readonly ok: true; readonly manifest: SoundbankManifest; readonly url: string; readonly fromCache: boolean }
+  | SoundbankLoadFailure;
+
+export type SoundbankAssetLoadResult =
+  | { readonly ok: true; readonly buffer: ArrayBuffer; readonly url: string; readonly bytes: number; readonly fromCache: boolean }
+  | SoundbankLoadFailure;
+
+export interface SoundbankLoadOptions {
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+  readonly onProgress?: (event: SoundbankProgressEvent) => void;
+  readonly engineId?: SoundEngineId;
+  readonly expectedBytes?: number;
+  readonly maxBytes?: number;
+  readonly versionToken?: string;
+  readonly bypassCache?: boolean;
+}
+
+export interface SoundbankLoaderPort {
+  loadManifest(manifestPath: string, options?: SoundbankLoadOptions): Promise<SoundbankManifestLoadResult>;
+  loadAsset(assetPath: string, options?: SoundbankLoadOptions): Promise<SoundbankAssetLoadResult>;
+  dispose(): void;
+}
+
+export interface SoundEnginePluginActivateOptions {
+  readonly signal: AbortSignal;
+  readonly onProgress?: (event: SoundbankProgressEvent) => void;
+  readonly events?: readonly TimedEvent[];
+}
+
+export type SoundEnginePluginActivateResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly reason: Exclude<SoundEngineFallbackReason, "force-synth-locked" | "not-registered">;
+      readonly detail: string;
+    };
+
+export interface SoundEnginePlugin {
+  readonly id: SoundEngineId;
+  activate(options: SoundEnginePluginActivateOptions): Promise<SoundEnginePluginActivateResult>;
+  getVoiceRenderer(): VoiceRendererPort | null;
+  deactivate(releaseFadeSec: number): void;
+  dispose(): void;
+}
+
+export type SoundEngineLoader = () => Promise<SoundEnginePlugin>;
+
+export type SoundEngineActivationResult =
+  | { readonly ok: true; readonly activeEngineId: SoundEngineId; readonly status: SoundEngineStatus }
+  | {
+      readonly ok: false;
+      readonly activeEngineId: SoundEngineId;
+      readonly reason: SoundEngineFallbackReason;
+      readonly detail: string;
+      readonly status: SoundEngineStatus;
+    };
+
+export interface SoundEngineRegistrar {
+  register(id: SoundEngineId, loader: SoundEngineLoader): void;
+}
+
+export interface SoundEngineRegistry {
+  activate(id: SoundEngineId, events?: readonly TimedEvent[]): Promise<SoundEngineActivationResult>;
+  getActiveVoiceRenderer(): VoiceRendererPort | null;
+  getStatus(): SoundEngineStatus;
+  onStatusChange(cb: (status: SoundEngineStatus) => void): () => void;
+  dispose(): void;
+}
+
+export interface SoundEngineControlPort {
+  getSoundEngine(): SoundEngineId;
+  setSoundEngine(id: SoundEngineId): Promise<SoundEngineActivationResult>;
+  getSoundEngineStatus(): SoundEngineStatus;
+  onSoundEngineStatus(cb: (status: SoundEngineStatus) => void): () => void;
 }
