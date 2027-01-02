@@ -115,7 +115,6 @@ export class WebAudioPlayer
   private readonly soundEngineStatusListeners = new Set<(status: SoundEngineStatus) => void>();
 
   private activeClockKind: ClockKind = "performance";
-  private stalledAudioTimeSec: number | null = null;
   private lastLoadedPlan: PlaybackPlan | null = null;
   private idlePrefetchTimer: ReturnType<typeof setTimeout> | null = null;
   private localSoundFontMeta: LocalSoundFontMetadata | null = null;
@@ -204,10 +203,6 @@ export class WebAudioPlayer
   }
 
   async play(fromSec?: number): Promise<void> {
-    if (this.isWarmPlayable()) {
-      this.audioSession.unlockSync();
-      this.maybePromoteAudioContextClock(fromSec);
-    }
     const clockNowSec = this.getActiveClock().nowSec();
     const res = this.session.dispatch({ type: "RequestPlay", fromSec, clockNowSec });
 
@@ -508,7 +503,6 @@ export class WebAudioPlayer
       this.idlePrefetchTimer = null;
     }
     this.lastLoadedPlan = null;
-    this.stalledAudioTimeSec = null;
     this.localSoundFontMeta = null;
     this.defaultLocalStorePromise = null;
     this.unsubRegistryStatus();
@@ -579,8 +573,6 @@ export class WebAudioPlayer
 
     const clockKind = DEFAULT_BACKEND_SELECTION_POLICY.resolveClockAfterProbe(clockAdvances);
     this.activeClockKind = clockKind;
-    this.stalledAudioTimeSec =
-      clockKind === "performance" ? this.audioSession.getCurrentTimeSec() : null;
 
     if (backend === "synth-fallback") {
       this.logEvent("info", "playback.fallback_engaged", {
@@ -671,30 +663,21 @@ export class WebAudioPlayer
         this.scheduler.stopLookahead();
         this.scheduler.stopPlayheadLoop();
         break;
-      case "ScheduleVoice": {
-        const cmd =
-          this.activeClockKind === "performance"
-            ? { ...effect.command, audioStartSec: this.toAudioTimeSec(effect.command.audioStartSec) }
-            : effect.command;
-        this.selectVoiceForCommand(cmd).scheduleNote(cmd);
+      case "ScheduleVoice":
+        this.selectVoiceForCommand(effect.command).scheduleNote(effect.command);
         break;
-      }
-      case "CancelVoicesFrom": {
-        const cancelFromSec = this.toAudioTimeSec(effect.audioStartSec);
-        this.getDistinctPluginVoice()?.cancelVoicesFrom(cancelFromSec);
-        this.studioVoice?.cancelVoicesFrom(cancelFromSec);
-        this.hybridVoice.cancelVoicesFrom(cancelFromSec);
-        this.synthVoice.cancelVoicesFrom(cancelFromSec);
+      case "CancelVoicesFrom":
+        this.getDistinctPluginVoice()?.cancelVoicesFrom(effect.audioStartSec);
+        this.studioVoice?.cancelVoicesFrom(effect.audioStartSec);
+        this.hybridVoice.cancelVoicesFrom(effect.audioStartSec);
+        this.synthVoice.cancelVoicesFrom(effect.audioStartSec);
         break;
-      }
-      case "FadeOutVoice": {
-        const atAudioSec = this.toAudioTimeSec(effect.atAudioSec);
-        this.getDistinctPluginVoice()?.fadeOutVoice(effect.voiceId, atAudioSec, effect.fadeSec);
-        this.studioVoice?.fadeOutVoice(effect.voiceId, atAudioSec, effect.fadeSec);
-        this.hybridVoice.fadeOutVoice(effect.voiceId, atAudioSec, effect.fadeSec);
-        this.synthVoice.fadeOutVoice(effect.voiceId, atAudioSec, effect.fadeSec);
+      case "FadeOutVoice":
+        this.getDistinctPluginVoice()?.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
+        this.studioVoice?.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
+        this.hybridVoice.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
+        this.synthVoice.fadeOutVoice(effect.voiceId, effect.atAudioSec, effect.fadeSec);
         break;
-      }
       case "SilenceVoices":
         this.getDistinctPluginVoice()?.stopAll(effect.fadeOutSec);
         this.studioVoice?.stopAll(effect.fadeOutSec);
@@ -702,7 +685,6 @@ export class WebAudioPlayer
         this.synthVoice.stopAll(effect.fadeOutSec);
         break;
       case "PlayAuditionChord":
-        this.audioSession.unlockSync();
         this.auditionVoice.playChord(effect.commands);
         break;
       case "StopAudition":
@@ -773,40 +755,6 @@ export class WebAudioPlayer
     return this.activeClockKind === "audio-context"
       ? this.audioContextClock
       : this.performanceClock;
-  }
-
-  private isWarmPlayable(): boolean {
-    return (
-      this.session.internalTransportState !== "disposed" &&
-      this.session.backendMode !== "idle" &&
-      this.session.clockKind !== "unprobed"
-    );
-  }
-
-  private maybePromoteAudioContextClock(fromSec?: number): void {
-    if (this.activeClockKind !== "performance" || this.stalledAudioTimeSec === null) {
-      return;
-    }
-    const state = this.session.internalTransportState;
-    const canAnchorFreshCursor =
-      state !== "starting" && (state !== "playing" || fromSec !== undefined);
-    if (!canAnchorFreshCursor) {
-      return;
-    }
-    if (this.audioSession.getCurrentTimeSec() <= this.stalledAudioTimeSec + 0.005) {
-      return;
-    }
-    this.activeClockKind = "audio-context";
-    this.stalledAudioTimeSec = null;
-    this.logEvent("info", "playback.clock_selected", { clock: "audio-context" });
-  }
-
-  private toAudioTimeSec(clockSec: number): number {
-    if (this.activeClockKind !== "performance") {
-      return clockSec;
-    }
-    const audioNow = this.audioSession.getCurrentTimeSec();
-    return Math.max(audioNow, audioNow + (clockSec - this.performanceClock.nowSec()));
   }
 
   private getActiveVoice(): VoiceRendererPort {

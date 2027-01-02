@@ -34,7 +34,7 @@ export const DEFAULT_PLAYBACK_CONFIG: Omit<PlaybackConfig, "forceSynth" | "logge
   studioDecodeTimeoutMs: 4000,
   reverbWetGain: 0.3,
   decodeTimeoutMs: 250,
-  clockProbeMs: 350,
+  clockProbeMs: 100,
   lookaheadIntervalMs: 25,
   lookaheadWindowSec: 0.1,
   minSwapLeadSec: 0.025,

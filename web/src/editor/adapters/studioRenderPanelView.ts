@@ -127,11 +127,11 @@ export class StudioRenderPanelViewModel {
   public readonly canAuditionStudio: boolean; public readonly isStale: boolean;
   public readonly downloadFilename: string;
 
-  private constructor(snap: EditorSnapshot, state: StudioRenderState, viewportWidth: number, hasAudio: boolean, promptText: string) {
+  private constructor(snap: EditorSnapshot, state: StudioRenderState, viewportWidth: number, hasAudio: boolean) {
     this.visible = snap.posture === "arrange" && snap.score !== null && viewportWidth >= 1024;
     this.scoreRevisionKey = snap.score ? `${snap.history.revision}:${scoreIdentity(snap.score)}` : "";
     this.isBusy = state.phase === "exporting-wav" || state.phase === "rendering";
-    this.canRender = this.visible && !this.isBusy && promptText.length >= 0;
+    this.canRender = this.visible && !this.isBusy;
     this.canAuditionStudio = hasAudio && state.phase === "ready";
     this.isStale = this.canAuditionStudio && state.isStale;
     this.statusText = statusLabelForPhase(state.phase);
@@ -139,8 +139,8 @@ export class StudioRenderPanelViewModel {
     this.downloadFilename = buildDownloadFilename(snap.score, state.renderedMimeType, state.renderedFilenameHint);
     Object.freeze(this);
   }
-  public static from(snap: EditorSnapshot, state: StudioRenderState, viewportWidth: number, hasAudio: boolean, promptText: string): StudioRenderPanelViewModel {
-    return new StudioRenderPanelViewModel(snap, state, viewportWidth, hasAudio, promptText);
+  public static from(snap: EditorSnapshot, state: StudioRenderState, viewportWidth: number, hasAudio: boolean): StudioRenderPanelViewModel {
+    return new StudioRenderPanelViewModel(snap, state, viewportWidth, hasAudio);
   }
 }
 
@@ -359,7 +359,7 @@ export class StudioRenderPanelView {
   private handleDownloadClick(): void {
     const payload = this.audition.getPayload();
     if (!payload || !this.lastSnap) return;
-    const vm = StudioRenderPanelViewModel.from(this.lastSnap, this.state, this.resolveViewportWidth(), true, this.promptInput.value);
+    const vm = StudioRenderPanelViewModel.from(this.lastSnap, this.state, this.resolveViewportWidth(), true);
     this.deps.downloadAudioFile(vm.downloadFilename, payload.bytes, payload.mimeType);
   }
   private applyTransition(cmd: Parameters<typeof StudioRenderPolicy.reduce>[1]): void {
@@ -412,7 +412,7 @@ export class StudioRenderPanelView {
   }
   private syncUi(): void {
     if (!this.lastSnap) return;
-    const vm = StudioRenderPanelViewModel.from(this.lastSnap, this.state, this.resolveViewportWidth(), this.audition.hasAudio(), this.promptInput.value);
+    const vm = StudioRenderPanelViewModel.from(this.lastSnap, this.state, this.resolveViewportWidth(), this.audition.hasAudio());
     this.renderBtn.disabled = !vm.canRender; this.cancelBtn.hidden = !vm.isBusy;
     this.statusEl.textContent = vm.statusText;
     this.errorEl.textContent = vm.errorText; this.errorEl.hidden = vm.errorText.length === 0;

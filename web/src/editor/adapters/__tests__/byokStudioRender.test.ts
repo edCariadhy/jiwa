@@ -264,11 +264,12 @@ describe("ByokStudioRenderAdapter & StudioRenderPanelView (Wave 2)", () => {
     const files = new FakeFiles();
     const capturedReqs: StemExportRequest[] = [];
     const stemExporter: StemExportPort = { renderStem: (req) => { capturedReqs.push(req); return makeStemResult(); } };
-    let renderSawUnlockedBusy = false;
+    const deferredRender = createDeferred<StudioRenderResult>();
+    const renderStarted = createDeferred<void>();
     const renderPort: StudioRenderPort = {
-      renderAudio: async () => {
-        renderSawUnlockedBusy = true;
-        return { ok: true, audioBytes: WAV_BYTES, mimeType: "audio/wav", provider: "replicate" };
+      renderAudio: () => {
+        renderStarted.resolve();
+        return deferredRender.promise;
       },
     };
     const root = document.createElement("div");
@@ -290,9 +291,25 @@ describe("ByokStudioRenderAdapter & StudioRenderPanelView (Wave 2)", () => {
     (root.querySelector('[data-testid="studio-render-key"]') as HTMLInputElement).value = TEST_KEY;
     (root.querySelector('[data-testid="studio-render-prompt"]') as HTMLTextAreaElement).value = PROMPT;
     (root.querySelector('[data-testid="studio-render-btn"]') as HTMLButtonElement).click();
+    await renderStarted.promise;
+
+    // While remote renderAudio() is still pending, ShareSheet must NOT see a held busy lock or mutated status text.
+    (root.querySelector('[data-testid="share-trigger"]') as HTMLButtonElement).click();
+    await shell.whenPanelsSettled();
+    const audioSlot = root.querySelector('[data-testid="share-audio-slot"]') as HTMLElement;
+    const fullExportBtn = root.querySelector('[data-testid="export-stem-full"]') as HTMLButtonElement;
+    const statusEl = root.querySelector('[data-testid="stem-export-status"]') as HTMLElement;
+    expect(audioSlot.getAttribute("aria-busy")).toBe("false");
+    expect(fullExportBtn.disabled).toBe(false);
+    expect(statusEl.textContent).toBe("");
+    expect(statusEl.hidden).toBe(true);
+    for (const partBtn of root.querySelectorAll<HTMLButtonElement>('[data-testid^="export-stem-part-"]')) {
+      expect(partBtn.disabled).toBe(false);
+    }
+
+    deferredRender.resolve({ ok: true, audioBytes: WAV_BYTES, mimeType: "audio/wav", provider: "replicate" });
     await flushAsync();
 
-    expect(renderSawUnlockedBusy).toBe(true);
     expect(capturedReqs).toHaveLength(1);
     expect(capturedReqs[0]!.sampleRate).toBe(22050);
     expect(capturedReqs[0]!.mix.mode).toBe("full");
