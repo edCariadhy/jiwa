@@ -447,74 +447,76 @@ button, input, select, textarea {
   display: none;
 }
 
-/* Figma/MuseScore Studio Home: 2-col Ode to Joy hero above 3-col start cards */
+/* Figma/Composio-rhythm product-first Studio Home above below-the-fold start cards */
 .jiwa-studio-home {
   max-width: 1180px;
   margin: var(--space-0) auto;
-  padding: var(--space-5) var(--space-6) var(--space-7);
+  padding: var(--space-4) var(--space-6) var(--space-8);
   display: flex;
   flex-direction: column;
-  gap: var(--space-5);
+  gap: var(--space-7);
   box-sizing: border-box;
   width: 100%;
-  text-align: left;
+  text-align: center;
 }
 .jiwa-hero {
-  display: grid;
-  grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
-  gap: var(--space-7);
-  width: 100%;
-  margin: var(--space-0);
-  padding: var(--space-4) var(--space-0) var(--space-2);
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  text-align: left;
+  justify-content: center;
+  gap: var(--space-5);
+  width: 100%;
+  min-height: calc(100svh - var(--header-height) - var(--space-6));
+  margin: var(--space-0);
+  padding: var(--space-5) var(--space-0) var(--space-4);
+  text-align: center;
   background: transparent;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   box-sizing: border-box;
 }
-.jiwa-hero-left {
+.jiwa-hero-copy {
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: var(--space-3);
+  max-width: 780px;
+  width: 100%;
   min-width: 0;
 }
 .jiwa-hero-title {
   margin: var(--space-0);
   font-family: var(--font-display);
-  font-size: clamp(36px, 4vw, 52px);
-  line-height: 1.04;
+  font-size: clamp(34px, 4.2vw, 52px);
+  line-height: 1.06;
   letter-spacing: -0.02em;
   font-optical-sizing: auto;
   font-weight: 400;
   color: var(--ink-primary);
+  text-wrap: balance;
 }
 .jiwa-hero-subtitle {
   margin: var(--space-0);
-  font-size: var(--text-md);
-  line-height: 1.45;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
   color: var(--text-muted);
-}
-.jiwa-hero-audition-card {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-0);
-  border: 0;
-  border-top: 1px solid var(--border-hairline);
-  border-bottom: 1px solid var(--border-hairline);
-  border-radius: 0;
-  background: transparent;
+  max-width: 58ch;
 }
 .jiwa-hero-play-btn {
   min-height: var(--control-height-md);
-  padding: var(--space-0) var(--space-4);
+  padding: var(--space-0) var(--space-3);
+  background: transparent;
+  color: var(--ink-primary);
+  border: 1px solid var(--border-subtle);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.jiwa-hero-play-btn[aria-pressed="true"] {
   background: var(--accent-cta);
   color: #FFFFFF;
   border-color: var(--accent-cta);
-  font-weight: 600;
 }
 .jiwa-hero-play-btn:hover {
   border-color: var(--accent-spark);
@@ -544,7 +546,6 @@ button, input, select, textarea {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  margin-left: auto;
 }
 .jiwa-hero-voice-btn {
   min-width: var(--control-height-sm);
@@ -560,47 +561,116 @@ button, input, select, textarea {
 .jiwa-hero-secondary-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
 }
 .jiwa-hero-cta {
-  min-height: var(--control-height-md);
-  padding: var(--space-0) var(--space-4);
+  min-height: var(--touch-target-min);
+  padding: var(--space-0) var(--space-5);
+  background: var(--accent-cta);
+  color: #FFFFFF;
+  border: 1px solid var(--accent-cta);
+  border-radius: var(--radius-lg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-md);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.jiwa-hero-cta--primary {
   background: var(--accent-cta);
   color: #FFFFFF;
   border-color: var(--accent-cta);
-  font-weight: 600;
+}
+.jiwa-hero-cta--secondary {
+  background: transparent;
+  color: var(--ink-primary);
+  border-color: var(--border-subtle);
+}
+.jiwa-hero-cta--secondary:hover {
+  border-color: var(--ink-primary);
 }
 .jiwa-hero-preview-card {
+  width: 100%;
+  max-width: 980px;
   background: transparent;
   color: var(--sheet-ink);
   border: 0;
+  border-top: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
   border-radius: 0;
-  padding: var(--space-0);
+  padding: var(--space-3) var(--space-0);
   box-shadow: none;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
+  text-align: left;
 }
 .jiwa-hero-preview-header {
   display: flex;
-  align-items: baseline;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-3);
   border-bottom: 1px solid var(--border-hairline);
   padding-bottom: var(--space-2);
+}
+.jiwa-hero-preview-ident {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.jiwa-hero-preview-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
 }
 .jiwa-hero-preview-title {
   font-family: var(--font-display);
   font-size: var(--text-xl);
   color: var(--sheet-ink);
 }
+.jiwa-hero-preview-composer {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
 .jiwa-hero-preview-meta {
   font-size: var(--text-xs);
   color: var(--text-muted);
   font-family: var(--font-mono);
 }
+.jiwa-hero-preview-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.jiwa-hero-stage-canvas {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+.jiwa-hero-viz,
+[data-testid="hero-audio-viz"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  z-index: 0;
+}
 .jiwa-hero-preview-svg {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: auto;
   display: block;
@@ -756,6 +826,7 @@ button, input, select, textarea {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-4);
   width: 100%;
+  text-align: left;
 }
 .jiwa-studio-home-card {
   display: flex;
@@ -801,15 +872,19 @@ button, input, select, textarea {
 @media (max-width: 959px) {
   .jiwa-studio-home {
     padding: var(--space-3) var(--space-3) var(--space-6);
-    gap: var(--space-4);
+    gap: var(--space-5);
   }
   .jiwa-hero {
-    grid-template-columns: 1fr;
+    min-height: auto;
     gap: var(--space-4);
-    padding: var(--space-2) var(--space-0);
+    padding: var(--space-3) var(--space-0) var(--space-2);
   }
-  .jiwa-hero-voice-row {
-    margin-left: var(--space-0);
+  .jiwa-hero-preview-header {
+    align-items: flex-start;
+  }
+  .jiwa-hero-preview-controls {
+    width: 100%;
+    justify-content: space-between;
   }
   .jiwa-studio-home-grid {
     grid-template-columns: 1fr;
@@ -2139,6 +2214,7 @@ button, input, select, textarea {
   .jiwa-boot-loader,
   .jiwa-boot-loader-spinner,
   .jiwa-hero-wave-bar,
+  .jiwa-hero-viz,
   .jiwa-playhead--pulse-a,
   .jiwa-playhead--pulse-b,
   .jiwa-rehearse-dock,

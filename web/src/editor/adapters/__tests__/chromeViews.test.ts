@@ -635,9 +635,26 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     const emit = (state: HeroAuditionState) => { listener?.(state); };
     expect(hero.root.dataset.testid).toBe("studio-home");
     expect(hero.root.classList.contains("jiwa-empty-picker")).toBe(true);
+    expect(hero.root.querySelector(".jiwa-hero-title")?.textContent).toBe(
+      "Choral & ensemble notation, alive in your browser.",
+    );
+    expect(hero.root.querySelector(".jiwa-hero-subtitle")?.textContent).toContain("musicians");
+    expect(hero.root.querySelector(".jiwa-hero-subtitle")?.textContent).toContain("MCP");
+    expect(hero.root.querySelector(".jiwa-hero-eyebrow")).toBeNull();
     expect(hero.root.querySelector('[data-testid="hero-preview-card"]')).not.toBeNull();
     expect(hero.root.querySelector('[data-testid="hero-waveform"]')).not.toBeNull();
-    expect(hero.root.querySelector('[data-testid="hero-open-score-btn"]')?.textContent).toBe("Open Demo: Ode to Joy");
+    expect(hero.root.querySelector('[data-testid="hero-audio-viz"]')).not.toBeNull();
+
+    const getStartedBtn = hero.root.querySelector('[data-testid="hero-get-started-btn"]') as HTMLButtonElement;
+    expect(getStartedBtn.textContent).toBe("Get Started");
+    getStartedBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "SelectPreset", preset: "satb-choir" });
+
+    const openDemoBtn = hero.root.querySelector('[data-testid="hero-open-score-btn"]') as HTMLButtonElement;
+    expect(openDemoBtn.textContent).toBe("Try Ode to Joy");
+    openDemoBtn.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "LoadDemoRequested" });
+
     expect(hero.root.querySelector(".jiwa-hero-preview-title")?.textContent).toBe("Ode to Joy");
     expect(hero.root.querySelector(".jiwa-hero-preview-meta")?.textContent).toBe("16 bars · SATB · D Major");
     expect(hero.root.textContent).toContain("Ludwig van Beethoven");
@@ -900,8 +917,12 @@ describe("Chrome Detox & Arrange Views (EUI-5)", () => {
     });
 
     const view = new EmptyPresetView(dispatch, { togglePlay, toggleVoice, stop, subscribe });
+    const vizCanvas = view.root.querySelector('[data-testid="hero-audio-viz"]') as HTMLCanvasElement;
+    expect(vizCanvas).not.toBeNull();
+    expect(vizCanvas.parentElement?.classList.contains("jiwa-hero-stage-canvas")).toBe(true);
     const svg = view.root.querySelector('[data-testid="hero-voice-flow-svg"]') as SVGSVGElement;
     expect(svg).not.toBeNull();
+    expect(svg.parentElement).toBe(vizCanvas.parentElement);
     expect(svg.getAttribute("data-playing")).toBe("false");
 
     const conduits = Array.from(svg.querySelectorAll(".jiwa-flow-conduit"));
