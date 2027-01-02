@@ -14,6 +14,7 @@ import { FetchWebAudioSampleLoader } from "./adapters/sampleLoader";
 import { LazySoundbankLoader } from "./adapters/lazySoundbankLoader";
 import {
   LazySoundEngineRegistry,
+  createLazyCc0AcousticEngineLoader,
   createLazyStudioEngineLoader,
 } from "./adapters/soundEngineRegistry";
 import { StudioSampleLoader } from "./adapters/studioSampleLoader";
@@ -170,6 +171,16 @@ export function createLiveWebAudioPlayerCore(
       releaseFadeSec: config.releaseFadeSec,
       studioDecodeTimeoutMs: config.studioDecodeTimeoutMs,
       isEnabled: () => playerRef?.getSoundEngine() === "studio-samples",
+    })
+  );
+  soundEngineRegistry.register(
+    "cc0-acoustic",
+    createLazyCc0AcousticEngineLoader({
+      soundbankLoader,
+      audioSession,
+      mixBus,
+      fallbackVoice: hybridVoice,
+      releaseFadeSec: config.releaseFadeSec,
     })
   );
   options?.registerSoundEngines?.({

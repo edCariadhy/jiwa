@@ -4,6 +4,7 @@ import {
   type SoundEngineEffect,
 } from "../core/soundEngineMachine";
 import type {
+  SoundbankLoaderPort,
   SoundEngineActivationResult,
   SoundEngineFallbackReason,
   SoundEngineId,
@@ -89,6 +90,25 @@ export function createLazyStudioEngineLoader(deps: LazyStudioEngineLoaderDeps): 
         voice.stopAll(deps.releaseFadeSec);
       },
     };
+  };
+}
+
+export interface LazyCc0AcousticEngineLoaderDeps {
+  readonly soundbankLoader: SoundbankLoaderPort;
+  readonly audioSession: WebAudioSessionAdapter;
+  readonly mixBus: WebAudioPartMixBusAdapter;
+  readonly fallbackVoice: VoiceRendererPort;
+  readonly manifestPath?: string;
+  readonly releaseFadeSec?: number;
+}
+
+/** Lazy dynamic import() loader isolating Cc0AcousticEngine in its own chunk. */
+export function createLazyCc0AcousticEngineLoader(
+  deps: LazyCc0AcousticEngineLoaderDeps
+): SoundEngineLoader {
+  return async (): Promise<SoundEnginePlugin> => {
+    const { Cc0AcousticEngine } = await import("./cc0AcousticEngine");
+    return new Cc0AcousticEngine(deps);
   };
 }
 
