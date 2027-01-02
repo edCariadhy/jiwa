@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { BuiltinTimbrePresetID, PartTimbrePlan, PlaybackPlan } from "../contracts";
+import type { BuiltinTimbrePresetID, PartTimbrePlan, PlaybackPlan, TimedEvent } from "../contracts";
 import { buildAbideWithMeEightBarPlan, createPlaybackTestHarness } from "./__tests__/harness";
 import { HybridAuditionVoiceAdapter } from "./adapters/auditionVoice";
 import { HybridSampleVoiceAdapter } from "./adapters/hybridVoiceRenderer";
@@ -10,7 +10,9 @@ import type { DecodedAudioAsset, SampleLoaderPort, ScheduledNoteCommand } from "
 import { PlaybackDomainError } from "./core/errors";
 import { HotSwapReconciler, SustainingVoiceLedger } from "./core/hotSwap";
 import { DEFAULT_PART_MIX_POLICY } from "./core/mixAndStage";
+import { LookaheadWindowPolicy, PlayheadCursor } from "./core/policies";
 import { buildBusAndMixEffects } from "./core/sessionHelpers";
+import { StemRenderSpec, renderStemWav } from "./core/stemExporter";
 import { velocityToBrightnessScale, velocityToMusicalGain } from "./core/studioExpression";
 import {
   BUILTIN_TIMBRE_PRESETS,
@@ -870,5 +872,299 @@ describe("WPD-05: live multi-vowel formant morphing & dynamic mix-bus switching"
     headlessBus.dispose();
     expect(fetchSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
+  });
+});
+
+function buildQuartetBar2Plan(options?: {
+  readonly partTimbres?: readonly PartTimbrePlan[];
+  readonly evOverrides?: Partial<Record<"ev-4" | "ev-5" | "ev-6", string | undefined>>;
+  readonly extraSimultaneousEvent?: TimedEvent;
+}): PlaybackPlan {
+  // 4/4 at 96 BPM -> 1 beat = 0.625s, 1 measure = 2.5s
+  const beatSec = 0.625;
+  const measureSec = 2.5;
+  const ov = options?.evOverrides ?? {
+    "ev-4": "pizzicato-strings",
+    "ev-5": "pizzicato-strings",
+  };
+  const makeEvent = (
+    eventId: "ev-4" | "ev-5" | "ev-6",
+    startBeatNum: number,
+    durBeatNum: number,
+    midiPitch: number
+  ): TimedEvent => {
+    const base: TimedEvent = {
+      eventId,
+      partId: "p-vln1",
+      staffId: "s-vln1",
+      voiceSlot: 0,
+      measureId: "m2",
+      instrument: "strings",
+      startBeat: { num: startBeatNum, den: 1 },
+      durationBeat: { num: durBeatNum, den: 1 },
+      startSec: startBeatNum * beatSec,
+      durationSec: durBeatNum * beatSec,
+      timingOffsetUs: 0,
+      midiPitch,
+      velocity: 84,
+      endVelocity: 84,
+    };
+    return eventId in ov && ov[eventId] !== undefined
+      ? { ...base, timbrePresetId: ov[eventId] }
+      : base;
+  };
+  const events: TimedEvent[] = [
+    makeEvent("ev-4", 0, 1, 77), // F5 pizz
+    makeEvent("ev-5", 1, 1, 79), // G5 pizz
+    makeEvent("ev-6", 2, 2, 81), // A5 arco (omitted override)
+  ];
+  if (options?.extraSimultaneousEvent) {
+    events.push(options.extraSimultaneousEvent);
+    events.sort((a, b) => a.startSec - b.startSec);
+  }
+  const partTimbres =
+    options && "partTimbres" in options
+      ? options.partTimbres
+      : [makeTimbrePlan("bowed-strings", { partId: "p-vln1" })];
+  return {
+    scoreRevision: 1,
+    tempoBpm: 96,
+    totalDurationBeat: { num: 4, den: 1 },
+    totalDurationSec: measureSec,
+    ...(partTimbres !== undefined ? { partTimbres } : {}),
+    events,
+    playheadSpans: [
+      {
+        eventId: "ev-4",
+        partId: "p-vln1",
+        staffId: "s-vln1",
+        measureId: "m2",
+        startBeat: { num: 0, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: 0,
+        durationSec: beatSec,
+      },
+      {
+        eventId: "ev-5",
+        partId: "p-vln1",
+        staffId: "s-vln1",
+        measureId: "m2",
+        startBeat: { num: 1, den: 1 },
+        durationBeat: { num: 1, den: 1 },
+        startSec: beatSec,
+        durationSec: beatSec,
+      },
+      {
+        eventId: "ev-6",
+        partId: "p-vln1",
+        staffId: "s-vln1",
+        measureId: "m2",
+        startBeat: { num: 2, den: 1 },
+        durationBeat: { num: 2, den: 1 },
+        startSec: 2 * beatSec,
+        durationSec: 2 * beatSec,
+      },
+    ],
+    measureSpans: [
+      {
+        measureId: "m2",
+        measureIndex: 0,
+        measureNumber: 2,
+        startBeat: { num: 0, den: 1 },
+        durationBeat: { num: 4, den: 1 },
+        startSec: 0,
+        durationSec: measureSec,
+        beatDurationSec: beatSec,
+      },
+    ],
+  };
+}
+
+describe("WPD-06: mid-piece per-event timbrePresetId validation, lookup, hot-swap, and stem export", () => {
+  it("AC-8: accepts omitted/builtin/custom non-empty timbrePresetId and rejects empty, whitespace, null, and non-strings", () => {
+    for (const validId of [undefined, "bowed-strings", "pizzicato-strings", "custom-chamber-harp"]) {
+      const dto = buildQuartetBar2Plan({ evOverrides: { "ev-4": validId } });
+      expect(() => ValidatedPlaybackPlan.fromDTO(dto)).not.toThrow();
+    }
+
+    const invalidValues: readonly unknown[] = ["", "   \t\n", null, 42, true, {}, []];
+    for (const bad of invalidValues) {
+      const dto = buildQuartetBar2Plan();
+      const tampered: PlaybackPlan = {
+        ...dto,
+        events: dto.events.map((ev) =>
+          ev.eventId === "ev-4"
+            ? ({ ...ev, timbrePresetId: bad } as unknown as TimedEvent)
+            : ev
+        ),
+      };
+      try {
+        ValidatedPlaybackPlan.fromDTO(tampered);
+        expect.fail(`Expected ErrInvalidPlaybackPlan for timbrePresetId=${JSON.stringify(bad)}`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(PlaybackDomainError);
+        expect((err as PlaybackDomainError).code).toBe("ErrInvalidPlaybackPlan");
+      }
+    }
+  });
+
+  it("AC-9: resolves per-event overrides via memoized non-mutating lookup with prototype-key safety and multi-part isolation", () => {
+    const customBowed = makeTimbrePlan("bowed-strings", { partId: "p-vln1", brightnessPct: 82 });
+    const customVln2 = makeTimbrePlan("bowed-strings", { partId: "p-vln2", brightnessPct: 60 });
+    const plan = ValidatedPlaybackPlan.fromDTO(
+      buildQuartetBar2Plan({ partTimbres: [customBowed, customVln2] })
+    );
+    const partBase = plan.timbreProfileForPart("p-vln1")!;
+    const snapshotTimbre = plan.timbreForPart("p-vln1");
+    const snapshotEntries = plan.partTimbreEntries().map((e) => ({ ...e }));
+
+    // Omitted or self-matching override returns exact partBase preserving custom shaping.
+    expect(plan.timbreProfileForEvent({ partId: "p-vln1" })).toBe(partBase);
+    expect(plan.timbreProfileForEvent({ partId: "p-vln1", timbrePresetId: "bowed-strings" })).toBe(partBase);
+    expect(plan.timbreForEvent({ partId: "p-vln1" })?.brightnessPct).toBe(82);
+
+    // Built-in override returns memoized immutable TimbreProfileVO.
+    const pizzRef1 = plan.timbreProfileForEvent({ partId: "p-vln1", timbrePresetId: "pizzicato-strings" })!;
+    const pizzRef2 = plan.timbreProfileForEvent({ partId: "p-vln1", timbrePresetId: "pizzicato-strings" })!;
+    expect(pizzRef1.dto.presetId).toBe("pizzicato-strings");
+    expect(pizzRef1.dto.partId).toBe("p-vln1");
+    expect(pizzRef2).toBe(pizzRef1);
+    expect(plan.timbreForEvent({ partId: "p-vln1", timbrePresetId: "pizzicato-strings" })).toEqual(pizzRef1.toDTO());
+
+    // Distinct parts overriding to the same preset must not collide in the cache.
+    const vln2Pizz = plan.timbreProfileForEvent({ partId: "p-vln2", timbrePresetId: "pizzicato-strings" })!;
+    expect(vln2Pizz).not.toBe(pizzRef1);
+    expect(vln2Pizz.dto.partId).toBe("p-vln2");
+    expect(vln2Pizz.dto.presetId).toBe("pizzicato-strings");
+
+    // Unknown custom ID and prototype keys fall back deterministically to partBase.
+    for (const fallbackKey of ["unknown-future-preset", "constructor", "toString", "__proto__"]) {
+      expect(plan.timbreProfileForEvent({ partId: "p-vln1", timbrePresetId: fallbackKey })).toBe(partBase);
+    }
+
+    // Reverse switch: pizzicato part base overriding back to bowed-strings.
+    const pizzBasePlan = ValidatedPlaybackPlan.fromDTO(
+      buildQuartetBar2Plan({
+        partTimbres: [makeTimbrePlan("pizzicato-strings", { partId: "p-vln1" })],
+      })
+    );
+    const revBowed = pizzBasePlan.timbreProfileForEvent({ partId: "p-vln1", timbrePresetId: "bowed-strings" })!;
+    expect(revBowed.dto.presetId).toBe("bowed-strings");
+    expect(pizzBasePlan.timbreForPart("p-vln1")?.presetId).toBe("pizzicato-strings");
+
+    // Legacy plan without partTimbres still resolves built-in override.
+    const legacyPlan = ValidatedPlaybackPlan.fromDTO(buildQuartetBar2Plan({ partTimbres: undefined }));
+    const legacyPizz = legacyPlan.timbreProfileForEvent({ partId: "p-vln1", timbrePresetId: "pizzicato-strings" })!;
+    expect(legacyPizz.dto.presetId).toBe("pizzicato-strings");
+    expect(legacyPlan.timbreProfileForEvent({ partId: "p-vln1" })).toBeUndefined();
+
+    // Non-mutation invariant.
+    expect(plan.timbreForPart("p-vln1")).toEqual(snapshotTimbre);
+    expect(plan.partTimbreEntries()).toEqual(snapshotEntries);
+  });
+
+  it("AC-10: propagates per-event timbrePresetId through LookaheadWindowPolicy, HotSwapReconciler, and StemExporter", () => {
+    const pizzPlan = ValidatedPlaybackPlan.fromDTO(buildQuartetBar2Plan());
+    const allBowedPlan = ValidatedPlaybackPlan.fromDTO(buildQuartetBar2Plan({ evOverrides: {} }));
+    const bowedSig = computeTimbreSignature(makeTimbrePlan("bowed-strings", { partId: "p-vln1" }));
+    const pizzSig = computeTimbreSignature(makeTimbrePlan("pizzicato-strings", { partId: "p-vln1" }));
+
+    // 1. LookaheadWindowPolicy emits pizzicato on ev-4/ev-5 and bowed on ev-6.
+    const lookahead = new LookaheadWindowPolicy();
+    const collected = lookahead.collectDueNotes(pizzPlan, PlayheadCursor.initial(), 0, 3.0);
+    expect(collected.commands.map((c) => [c.eventId, c.timbre?.presetId])).toEqual([
+      ["ev-4", "pizzicato-strings"],
+      ["ev-5", "pizzicato-strings"],
+      ["ev-6", "bowed-strings"],
+    ]);
+    expect(collected.ledgerEntries.map((l) => [l.eventId, l.timbreSignature])).toEqual([
+      ["ev-4", pizzSig],
+      ["ev-5", pizzSig],
+      ["ev-6", bowedSig],
+    ]);
+
+    // 2. HotSwapReconciler compares timbre signatures per candidate event.
+    const reconciler = new HotSwapReconciler();
+    const bowedLedger = SustainingVoiceLedger.empty().record([
+      {
+        voiceId: "v-ev4-bowed",
+        eventId: "ev-4",
+        partId: "p-vln1",
+        staffId: "s-vln1",
+        voiceSlot: 0,
+        instrument: "strings",
+        midiPitch: 77,
+        startSongSec: 0,
+        endSongSec: 0.625,
+        audioStartSec: 0,
+        audioEndSec: 0.625,
+        timbreSignature: bowedSig,
+      },
+    ]);
+    const swapToPizz = reconciler.reconcile(bowedLedger, pizzPlan, 0.2, 0.2, 0.2, false);
+    expect(swapToPizz.fadeOutIds).toEqual(["v-ev4-bowed"]);
+    expect(swapToPizz.keepIds.size).toBe(0);
+
+    // Mutant killer: ev-5 stays pizzicato while a simultaneous voice on p-vln1 switches to bowed-strings.
+    const multiVoiceNext = ValidatedPlaybackPlan.fromDTO(
+      buildQuartetBar2Plan({
+        extraSimultaneousEvent: {
+          eventId: "ev-5b",
+          partId: "p-vln1",
+          staffId: "s-vln1",
+          voiceSlot: 1,
+          measureId: "m2",
+          instrument: "strings",
+          timbrePresetId: "bowed-strings",
+          startBeat: { num: 1, den: 1 },
+          durationBeat: { num: 1, den: 1 },
+          startSec: 0.625,
+          durationSec: 0.625,
+          timingOffsetUs: 0,
+          midiPitch: 72,
+          velocity: 84,
+          endVelocity: 84,
+        },
+      })
+    );
+    const pizzLedger = SustainingVoiceLedger.empty().record([
+      {
+        voiceId: "v-ev5-pizz",
+        eventId: "ev-5",
+        partId: "p-vln1",
+        staffId: "s-vln1",
+        voiceSlot: 0,
+        instrument: "strings",
+        midiPitch: 79,
+        startSongSec: 0.625,
+        endSongSec: 1.25,
+        audioStartSec: 0.625,
+        audioEndSec: 1.25,
+        timbreSignature: pizzSig,
+      },
+    ]);
+    const keepPizz = reconciler.reconcile(pizzLedger, multiVoiceNext, 0.8, 0.8, 0.8, false);
+    expect(keepPizz.keepIds.has("v-ev5-pizz")).toBe(true);
+    expect(keepPizz.fadeOutIds).toEqual([]);
+
+    // 3. StemExporter resolves plucked ADSR/recipe for ev-4/ev-5 and bowed for ev-6, producing distinct WAV bytes.
+    const mix = { mode: "full" as const, focusedPartId: null, mutedPartIds: [] };
+    const pizzReq = { plan: buildQuartetBar2Plan(), mix, sampleRate: 8000 };
+    const bowedReq = { plan: buildQuartetBar2Plan({ evOverrides: {} }), mix, sampleRate: 8000 };
+    const spec = StemRenderSpec.fromRequest(pizzReq);
+    const notes = spec.collectRenderableNotes();
+    expect(notes).toHaveLength(3);
+    expect(notes[0]!.adsr.attackSec).toBeCloseTo(0.003, 6);
+    expect(notes[0]!.recipe.sustainRatio).toBeCloseTo(0.08, 6);
+    expect(notes[1]!.adsr.attackSec).toBeCloseTo(0.003, 6);
+    expect(notes[1]!.recipe.sustainRatio).toBeCloseTo(0.08, 6);
+    expect(notes[2]!.adsr.attackSec).toBeCloseTo(0.075, 6);
+    expect(notes[2]!.recipe.sustainRatio).toBeCloseTo(0.9, 6);
+
+    const pizzWav = renderStemWav(pizzReq).wavBytes;
+    const bowedWav = renderStemWav(bowedReq).wavBytes;
+    expect(Buffer.compare(Buffer.from(pizzWav), Buffer.from(bowedWav))).not.toBe(0);
+    expect(spec.plan.timbreForPart("p-vln1")?.presetId).toBe("bowed-strings");
+    expect(allBowedPlan.timbreForPart("p-vln1")?.presetId).toBe("bowed-strings");
   });
 });
