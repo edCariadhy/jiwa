@@ -1,4 +1,6 @@
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
+import type { HeroAudioSpectrumFrame } from "./heroAuditionController";
+import { HeroAudioVisualizer } from "./heroAudioVisualizer";
 
 export type HeroVoiceRole = "soprano" | "alto" | "tenor" | "bass";
 
@@ -13,6 +15,10 @@ export interface HeroAuditionCallbacks {
   toggleVoice(role: HeroVoiceRole): void;
   stop(): void;
   subscribe(listener: (state: HeroAuditionState) => void): () => void;
+  sampleAudioFrame?(
+    freqOut?: Uint8Array,
+    waveOut?: Uint8Array,
+  ): HeroAudioSpectrumFrame | null;
 }
 
 interface VoiceFlowLane {
@@ -27,50 +33,14 @@ interface VoiceFlowLane {
 }
 
 const VOICE_FLOW_LANES: readonly VoiceFlowLane[] = [
-  {
-    role: "soprano",
-    short: "S",
-    label: "Soprano",
-    colorVar: "var(--v-soprano)",
-    topY: 26,
-    centerY: 36,
-    pulseDelay: "0s",
-    // F#4, F#4, G4, A4 | A4, G4, F#4, E4 (treble)
-    noteOffsets: [17.5, 17.5, 15, 12.5, 12.5, 15, 17.5, 20],
-  },
-  {
-    role: "alto",
-    short: "A",
-    label: "Alto",
-    colorVar: "var(--v-alto)",
-    topY: 86,
-    centerY: 96,
-    pulseDelay: "0.55s",
-    // D4, D4, D4, D4 | D4, D4, D4, C#4 (treble)
-    noteOffsets: [22.5, 22.5, 22.5, 22.5, 22.5, 22.5, 22.5, 25],
-  },
-  {
-    role: "tenor",
-    short: "T",
-    label: "Tenor",
-    colorVar: "var(--v-tenor)",
-    topY: 146,
-    centerY: 156,
-    pulseDelay: "1.1s",
-    // A3, A3, B3, A3 | A3, B3, A3, A3 (treble-8vb)
-    noteOffsets: [12.5, 12.5, 10, 12.5, 12.5, 10, 12.5, 12.5],
-  },
-  {
-    role: "bass",
-    short: "B",
-    label: "Bass",
-    colorVar: "var(--v-bass)",
-    topY: 206,
-    centerY: 216,
-    pulseDelay: "1.65s",
-    // D3, D3, B2, F#2 | F#2, G2, A2, A2 (bass)
-    noteOffsets: [10, 10, 15, 22.5, 22.5, 20, 17.5, 17.5],
-  },
+  // F#4, F#4, G4, A4 | A4, G4, F#4, E4 (treble)
+  { role: "soprano", short: "S", label: "Soprano", colorVar: "var(--v-soprano)", topY: 26, centerY: 36, pulseDelay: "0s", noteOffsets: [17.5, 17.5, 15, 12.5, 12.5, 15, 17.5, 20] },
+  // D4, D4, D4, D4 | D4, D4, D4, C#4 (treble)
+  { role: "alto", short: "A", label: "Alto", colorVar: "var(--v-alto)", topY: 86, centerY: 96, pulseDelay: "0.55s", noteOffsets: [22.5, 22.5, 22.5, 22.5, 22.5, 22.5, 22.5, 25] },
+  // A3, A3, B3, A3 | A3, B3, A3, A3 (treble-8vb)
+  { role: "tenor", short: "T", label: "Tenor", colorVar: "var(--v-tenor)", topY: 146, centerY: 156, pulseDelay: "1.1s", noteOffsets: [12.5, 12.5, 10, 12.5, 12.5, 10, 12.5, 12.5] },
+  // D3, D3, B2, F#2 | F#2, G2, A2, A2 (bass)
+  { role: "bass", short: "B", label: "Bass", colorVar: "var(--v-bass)", topY: 206, centerY: 216, pulseDelay: "1.65s", noteOffsets: [10, 10, 15, 22.5, 22.5, 20, 17.5, 17.5] },
 ];
 
 const NOTE_XS: readonly number[] = [250, 290, 330, 370, 422, 462, 502, 542];
@@ -101,52 +71,16 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
 
 function buildHubAndFeeder(): SVGGElement {
   const hub = svgEl("g", { class: "jiwa-flow-hub", "aria-hidden": "true" });
-
-  hub.appendChild(svgEl("path", {
-    class: "jiwa-flow-feeder",
-    d: "M 44 228 C 28 200, 32 172, 46 150",
-    "stroke-dasharray": "2 4",
-    "vector-effect": "non-scaling-stroke",
-    fill: "none",
-  }));
-  hub.appendChild(svgEl("circle", {
-    class: "jiwa-flow-feeder-dot",
-    cx: "44",
-    cy: "228",
-    r: "3.5",
-  }));
-  const mcpLabel = svgEl("text", {
-    class: "jiwa-flow-hub-label",
-    x: "44",
-    y: "244",
-    "text-anchor": "middle",
-  });
+  hub.appendChild(svgEl("path", { class: "jiwa-flow-feeder", d: "M 44 228 C 28 200, 32 172, 46 150", "stroke-dasharray": "2 4", "vector-effect": "non-scaling-stroke", fill: "none" }));
+  hub.appendChild(svgEl("circle", { class: "jiwa-flow-feeder-dot", cx: "44", cy: "228", r: "3.5" }));
+  const mcpLabel = svgEl("text", { class: "jiwa-flow-hub-label", x: "44", y: "244", "text-anchor": "middle" });
   mcpLabel.textContent = "MCP";
   hub.appendChild(mcpLabel);
-
-  hub.appendChild(svgEl("circle", {
-    class: "jiwa-flow-hub-ring",
-    cx: "52",
-    cy: "128",
-    r: "22",
-    "vector-effect": "non-scaling-stroke",
-  }));
-  hub.appendChild(svgEl("path", {
-    class: "jiwa-flow-hub-glyph",
-    d: "M 48 114 L 48 123 A 4 4 0 0 0 56 123 L 56 114 M 52 127 L 52 132",
-    fill: "none",
-    "stroke-linecap": "round",
-    "vector-effect": "non-scaling-stroke",
-  }));
-  const astLabel = svgEl("text", {
-    class: "jiwa-flow-hub-label",
-    x: "52",
-    y: "143",
-    "text-anchor": "middle",
-  });
+  hub.appendChild(svgEl("circle", { class: "jiwa-flow-hub-ring", cx: "52", cy: "128", r: "22", "vector-effect": "non-scaling-stroke" }));
+  hub.appendChild(svgEl("path", { class: "jiwa-flow-hub-glyph", d: "M 48 114 L 48 123 A 4 4 0 0 0 56 123 L 56 114 M 52 127 L 52 132", fill: "none", "stroke-linecap": "round", "vector-effect": "non-scaling-stroke" }));
+  const astLabel = svgEl("text", { class: "jiwa-flow-hub-label", x: "52", y: "143", "text-anchor": "middle" });
   astLabel.textContent = "AST";
   hub.appendChild(astLabel);
-
   return hub;
 }
 
@@ -309,14 +243,15 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
 }
 
 /**
- * Unboxed archival Studio Home landing screen featuring Beethoven's 16-bar Ode to Joy
- * hero audition bar, interactive 1->4 SATB harmonic voice-flow SVG stage, and 3 grouped
- * start cards (Templates, Import, AI & MCP). Preserves 1-arg constructor compatibility.
+ * Product-first archival Studio Home landing screen with equal-height Get Started and
+ * Try Ode to Joy CTAs, live AnalyserNode-backed HeroAudioVisualizer canvas behind the
+ * 1->4 SATB harmonic voice-flow SVG stage, and 3 below-the-fold start cards.
  */
 export class EmptyPresetView {
   public readonly root: HTMLElement;
   private readonly playBtn: HTMLButtonElement;
   private readonly flowSvg: SVGSVGElement;
+  private readonly visualizer: HeroAudioVisualizer;
   private readonly waveBars: HTMLSpanElement[] = [];
   private readonly voiceButtons = new Map<HeroVoiceRole, HTMLButtonElement>();
   private readonly voiceStaves: Map<HeroVoiceRole, SVGGElement>;
@@ -328,15 +263,32 @@ export class EmptyPresetView {
     this.root.hidden = true;
 
     const hero = el("section", "jiwa-hero");
-    const left = el("div", "jiwa-hero-left");
+    const copy = el("div", "jiwa-hero-copy");
 
     const title = el("h1", "jiwa-hero-title");
-    title.textContent = "Ode to Joy";
+    title.textContent = "Choral & ensemble notation, alive in your browser.";
 
     const subtitle = el("p", "jiwa-hero-subtitle");
-    subtitle.textContent = "Ludwig van Beethoven · 16 bars · SATB · D Major";
+    subtitle.textContent =
+      "Arrange, spotlight SATB voices, and rehearse offline — built for musicians and local AI agents (MCP).";
 
-    const auditionCard = el("div", "jiwa-hero-audition-card");
+    const ctaRow = el("div", "jiwa-hero-primary-actions");
+    const getStartedBtn = el("button", "jiwa-btn jiwa-hero-cta jiwa-hero-cta--primary", "hero-get-started-btn");
+    getStartedBtn.type = "button";
+    getStartedBtn.textContent = "Get Started";
+    getStartedBtn.addEventListener("click", () => dispatch({ type: "SelectPreset", preset: "satb-choir" }));
+
+    const openDemoBtn = el("button", "jiwa-btn jiwa-hero-cta jiwa-hero-cta--secondary", "hero-open-score-btn");
+    openDemoBtn.type = "button";
+    openDemoBtn.textContent = "Try Ode to Joy";
+    openDemoBtn.addEventListener("click", () => dispatch({ type: "LoadDemoRequested" }));
+    ctaRow.append(getStartedBtn, openDemoBtn);
+
+    copy.append(title, subtitle, ctaRow);
+
+    const previewCard = el("div", "jiwa-hero-preview-card", "hero-preview-card");
+    const previewHeader = el("div", "jiwa-hero-preview-header");
+    const previewIdent = el("div", "jiwa-hero-preview-ident");
 
     this.playBtn = el("button", "jiwa-btn jiwa-hero-play-btn", "hero-play-btn");
     this.playBtn.type = "button";
@@ -344,6 +296,17 @@ export class EmptyPresetView {
     this.playBtn.textContent = "▶ Audition";
     this.playBtn.addEventListener("click", () => this.audition?.togglePlay());
 
+    const previewText = el("div", "jiwa-hero-preview-text");
+    const previewTitle = el("span", "jiwa-hero-preview-title");
+    previewTitle.textContent = "Ode to Joy";
+    const previewComposer = el("span", "jiwa-hero-preview-composer");
+    previewComposer.textContent = "Ludwig van Beethoven";
+    const previewMeta = el("span", "jiwa-hero-preview-meta");
+    previewMeta.textContent = "16 bars · SATB · D Major";
+    previewText.append(previewTitle, previewComposer, previewMeta);
+    previewIdent.append(this.playBtn, previewText);
+
+    const previewControls = el("div", "jiwa-hero-preview-controls");
     const waveform = el("div", "jiwa-hero-waveform", "hero-waveform");
     waveform.setAttribute("aria-hidden", "true");
     const waveColors = VOICE_FLOW_LANES.map((lane) => lane.colorVar);
@@ -367,28 +330,20 @@ export class EmptyPresetView {
       this.voiceButtons.set(v.role, vb);
       voiceRow.appendChild(vb);
     }
-    auditionCard.append(this.playBtn, waveform, voiceRow);
+    previewControls.append(waveform, voiceRow);
+    previewHeader.append(previewIdent, previewControls);
 
-    const ctaRow = el("div", "jiwa-hero-primary-actions");
-    const openDemoBtn = el("button", "jiwa-btn jiwa-hero-cta", "hero-open-score-btn");
-    openDemoBtn.type = "button";
-    openDemoBtn.textContent = "Open Demo: Ode to Joy";
-    openDemoBtn.addEventListener("click", () => dispatch({ type: "LoadDemoRequested" }));
-    ctaRow.appendChild(openDemoBtn);
-
-    left.append(title, subtitle, auditionCard, ctaRow);
-
-    const previewCard = el("div", "jiwa-hero-preview-card", "hero-preview-card");
-    const previewHeader = el("div", "jiwa-hero-preview-header");
-    const previewTitle = el("span", "jiwa-hero-preview-title");
-    previewTitle.textContent = "Ode to Joy";
-    const previewMeta = el("span", "jiwa-hero-preview-meta");
-    previewMeta.textContent = "16 bars · SATB · D Major";
-    previewHeader.append(previewTitle, previewMeta);
-
+    this.visualizer = new HeroAudioVisualizer({
+      sampleAudioFrame: this.audition?.sampleAudioFrame
+        ? (freqOut, waveOut) => this.audition?.sampleAudioFrame?.(freqOut, waveOut) ?? null
+        : undefined,
+    });
     const { svg, staves } = buildVoiceFlowSvg((role) => this.audition?.toggleVoice(role));
     this.flowSvg = svg;
     this.voiceStaves = staves;
+
+    const stageCanvas = el("div", "jiwa-hero-stage-canvas");
+    stageCanvas.append(this.visualizer.canvas, this.flowSvg);
 
     const legend = el("div", "jiwa-hero-legend");
     for (const v of VOICE_FLOW_LANES) {
@@ -400,8 +355,8 @@ export class EmptyPresetView {
       item.append(swatch, text);
       legend.appendChild(item);
     }
-    previewCard.append(previewHeader, this.flowSvg, legend);
-    hero.append(left, previewCard);
+    previewCard.append(previewHeader, stageCanvas, legend);
+    hero.append(copy, previewCard);
 
     const grid = el("div", "jiwa-studio-home-grid");
 
@@ -462,9 +417,14 @@ export class EmptyPresetView {
   public render(snap: EditorSnapshot): void {
     const visible = snap.substate === "EmptyPresetPicker";
     this.root.hidden = !visible;
+    this.visualizer.setVisible(visible);
     if (!visible) {
       this.audition?.stop();
     }
+  }
+
+  public dispose(): void {
+    this.visualizer.dispose();
   }
 
   private syncAuditionUi(state: HeroAuditionState): void {
@@ -477,6 +437,7 @@ export class EmptyPresetView {
     } else {
       this.flowSvg.removeAttribute("data-spotlight");
     }
+    this.visualizer.updateState(active, state.spotlight);
     for (const bar of this.waveBars) {
       bar.classList.toggle("is-playing", active);
     }
