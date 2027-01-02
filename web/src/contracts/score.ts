@@ -80,7 +80,22 @@ export interface CustomTimbrePreset {
   readonly shape?: TimbreShape;
 }
 export type SyllabicKind = "single" | "begin" | "middle" | "end";
-export type DynamicLevel = "pp" | "p" | "mp" | "mf" | "f" | "ff";
+export type DynamicLevel =
+  | "ppp"
+  | "pp"
+  | "p"
+  | "mp"
+  | "mf"
+  | "f"
+  | "ff"
+  | "fff"
+  | "sfz"
+  | "sf"
+  | "fz"
+  | "fp"
+  | "sfp";
+export type DirectionCategory = "technique" | "expression" | "tempo" | "rehearsal";
+export type DirectionPlacement = "above" | "below";
 export type HairpinDirection = "cresc" | "dim";
 export type ArticulationKind = "staccato" | "accent" | "marcato" | "tenuto";
 export type FermataKind = "normal" | "angled" | "square";
@@ -223,6 +238,23 @@ export interface TieSpanDTO {
   readonly tiePitch?: Pitch;
 }
 
+export interface DirectionSpanDTO {
+  readonly spanId: string;
+  readonly kind: "direction";
+  readonly staffId: string;
+  readonly startEventId: string;
+  readonly category: DirectionCategory;
+  readonly text: string;
+  readonly placement?: DirectionPlacement;
+}
+
+export interface DirectorNoteDTO {
+  readonly noteId: string;
+  readonly measureId: string;
+  readonly partId?: string;
+  readonly text: string;
+}
+
 export type SpanDTO =
   | TieSpanDTO
   | {
@@ -247,7 +279,8 @@ export type SpanDTO =
       readonly startEventId: string;
       readonly endEventId: string;
       readonly direction: HairpinDirection;
-    };
+    }
+  | DirectionSpanDTO;
 
 export interface ScoreDTO {
   readonly schemaVersion: "2.0";
@@ -257,4 +290,5 @@ export interface ScoreDTO {
   readonly parts: readonly PartDTO[];
   readonly spans: readonly SpanDTO[];
   readonly customTimbres?: readonly CustomTimbrePreset[];
+  readonly directorNotes?: readonly DirectorNoteDTO[];
 }

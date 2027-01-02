@@ -1,5 +1,24 @@
-import type { MeasureDTO, MeasureMetaDTO, MeasurePatch, ScoreDTO, ScoreDelta } from "../contracts";
+import type {
+  DirectorNoteDTO,
+  MeasureDTO,
+  MeasureMetaDTO,
+  MeasurePatch,
+  ScoreDTO,
+  ScoreDelta,
+} from "../contracts";
 import type { DeltaScoreCache } from "./types";
+
+function resolveNextDirectorNotes(
+  prev: ScoreDTO,
+  delta: ScoreDelta,
+): readonly DirectorNoteDTO[] | undefined {
+  if (delta.directorNotesChanged === true) {
+    return delta.directorNotes && delta.directorNotes.length > 0
+      ? delta.directorNotes
+      : undefined;
+  }
+  return prev.directorNotes;
+}
 
 export class ImmutableDeltaScoreCache implements DeltaScoreCache {
   private snapshot: ScoreDTO | null = null;
@@ -93,6 +112,7 @@ export class ImmutableDeltaScoreCache implements DeltaScoreCache {
       return partChanged ? { ...part, staves: nextStaves } : part;
     });
 
+    const nextDirectorNotes = resolveNextDirectorNotes(prev, delta);
     const nextScore: ScoreDTO = {
       schemaVersion: prev.schemaVersion,
       nextId: delta.nextId,
@@ -101,6 +121,7 @@ export class ImmutableDeltaScoreCache implements DeltaScoreCache {
       parts: nextParts,
       spans: delta.spansChanged ? (delta.spans ?? []) : prev.spans,
       ...(prev.customTimbres !== undefined ? { customTimbres: prev.customTimbres } : {}),
+      ...(nextDirectorNotes !== undefined ? { directorNotes: nextDirectorNotes } : {}),
     };
 
     this.snapshot = nextScore;

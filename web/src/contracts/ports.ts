@@ -15,7 +15,14 @@ import type {
   SetRulePackResult,
 } from "./lint";
 import type { PlaybackPlan } from "./playback";
-import type { EnsemblePreset, MeasureDTO, MeasureMetaDTO, ScoreDTO, SpanDTO } from "./score";
+import type {
+  DirectorNoteDTO,
+  EnsemblePreset,
+  MeasureDTO,
+  MeasureMetaDTO,
+  ScoreDTO,
+  SpanDTO,
+} from "./score";
 
 export interface StaffMeasurePatch {
   readonly partId: string;
@@ -37,6 +44,8 @@ export interface ScoreDelta {
   readonly updatedMeasures: readonly MeasurePatch[];
   readonly spansChanged: boolean;
   readonly spans?: readonly SpanDTO[];
+  readonly directorNotesChanged?: boolean;
+  readonly directorNotes?: readonly DirectorNoteDTO[];
 }
 
 export interface HistoryMeta {

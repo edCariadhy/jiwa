@@ -16,6 +16,7 @@ export interface TimedEvent {
   readonly voiceSlot: VoiceSlot;
   readonly measureId: string;
   readonly instrument: InstrumentKind;
+  readonly timbrePresetId?: TimbrePresetID;
   readonly startBeat: Fraction;
   readonly durationBeat: Fraction;
   readonly startSec: number;
