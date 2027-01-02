@@ -34,11 +34,29 @@ export {
   type LazySoundbankLoaderOptions,
 } from "./adapters/lazySoundbankLoader";
 export {
+  DEFAULT_CC0_MANIFEST_PATH,
+  Cc0AcousticEngine,
+  type Cc0AcousticEngineDeps,
+} from "./adapters/cc0AcousticEngine";
+export {
   LazySoundEngineRegistry,
+  createLazyCc0AcousticEngineLoader,
   createLazyStudioEngineLoader,
+  type LazyCc0AcousticEngineLoaderDeps,
   type LazySoundEngineRegistryOptions,
   type LazyStudioEngineLoaderDeps,
 } from "./adapters/soundEngineRegistry";
+export {
+  CC0_MAX_PLAYBACK_RATE,
+  CC0_MIN_PLAYBACK_RATE,
+  Cc0AcousticCatalog,
+  Cc0LoopBounds,
+  Cc0NoteExpression,
+  buildCc0AcousticCatalog,
+  normalizeCc0Family,
+  type Cc0AcousticZone,
+  type Cc0AcousticZoneMatch,
+} from "./core/cc0AcousticCatalog";
 export {
   DEFAULT_SOUNDBANK_BASE_URL,
   MAX_MANIFEST_ASSETS,

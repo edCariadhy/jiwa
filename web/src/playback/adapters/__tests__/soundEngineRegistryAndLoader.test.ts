@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlaybackPlan, TimedEvent } from "../../../contracts/playback";
 import { createWebAudioPlayer } from "../../index";
-import { createLiveWebAudioPlaybackRuntime } from "../../liveRuntime";
+import { createLiveWebAudioPlaybackRuntime, createLiveWebAudioPlayerCore } from "../../liveRuntime";
 import { resolvePlaybackConfig } from "../../config";
 import type {
   AudioSessionPort,
@@ -602,10 +602,13 @@ describe("AC-7 & AC-8: 4-mode lazy registry, generation fencing, teardown & forc
     expect(studioPlugin.id).toBe("studio-samples");
     studioPlugin.dispose();
 
-    // Static source check: zero *cc0*/*soundfont* non-test filenames and no static StudioSampleVoiceAdapter in liveRuntime.
+    // Static source checks: zero *soundfont* non-test filenames and zero static acoustic/studio imports in cold boot.
     const playbackDir = path.resolve(__dirname, "../..");
     const liveRuntimeSrc = fs.readFileSync(path.join(playbackDir, "liveRuntime.ts"), "utf8");
+    const registrySrc = fs.readFileSync(path.join(playbackDir, "adapters/soundEngineRegistry.ts"), "utf8");
     expect(liveRuntimeSrc).not.toMatch(/import\s+\{\s*StudioSampleVoiceAdapter\s*\}/);
+    expect(liveRuntimeSrc).not.toMatch(/^\s*import\b[^;]*cc0Acoustic/m);
+    expect(registrySrc).not.toMatch(/^\s*import\b[^;]*cc0Acoustic/m);
 
     const badNames: string[] = [];
     const walk = (dir: string) => {
@@ -615,8 +618,7 @@ describe("AC-7 & AC-8: 4-mode lazy registry, generation fencing, teardown & forc
           if (entry.name === "__tests__") continue;
           walk(full);
         } else if (entry.name.endsWith(".ts") && !entry.name.includes(".test.")) {
-          const low = entry.name.toLowerCase();
-          if (low.includes("cc0") || low.includes("soundfont")) badNames.push(full);
+          if (entry.name.toLowerCase().includes("soundfont")) badNames.push(full);
         }
       }
     };
@@ -734,6 +736,28 @@ describe("AC-9: WebAudioPlayer & liveRuntime integration", () => {
       expect(live.player.getSoundEngine()).toBe("fast-offline");
       live.player.dispose();
       compat.dispose();
+
+      // Default cc0-acoustic registration stays lazy (0 cold-boot I/O) and overridable.
+      let overrideUsed = false;
+      const core = createLiveWebAudioPlayerCore(undefined, {
+        registerSoundEngines: ({ registrar }) => {
+          registrar.register("cc0-acoustic", async () => {
+            overrideUsed = true;
+            return {
+              id: "cc0-acoustic",
+              activate: async () => ({ ok: true }),
+              getVoiceRenderer: () => createFakeVoice(),
+              deactivate: () => {},
+              dispose: () => {},
+            };
+          });
+        },
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(0);
+      expect((await core.soundEngineRegistry.activate("cc0-acoustic")).ok).toBe(true);
+      expect(overrideUsed).toBe(true);
+      core.player.dispose();
+      core.soundbankLoader.dispose();
     } finally {
       globalThis.fetch = origFetch;
     }
