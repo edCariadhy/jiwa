@@ -1674,3 +1674,293 @@ describe("SEUI-05: Sound Engine Switcher, Dropzone, FileSpec, StateMachine & Coe
     expect(SoundEngineStatusViewModel.fromState(sm.snapshot()).isDragOver).toBe(false);
   });
 });
+
+describe("ETUI-04: TimbrePanelView multi-part chips, groups, mixed-state, focus & XSS (AC-5..AC-8)", () => {
+  function mountPanel(score: ScoreDTO, readOnly = false) {
+    const dispatched: Parameters<EditorSession["applyAction"]>[0][] = [];
+    const session = makeBootedSession(score, readOnly);
+    const view = new TimbrePanelView({
+      dispatch: (action) => {
+        dispatched.push(action);
+        session.applyAction(action);
+      },
+    });
+    document.body.appendChild(view.root);
+    session.applyAction({ type: "ToggleTimbrePanel", open: true });
+    view.render(session.snapshot());
+    return { view, session, dispatched, cleanup: () => view.root.remove() };
+  }
+
+  function makeBootableTopology(defs: ReadonlyArray<{ readonly partId: string; readonly name: string; readonly shortName: string; readonly role: ScoreDTO["parts"][number]["role"] }>): ScoreDTO {
+    const base = makeSatbFixture();
+    const staffTpl = base.parts[0]!.staves[0]!;
+    return {
+      ...base,
+      parts: defs.map((d) => ({
+        partId: d.partId,
+        name: d.name,
+        shortName: d.shortName,
+        role: d.role,
+        staves: [{ ...staffTpl, staffId: `st_${d.partId}` }],
+      })),
+    };
+  }
+
+  it("AC-5: adapts chip and section group visibility across solo, SATB, SA-only, and string quartet topologies", () => {
+    // Solo 1-part score
+    const solo = makeBootableTopology([{ partId: "p_solo", name: "Solo", shortName: "S", role: "soprano" }]);
+    const sSolo = mountPanel(solo);
+    try {
+      expect((sSolo.view.root.querySelector(".jiwa-timbre-groups") as HTMLElement).hidden).toBe(true);
+      expect((sSolo.view.root.querySelector(".jiwa-timbre-part-chips") as HTMLElement).hidden).toBe(true);
+      expect((sSolo.view.root.querySelector('[data-testid="timbre-part-select"]') as HTMLSelectElement).value).toBe("p_solo");
+    } finally { sSolo.cleanup(); }
+
+    // SATB 4-part score
+    const satb = makeSatbFixture();
+    const sSatb = mountPanel(satb);
+    try {
+      const chips = Array.from(sSatb.view.root.querySelectorAll('[data-testid="timbre-part-chip"]')) as HTMLButtonElement[];
+      expect(chips).toHaveLength(4);
+      expect(chips.map((c) => c.dataset.partId)).toEqual(["p_s", "p_a", "p_t", "p_b"]);
+      expect(chips.map((c) => c.textContent)).toEqual(["Soprano", "Alto", "Tenor", "Bass"]);
+      expect(chips[0]!.getAttribute("aria-pressed")).toBe("true");
+      expect(chips[0]!.dataset.soleSelected).toBe("true");
+      expect(chips[0]!.disabled).toBe(false);
+
+      const allBtn = sSatb.view.root.querySelector('[data-testid="timbre-group-all"]') as HTMLButtonElement;
+      const upperBtn = sSatb.view.root.querySelector('[data-testid="timbre-group-upper"]') as HTMLButtonElement;
+      const lowerBtn = sSatb.view.root.querySelector('[data-testid="timbre-group-lower"]') as HTMLButtonElement;
+      expect(allBtn.hidden).toBe(false);
+      expect(upperBtn.hidden).toBe(false);
+      expect(lowerBtn.hidden).toBe(false);
+
+      lowerBtn.click();
+      sSatb.view.render(sSatb.session.snapshot());
+      expect(lowerBtn.getAttribute("aria-pressed")).toBe("true");
+      expect(allBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(chips[2]!.getAttribute("aria-pressed")).toBe("true");
+      expect(chips[3]!.getAttribute("aria-pressed")).toBe("true");
+      expect(chips[0]!.dataset.soleSelected).toBeUndefined();
+    } finally { sSatb.cleanup(); }
+
+    // SA-only choir: all visible, upper & lower hidden
+    const saOnly = makeBootableTopology([
+      { partId: "p_s", name: "Soprano", shortName: "S", role: "soprano" },
+      { partId: "p_a", name: "Alto", shortName: "A", role: "alto" },
+    ]);
+    const sSa = mountPanel(saOnly);
+    try {
+      expect((sSa.view.root.querySelector('[data-testid="timbre-group-all"]') as HTMLButtonElement).hidden).toBe(false);
+      expect((sSa.view.root.querySelector('[data-testid="timbre-group-upper"]') as HTMLButtonElement).hidden).toBe(true);
+      expect((sSa.view.root.querySelector('[data-testid="timbre-group-lower"]') as HTMLButtonElement).hidden).toBe(true);
+    } finally { sSa.cleanup(); }
+
+    // String Quartet: 4 chips & all visible, upper & lower hidden
+    const quartet = makeBootableTopology([
+      { partId: "p_v1", name: "Violin I", shortName: "V1", role: "violin" },
+      { partId: "p_v2", name: "Violin II", shortName: "V2", role: "violin" },
+      { partId: "p_va", name: "Viola", shortName: "Va", role: "viola" },
+      { partId: "p_vc", name: "Cello", shortName: "Vc", role: "cello" },
+    ]);
+    const sQ = mountPanel(quartet);
+    try {
+      expect(sQ.view.root.querySelectorAll('[data-testid="timbre-part-chip"]')).toHaveLength(4);
+      expect((sQ.view.root.querySelector('[data-testid="timbre-group-all"]') as HTMLButtonElement).hidden).toBe(false);
+      expect((sQ.view.root.querySelector('[data-testid="timbre-group-upper"]') as HTMLButtonElement).hidden).toBe(true);
+      expect((sQ.view.root.querySelector('[data-testid="timbre-group-lower"]') as HTMLButtonElement).hidden).toBe(true);
+    } finally { sQ.cleanup(); }
+  });
+
+  it("AC-6: displays mixed-state badge, Mixed presets option (preserving 14 built-ins), disabled delete, and Mixed slider outputs", () => {
+    const base = makeSatbFixture();
+    const customPreset: CustomTimbrePreset = { id: "my-warm", name: "My Warm", basePresetId: "choir-ooh", shape: { brightnessPct: 40 } };
+    const mixedScore: ScoreDTO = {
+      ...withPartTimbre(
+        withPartTimbre(base, "p_s", "custom:my-warm", { brightnessPct: 85 }),
+        "p_t",
+        "choir-ooh",
+        { brightnessPct: 30 },
+      ),
+      customTimbres: [customPreset],
+    };
+
+    const { view, session, dispatched, cleanup } = mountPanel(mixedScore);
+    try {
+      // Single target: badge hidden
+      const badge = view.root.querySelector('[data-testid="timbre-mixed-badge"]') as HTMLParagraphElement;
+      expect(badge.hidden).toBe(true);
+      expect(badge.getAttribute("role")).toBe("status");
+      expect(badge.getAttribute("aria-live")).toBe("polite");
+
+      // Select all 4 parts -> mixed preset & brightness
+      session.applyAction({ type: "SelectTimbreGroup", group: "all" });
+      view.render(session.snapshot());
+
+      expect(badge.hidden).toBe(false);
+      expect(badge.textContent).toContain("Mixed values across 4 parts");
+
+      const presetSelect = view.root.querySelector('[data-testid="timbre-preset-select"]') as HTMLSelectElement;
+      expect(presetSelect.value).toBe("");
+      expect(presetSelect.dataset.mixed).toBe("true");
+      expect(presetSelect.querySelectorAll('optgroup[label="Built-In"] option')).toHaveLength(14);
+      const mixedOpt = presetSelect.querySelector('option[value=""]') as HTMLOptionElement;
+      expect(mixedOpt.disabled).toBe(true);
+      expect(mixedOpt.hidden).toBe(false);
+      expect(mixedOpt.textContent).toBe("Mixed presets…");
+      expect((view.root.querySelector('[data-testid="timbre-delete-custom-btn"]') as HTMLButtonElement).disabled).toBe(true);
+
+      // Selecting even the primary part's own custom preset fires change
+      dispatched.length = 0;
+      presetSelect.value = "custom:my-warm";
+      presetSelect.dispatchEvent(new Event("change"));
+      expect(dispatched).toEqual([{ type: "SetPartTimbrePreset", presetId: "custom:my-warm" }]);
+
+      // Differing slider output reads "Mixed" while staying interactive
+      const brightInput = view.root.querySelector('[data-testid="timbre-slider-brightness"]') as HTMLInputElement;
+      const brightOut = view.root.querySelector('output[for="jiwa-timbre-slider-brightness"]') as HTMLOutputElement;
+      expect(brightInput.disabled).toBe(false);
+      expect(brightInput.getAttribute("aria-valuetext")).toBe("Mixed");
+      expect(brightOut.textContent).toBe("Mixed");
+      expect(brightOut.dataset.mixed).toBe("true");
+
+      // Dragging a mixed slider immediately clears Mixed state
+      brightInput.value = "72";
+      brightInput.dispatchEvent(new Event("input"));
+      expect(brightOut.textContent).toBe("72%");
+      expect(brightOut.dataset.mixed).toBeUndefined();
+      expect(brightInput.getAttribute("aria-valuetext")).toBeNull();
+    } finally { cleanup(); }
+  });
+
+  it("AC-7: preserves DOM focus across chip clicks and slider input, invalidates cache on role change, and prevents XSS", () => {
+    const xssName = '<img src=x onerror="window.__xss=1">';
+    const satb = makeBootableTopology([
+      { partId: "p_s", name: xssName, shortName: "S", role: "soprano" },
+      { partId: "p_a", name: "Alto", shortName: "A", role: "alto" },
+      { partId: "p_t", name: "Tenor", shortName: "T", role: "tenor" },
+      { partId: "p_b", name: "Bass", shortName: "B", role: "bass" },
+    ]);
+    const { view, session, cleanup } = mountPanel(satb);
+    try {
+      // XSS safety
+      const chips = Array.from(view.root.querySelectorAll('[data-testid="timbre-part-chip"]')) as HTMLButtonElement[];
+      expect(chips[0]!.textContent).toBe(xssName);
+      expect(view.root.querySelectorAll("img")).toHaveLength(0);
+      expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
+
+      // Static source check: zero HTML injection sinks
+      for (const rel of [
+        "src/editor/adapters/timbrePanelViewModel.ts",
+        "src/editor/adapters/timbrePanelView.ts",
+        "src/editor/adapters/arrangeRightInspectorView.ts",
+      ]) {
+        const src = readFileSync(resolve(process.cwd(), rel), "utf8");
+        expect(src).not.toMatch(/\b(innerHTML|outerHTML|insertAdjacentHTML)\b/);
+      }
+
+      // Focus stability on chip click + re-render
+      const altoChip = chips[1]!;
+      altoChip.focus();
+      expect(document.activeElement).toBe(altoChip);
+      altoChip.click();
+      view.render(session.snapshot());
+      expect(document.activeElement).toBe(altoChip);
+
+      // Focus stability on slider input + re-render
+      const brightInput = view.root.querySelector('[data-testid="timbre-slider-brightness"]') as HTMLInputElement;
+      brightInput.focus();
+      brightInput.value = "77";
+      brightInput.dispatchEvent(new Event("input"));
+      view.render(session.snapshot());
+      expect(document.activeElement).toBe(brightInput);
+
+      // Role change invalidates partOptionsSignature cache and updates data-role
+      const updatedRoleScore: ScoreDTO = {
+        ...satb,
+        parts: satb.parts.map((p) => (p.partId === "p_t" ? { ...p, role: "alto" } : p)),
+      };
+      session.applyAction({
+        type: "DispatchSucceeded",
+        origin: "edit",
+        score: updatedRoleScore,
+        history: { revision: 2, cleanRevision: 1, isDirty: true, canUndo: true, canRedo: false },
+        diagnostics: [],
+      });
+      view.render(session.snapshot());
+      const updatedTenorChip = view.root.querySelector('[data-testid="timbre-part-chip"][data-part-id="p_t"]') as HTMLButtonElement;
+      expect(updatedTenorChip.dataset.role).toBe("alto");
+    } finally { cleanup(); }
+  });
+
+  it("AC-8: includes partId for single target, omits partId for multi target, preserves inspection on #s= lock, and hot-swaps during playback", () => {
+    const satb = makeSatbFixture();
+    const { view, session, dispatched, cleanup } = mountPanel(satb);
+    try {
+      // Single target includes partId
+      dispatched.length = 0;
+      const presetSelect = view.root.querySelector('[data-testid="timbre-preset-select"]') as HTMLSelectElement;
+      presetSelect.value = "choir-ooh";
+      presetSelect.dispatchEvent(new Event("change"));
+      expect(dispatched[0]).toEqual({ type: "SetPartTimbrePreset", partId: "p_s", presetId: "choir-ooh" });
+
+      const resetBtn = view.root.querySelector('[data-testid="timbre-reset-btn"]') as HTMLButtonElement;
+      dispatched.length = 0;
+      resetBtn.click();
+      expect(dispatched[0]).toEqual({ type: "ResetPartTimbre", partId: "p_s" });
+
+      // Multi target omits partId on preset/shape/reset, keeps partId on SaveCustomTimbre
+      session.applyAction({ type: "SelectTimbreGroup", group: "lower" });
+      view.render(session.snapshot());
+      dispatched.length = 0;
+      presetSelect.value = "choir-ooh";
+      presetSelect.dispatchEvent(new Event("change"));
+      expect(dispatched[0]).toEqual({ type: "SetPartTimbrePreset", presetId: "choir-ooh" });
+
+      const brightInput = view.root.querySelector('[data-testid="timbre-slider-brightness"]') as HTMLInputElement;
+      dispatched.length = 0;
+      brightInput.value = "80";
+      brightInput.dispatchEvent(new Event("input"));
+      expect(dispatched[0]).toEqual({ type: "UpdatePartTimbreShape", patch: { brightnessPct: 80 } });
+
+      dispatched.length = 0;
+      resetBtn.click();
+      expect(dispatched[0]).toEqual({ type: "ResetPartTimbre" });
+
+      const nameInput = view.root.querySelector('[data-testid="timbre-save-custom-name"]') as HTMLInputElement;
+      nameInput.value = "Lower Blend";
+      dispatched.length = 0;
+      (view.root.querySelector('[data-testid="timbre-save-custom-btn"]') as HTMLButtonElement).click();
+      expect(dispatched[0]).toEqual({ type: "SaveCustomTimbre", partId: "p_t", name: "Lower Blend" });
+
+      // Active playback: multi-part edit emits zero StopPlayback or CoalescedRenderScore effects
+      const playingSession = makeBootedSession(satb);
+      playingSession.applyAction({ type: "PlayToggle" });
+      playingSession.applyAction({ type: "SelectTimbreGroup", group: "lower" });
+      const res = playingSession.applyAction({ type: "SetPartTimbrePreset", presetId: "choir-ooh" });
+      expect(res.effects.some((e) => e.type === "StopPlayback")).toBe(false);
+      expect(res.effects.some((e) => e.type === "CoalescedRenderScore")).toBe(false);
+    } finally { cleanup(); }
+
+    // Read-only #s= link keeps chips, groups, part-select, and mixed badge enabled for inspection
+    const mixedReadOnly = withPartTimbre(satb, "p_t", "choir-ooh");
+    const ro = mountPanel(mixedReadOnly, true);
+    try {
+      ro.session.applyAction({ type: "SelectTimbreGroup", group: "all" });
+      ro.view.render(ro.session.snapshot());
+      expect((ro.view.root.querySelector('[data-testid="timbre-group-all"]') as HTMLButtonElement).disabled).toBe(false);
+      expect((ro.view.root.querySelector('[data-testid="timbre-part-select"]') as HTMLSelectElement).disabled).toBe(false);
+      const roChips = Array.from(ro.view.root.querySelectorAll('[data-testid="timbre-part-chip"]')) as HTMLButtonElement[];
+      expect(roChips.every((c) => !c.disabled)).toBe(true);
+      expect((ro.view.root.querySelector('[data-testid="timbre-mixed-badge"]') as HTMLElement).hidden).toBe(false);
+      expect((ro.view.root.querySelector('[data-testid="timbre-preset-select"]') as HTMLSelectElement).disabled).toBe(true);
+      expect((ro.view.root.querySelector('[data-testid="timbre-reset-btn"]') as HTMLButtonElement).disabled).toBe(true);
+      expect((ro.view.root.querySelector('[data-testid="timbre-save-custom-name"]') as HTMLInputElement).disabled).toBe(true);
+      expect((ro.view.root.querySelector('[data-testid="timbre-save-custom-btn"]') as HTMLButtonElement).disabled).toBe(true);
+      expect((ro.view.root.querySelector('[data-testid="timbre-delete-custom-btn"]') as HTMLButtonElement).disabled).toBe(true);
+      for (const slider of Array.from(ro.view.root.querySelectorAll('input[type="range"]')) as HTMLInputElement[]) {
+        expect(slider.disabled).toBe(true);
+      }
+    } finally { ro.cleanup(); }
+  });
+});
