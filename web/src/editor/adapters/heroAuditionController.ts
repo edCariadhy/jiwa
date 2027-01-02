@@ -2,6 +2,13 @@ import type { MixState, PlaybackPlan, ScoreDTO } from "../../contracts";
 import type { PlaybackControlPort, PlaybackPlanPort, PlaybackRehearsePort } from "../domain/ports";
 import type { HeroAuditionCallbacks, HeroAuditionState, HeroVoiceRole } from "./emptyPresetView";
 
+export interface HeroAudioSpectrumFrame {
+  readonly frequencyData: Uint8Array;
+  readonly timeDomainData: Uint8Array;
+  readonly sampleRate: number;
+  readonly fftSize: number;
+}
+
 export interface HeroAuditionRuntime {
   readonly ensureEnginesReady: () => Promise<void>;
   readonly loadDemoJson: () => Promise<string>;
@@ -16,6 +23,10 @@ export interface HeroAuditionRuntime {
   readonly isOnStudioHome: () => boolean;
   readonly onAnnounce: (message: string) => void;
   readonly onInvalidatePlaybackPlan: () => void;
+  readonly sampleAudioFrame?: (
+    freqOut?: Uint8Array,
+    waveOut?: Uint8Array,
+  ) => HeroAudioSpectrumFrame | null;
 }
 
 type PartIdByRole = Readonly<Partial<Record<HeroVoiceRole, string>>>;
@@ -70,6 +81,18 @@ export class HeroAuditionController implements HeroAuditionCallbacks {
 
   public getState(): HeroAuditionState {
     return { playing: this.playing, loading: this.loading, spotlight: this.spotlight };
+  }
+
+  public sampleAudioFrame(
+    freqOut?: Uint8Array,
+    waveOut?: Uint8Array,
+  ): HeroAudioSpectrumFrame | null {
+    if (this.disposed || !this.playing || !this.runtime.sampleAudioFrame) return null;
+    try {
+      return this.runtime.sampleAudioFrame(freqOut, waveOut) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   public subscribe(listener: (state: HeroAuditionState) => void): () => void {

@@ -24,7 +24,15 @@ import { EditorSessionFactory } from "../../domain/editorSession";
 import type { AgentBridgePort } from "../../domain/ports";
 import { ArrangeRightInspectorView } from "../arrangeRightInspectorView";
 import { ChoralLinterRailView } from "../choralLinterRailView";
-import { EditorShell, type EditorShellDeps } from "../editorShell";
+import {
+  EditorShell,
+  resolvePlaybackAudioFrameSampler,
+  type EditorShellDeps,
+} from "../editorShell";
+import {
+  HeroAuditionController,
+  type HeroAudioSpectrumFrame,
+} from "../heroAuditionController";
 import { LazyAgentBridgeAdapter } from "../lazyAgentBridgeAdapter";
 import {
   createLazyPanelAnchors,
@@ -652,5 +660,131 @@ describe("LazyStudioPanels T1–T8", () => {
     expect(stopSpy).toHaveBeenCalled();
 
     panels.dispose();
+  });
+
+  it("T10: wires bound resolvePlaybackAudioFrameSampler through EditorShell to HeroAuditionController (AC-7)", async () => {
+    const freqOut = new Uint8Array(new ArrayBuffer(128));
+    const waveOut = new Uint8Array(new ArrayBuffer(256));
+    const fixtureFrame: HeroAudioSpectrumFrame = {
+      frequencyData: freqOut,
+      timeDomainData: waveOut,
+      sampleRate: 48000,
+      fftSize: 256,
+    };
+
+    // Direct helper binding & omission checks
+    const observedMarkers: string[] = [];
+    const boundTarget = new FakePlayback() as FakePlayback & {
+      marker: string;
+      sampleAudioFrame: (f?: Uint8Array, w?: Uint8Array) => HeroAudioSpectrumFrame | null;
+    };
+    boundTarget.marker = "live-pb-ctrl";
+    boundTarget.sampleAudioFrame = vi.fn(function (
+      this: { marker: string },
+      _f?: Uint8Array,
+      _w?: Uint8Array
+    ) {
+      observedMarkers.push(this.marker);
+      return fixtureFrame;
+    });
+
+    const sampler = resolvePlaybackAudioFrameSampler(boundTarget);
+    expect(sampler).toBeTypeOf("function");
+    expect(sampler!(freqOut, waveOut)).toBe(fixtureFrame);
+    expect(observedMarkers).toEqual(["live-pb-ctrl"]);
+    expect(boundTarget.sampleAudioFrame).toHaveBeenCalledWith(freqOut, waveOut);
+    expect(resolvePlaybackAudioFrameSampler(new FakePlayback())).toBeUndefined();
+
+    // T10a: Mounted bare-boot EditorShell forwards bound pbCtrl.sampleAudioFrame while playing
+    observedMarkers.length = 0;
+    (boundTarget.sampleAudioFrame as ReturnType<typeof vi.fn>).mockClear();
+    let liveHeroCtrl: HeroAuditionController | null = null;
+    const origSubscribe = HeroAuditionController.prototype.subscribe;
+    const subSpy = vi
+      .spyOn(HeroAuditionController.prototype, "subscribe")
+      .mockImplementation(function (this: HeroAuditionController, listener) {
+        liveHeroCtrl = this;
+        return origSubscribe.call(this, listener);
+      });
+
+    const rootA = document.createElement("div");
+    const coreA = new FakeScoreCore();
+    const shellA = new EditorShell({
+      coreLife: coreA,
+      coreCmd: coreA,
+      coreQuery: coreA,
+      corePersist: coreA,
+      coreInterop: coreA,
+      engraver: new FakeEngraver(),
+      pbCtrl: boundTarget,
+      pbPlan: boundTarget,
+      pbRehearse: boundTarget,
+      pbAudition: boundTarget,
+      pbObs: boundTarget,
+      files: new FakeFiles(),
+      ui: new FakeUi(),
+      demoLoader: { load: async () => JSON.stringify(makeSampleScore("Ode to Joy")) },
+    });
+
+    try {
+      await shellA.mount(rootA);
+      await shellA.whenPanelsSettled();
+      expect(liveHeroCtrl).not.toBeNull();
+      expect(liveHeroCtrl!.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+      expect(boundTarget.sampleAudioFrame).not.toHaveBeenCalled();
+
+      const playBtnA = rootA.querySelector('[data-testid="hero-play-btn"]') as HTMLButtonElement;
+      expect(playBtnA).not.toBeNull();
+      playBtnA.click();
+      await vi.waitFor(() => expect(playBtnA.getAttribute("aria-pressed")).toBe("true"));
+
+      expect(liveHeroCtrl!.sampleAudioFrame(freqOut, waveOut)).toBe(fixtureFrame);
+      expect(observedMarkers).toEqual(["live-pb-ctrl"]);
+      expect(boundTarget.sampleAudioFrame).toHaveBeenCalledTimes(1);
+      expect(boundTarget.sampleAudioFrame).toHaveBeenCalledWith(freqOut, waveOut);
+
+      playBtnA.click();
+      expect(playBtnA.getAttribute("aria-pressed")).toBe("false");
+      expect(liveHeroCtrl!.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+      expect(boundTarget.sampleAudioFrame).toHaveBeenCalledTimes(1);
+    } finally {
+      shellA.dispose();
+    }
+
+    // T10b: Mounted bare-boot EditorShell without sampler returns null without throwing
+    liveHeroCtrl = null;
+    const rootB = document.createElement("div");
+    const coreB = new FakeScoreCore();
+    const plainPb = new FakePlayback();
+    const shellB = new EditorShell({
+      coreLife: coreB,
+      coreCmd: coreB,
+      coreQuery: coreB,
+      corePersist: coreB,
+      coreInterop: coreB,
+      engraver: new FakeEngraver(),
+      pbCtrl: plainPb,
+      pbPlan: plainPb,
+      pbRehearse: plainPb,
+      pbAudition: plainPb,
+      pbObs: plainPb,
+      files: new FakeFiles(),
+      ui: new FakeUi(),
+      demoLoader: { load: async () => JSON.stringify(makeSampleScore("Ode to Joy")) },
+    });
+
+    try {
+      await shellB.mount(rootB);
+      await shellB.whenPanelsSettled();
+      const playBtnB = rootB.querySelector('[data-testid="hero-play-btn"]') as HTMLButtonElement;
+      playBtnB.click();
+      await vi.waitFor(() => expect(playBtnB.getAttribute("aria-pressed")).toBe("true"));
+      expect(liveHeroCtrl).not.toBeNull();
+      expect(() => liveHeroCtrl!.sampleAudioFrame(freqOut, waveOut)).not.toThrow();
+      expect(liveHeroCtrl!.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+    } finally {
+      shellB.dispose();
+      subSpy.mockRestore();
+    }
   });
 });

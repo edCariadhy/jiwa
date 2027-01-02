@@ -6,6 +6,8 @@ import {
 } from "../core/studioExpression";
 import { interpolateVowelFormants } from "../core/timbrePresets";
 import type {
+  AudioSpectrumFrame,
+  AudioSpectrumTapPort,
   HallReverbBusPort,
   HallReverbTelemetry,
   PartMixBusPort,
@@ -67,17 +69,144 @@ function rampParam(param: AudioParam, target: number, now: number, rampSec: numb
   param.linearRampToValueAtTime(target, now + safeRamp);
 }
 
+const DEFAULT_SPECTRUM_FFT_SIZE = 256;
+const DEFAULT_SPECTRUM_SMOOTHING = 0.82;
+const DEFAULT_SPECTRUM_SAMPLE_RATE = 44100;
+
+function resolvePositiveSampleRate(raw: unknown): number {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw;
+  return DEFAULT_SPECTRUM_SAMPLE_RATE;
+}
+
+function resolveSpectrumDimensions(
+  rawFftSize: unknown,
+  rawBinCount: unknown
+): { readonly fftSize: number; readonly binCount: number } {
+  const fftSize =
+    typeof rawFftSize === "number" && Number.isFinite(rawFftSize) && rawFftSize >= 2
+      ? Math.floor(rawFftSize)
+      : DEFAULT_SPECTRUM_FFT_SIZE;
+  const binCount =
+    typeof rawBinCount === "number" && Number.isFinite(rawBinCount) && rawBinCount >= 1
+      ? Math.floor(rawBinCount)
+      : Math.max(1, Math.floor(fftSize / 2));
+  return { fftSize, binCount };
+}
+
+function isUsableArrayBufferView(
+  buf: Uint8Array | undefined,
+  minLen: number
+): buf is Uint8Array<ArrayBuffer> {
+  return buf !== undefined && buf.length >= minLen && buf.buffer instanceof ArrayBuffer;
+}
+
+/**
+ * Passive dead-end AnalyserNode side-branch with zero-allocation Uint8Array<ArrayBuffer> reuse
+ * and fault-isolated lifecycle management.
+ */
+class PassiveSpectrumTap {
+  private analyser: AnalyserNode | null = null;
+  private ctx: AudioContext | null = null;
+  private freqBuf: Uint8Array<ArrayBuffer> | null = null;
+  private waveBuf: Uint8Array<ArrayBuffer> | null = null;
+
+  attach(ctx: AudioContext, tapSource: AudioNode): void {
+    this.dispose();
+    if (typeof ctx.createAnalyser !== "function") return;
+    try {
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = DEFAULT_SPECTRUM_FFT_SIZE;
+      analyser.smoothingTimeConstant = DEFAULT_SPECTRUM_SMOOTHING;
+      tapSource.connect(analyser);
+      this.analyser = analyser;
+      this.ctx = ctx;
+    } catch {
+      this.dispose();
+    }
+  }
+
+  sample(freqOut?: Uint8Array, waveOut?: Uint8Array): AudioSpectrumFrame | null {
+    const analyser = this.analyser;
+    const ctx = this.ctx;
+    if (!analyser || !ctx || ctx.state === "closed") return null;
+    if (
+      typeof analyser.getByteFrequencyData !== "function" ||
+      typeof analyser.getByteTimeDomainData !== "function"
+    ) {
+      return null;
+    }
+
+    const { fftSize, binCount } = resolveSpectrumDimensions(
+      analyser.fftSize,
+      analyser.frequencyBinCount
+    );
+    const freq = this.selectFrequencyBuffer(freqOut, binCount);
+    const wave = this.selectWaveformBuffer(waveOut, fftSize);
+
+    try {
+      analyser.getByteFrequencyData(freq);
+      analyser.getByteTimeDomainData(wave);
+    } catch {
+      return null;
+    }
+
+    return {
+      frequencyData: freq,
+      timeDomainData: wave,
+      sampleRate: resolvePositiveSampleRate(ctx.sampleRate),
+      fftSize,
+    };
+  }
+
+  dispose(): void {
+    const analyser = this.analyser;
+    this.analyser = null;
+    this.ctx = null;
+    this.freqBuf = null;
+    this.waveBuf = null;
+    if (!analyser) return;
+    try {
+      analyser.disconnect();
+    } catch {
+      // Ignore teardown disconnect errors.
+    }
+  }
+
+  private selectFrequencyBuffer(
+    callerBuf: Uint8Array | undefined,
+    binCount: number
+  ): Uint8Array<ArrayBuffer> {
+    if (isUsableArrayBufferView(callerBuf, binCount)) return callerBuf;
+    if (!this.freqBuf || this.freqBuf.length !== binCount) {
+      this.freqBuf = new Uint8Array(new ArrayBuffer(binCount));
+    }
+    return this.freqBuf;
+  }
+
+  private selectWaveformBuffer(
+    callerBuf: Uint8Array | undefined,
+    fftSize: number
+  ): Uint8Array<ArrayBuffer> {
+    if (isUsableArrayBufferView(callerBuf, fftSize)) return callerBuf;
+    if (!this.waveBuf || this.waveBuf.length !== fftSize) {
+      this.waveBuf = new Uint8Array(new ArrayBuffer(fftSize));
+    }
+    return this.waveBuf;
+  }
+}
+
 /**
  * Web Audio per-part mixing, 3-band parallel vocal formant bank, 2D Choir Stage spatializer,
  * and master DynamicsCompressorNode bus. Degrades cleanly in headless environments.
  */
 export class WebAudioPartMixBusAdapter
-  implements PartMixBusPort, TimbreFormantBusPort, HallReverbBusPort
+  implements PartMixBusPort, TimbreFormantBusPort, HallReverbBusPort, AudioSpectrumTapPort
 {
   private readonly session: WebAudioSessionAdapter;
   private readonly buses = new Map<string, PartBusNodes>();
   private readonly telemetry = new Map<string, PartBusTelemetry>();
   private readonly partReverbSends = new Map<string, number>();
+  private readonly spectrumTap = new PassiveSpectrumTap();
   private masterOut: AudioNode | null = null;
   private masterLimiter: DynamicsCompressorNode | null = null;
   private masterCtx: AudioContext | null = null;
@@ -350,6 +479,10 @@ export class WebAudioPartMixBusAdapter
     return this.ensureMasterBus(ctx);
   }
 
+  sampleSpectrum(freqOut?: Uint8Array, waveOut?: Uint8Array): AudioSpectrumFrame | null {
+    return this.spectrumTap.sample(freqOut, waveOut);
+  }
+
   setReverbWetGain(wetGain: number, rampSec: number): void {
     const safeWet = clampUnit(wetGain);
     this.reverbWetGain = safeWet;
@@ -483,6 +616,7 @@ export class WebAudioPartMixBusAdapter
       // Ignore
     }
     this.masterLimiter = null;
+    this.spectrumTap.dispose();
     this.masterCtx = null;
   }
 
@@ -573,6 +707,7 @@ export class WebAudioPartMixBusAdapter
       headroomTrim.connect(ctx.destination);
       this.masterLimiter = null;
     }
+    this.spectrumTap.attach(ctx, this.masterLimiter ?? headroomTrim);
     this.masterOut = headroomTrim;
     this.masterCtx = ctx;
     return headroomTrim;

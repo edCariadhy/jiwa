@@ -180,4 +180,77 @@ describe("HeroAuditionController (SH-02, AC-2)", () => {
     ctrl.dispose();
     offlineCtrl.dispose();
   });
+
+  it("AC6-F1..F7: gates sampleAudioFrame to active playing sessions and isolates runtime errors", async () => {
+    const freqOut = new Uint8Array(new ArrayBuffer(128));
+    const waveOut = new Uint8Array(new ArrayBuffer(256));
+    const fixtureFrame = {
+      frequencyData: freqOut,
+      timeDomainData: waveOut,
+      sampleRate: 48000,
+      fftSize: 256,
+    };
+
+    let resolveWarmup!: () => void;
+    const warmup = new Promise<void>((res) => {
+      resolveWarmup = res;
+    });
+    const sampleSpy = vi.fn(() => fixtureFrame);
+    const { runtime } = makeRuntime({
+      ensureEnginesReady: () => warmup,
+      sampleAudioFrame: sampleSpy,
+    });
+    const ctrl = new HeroAuditionController(runtime);
+
+    // AC6-F1: idle returns null with 0 runtime calls
+    expect(ctrl.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+    expect(sampleSpy).not.toHaveBeenCalled();
+
+    // AC6-F2: loading returns null with 0 runtime calls
+    ctrl.togglePlay();
+    expect(ctrl.getState().loading).toBe(true);
+    expect(ctrl.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+    expect(sampleSpy).not.toHaveBeenCalled();
+
+    // AC6-F3: playing forwards caller buffers and returns exact frame
+    resolveWarmup();
+    await vi.waitFor(() => expect(ctrl.getState().playing).toBe(true));
+    expect(ctrl.sampleAudioFrame(freqOut, waveOut)).toBe(fixtureFrame);
+    expect(sampleSpy).toHaveBeenCalledTimes(1);
+    expect(sampleSpy).toHaveBeenCalledWith(freqOut, waveOut);
+
+    // AC6-F4: stopped returns null with 0 new calls
+    ctrl.stop();
+    expect(ctrl.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+    expect(sampleSpy).toHaveBeenCalledTimes(1);
+
+    // AC6-F5: disposed while playing returns null with 0 new calls
+    ctrl.togglePlay();
+    expect(ctrl.getState().playing).toBe(true);
+    ctrl.dispose();
+    expect(ctrl.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+    expect(sampleSpy).toHaveBeenCalledTimes(1);
+
+    // AC6-F6: omitted runtime hook returns null without throwing
+    const omitted = makeRuntime();
+    const omittedCtrl = new HeroAuditionController(omitted.runtime);
+    omittedCtrl.togglePlay();
+    await vi.waitFor(() => expect(omittedCtrl.getState().playing).toBe(true));
+    expect(() => omittedCtrl.sampleAudioFrame(freqOut, waveOut)).not.toThrow();
+    expect(omittedCtrl.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+    omittedCtrl.dispose();
+
+    // AC6-F7: throwing runtime hook returns null without throwing
+    const throwing = makeRuntime({
+      sampleAudioFrame: vi.fn(() => {
+        throw new Error("boom");
+      }),
+    });
+    const throwingCtrl = new HeroAuditionController(throwing.runtime);
+    throwingCtrl.togglePlay();
+    await vi.waitFor(() => expect(throwingCtrl.getState().playing).toBe(true));
+    expect(() => throwingCtrl.sampleAudioFrame(freqOut, waveOut)).not.toThrow();
+    expect(throwingCtrl.sampleAudioFrame(freqOut, waveOut)).toBeNull();
+    throwingCtrl.dispose();
+  });
 });
