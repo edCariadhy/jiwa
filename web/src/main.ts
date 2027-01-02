@@ -34,7 +34,6 @@ function parseConfig(): AppBootstrapConfig {
     layoutMode,
     initialHash: window.location.hash,
     initialPreset,
-    viewportWidth: window.innerWidth,
     forceSynth: params.get("audio") === "synth",
   };
 }

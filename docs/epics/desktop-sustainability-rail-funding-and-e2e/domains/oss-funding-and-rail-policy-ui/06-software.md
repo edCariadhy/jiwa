@@ -3,7 +3,7 @@
 > **Epic:** `desktop-sustainability-rail-funding-and-e2e` (`jiwa` — Goal `byok-studio-audio-render-and-desktop-sustainability`, Vertical Epic 2 of 2)  
 > **Bounded Domain:** `oss-funding-and-rail-policy-ui` (Execution Wave 1)  
 > **Upstream Contracts:** [05a-trd-ii.md](./05a-trd-ii.md) | [05b-tasks.md](./05b-tasks.md) | [03c-test-fixtures.md](../../03c-test-fixtures.md) | [docs/ontology.cue](../../../../ontology.cue)  
-> **Status:** Complete — ready for Tech Lead review (`bizwf handoff`)
+> **Status:** Complete (Bounce 1 rework verified) — ready for Tech Lead review (`bizwf handoff`)
 
 ---
 
@@ -45,6 +45,7 @@ Implemented Wave 1 (`OFRP-01` through `OFRP-06`) within the exact declared write
 | `web/src/editor/adapters/lazyStudioPanels.ts` | Modify (`+12/-4`, `469` LOC) | Dynamic `import("./desktopSustainabilityRailView")`, `dispose()` cleanup |
 | `web/src/editor/adapters/editorShell.ts` | Modify (`+13/-1`) | Sticky `openedFromSharedLink`, `isSharedRehearsalLink`, `window` `resize` teardown |
 | `web/src/styles/editor.css` | Modify (`+33`) | `.jiwa-sustainability-rail*` `flex: 0 0 auto` inspector footer styles |
+| `web/src/main.ts` | Modify (`-1`) | Bounce 1 fix: removed static `viewportWidth: window.innerWidth` bootstrap snapshot so `EditorShell` reads live `window.innerWidth` on resize |
 
 ---
 
@@ -65,6 +66,19 @@ Implemented Wave 1 (`OFRP-01` through `OFRP-06`) within the exact declared write
   - `BIZWF_ORACLE_METRIC=66.67`
   - `BYOK_STUDIO_SUSTAINABILITY_SUMMARY: checks=4/6 threshold_ok=False`
   - Remaining `2/6` failures are Wave 2's Playwright E2E spec (`web/e2e/byok-studio-render-and-desktop-rail.spec.ts`), owned by `dual-viewport-byok-and-rail-e2e`.
+
+## Bounce 1 Rework — Live Resize Fix (`dual-viewport-byok-and-rail-e2e`)
+
+- **Root Cause:** `web/src/main.ts:37` froze `viewportWidth: window.innerWidth` at bootstrap into `EditorConfig`, causing `EditorShell.getViewportWidth()` (`editorShell.ts:452`) and `executeRender()` (`editorShell.ts:1445`) to keep returning the stale boot width (`1440`) after resizing to `1200x900`.
+- **Minimal Fix:** Removed `viewportWidth: window.innerWidth` from `parseConfig()` in `web/src/main.ts` (`-1` line), preserving optional `config.viewportWidth` overrides for headless unit tests (`byokStudioRender.test.ts`, `lazyStudioPanels.test.ts`).
+- **Verification:**
+  - `npm --prefix web run typecheck`: exit `0`
+  - `npm --prefix web run test`: `81 passed (81)` test files, `776 passed (776)` tests
+  - `npm --prefix web run build`: exit `0` in `905ms` (`dist/assets/index-rx-i3tQ1.js` `120.50 kB` raw / `32.53 kB` gzip)
+  - `cd web && npx playwright test e2e/byok-studio-render-and-desktop-rail.spec.ts --reporter=list`: `3 passed (6.6s)` (BYOK Studio Render + live resize/Rehearse/sticky `#s=` airgap + mobile `390x844` overflow/airgap)
+  - `bizwf ontology check --repo . --json`: `status: "ok"` (`252` files, `0` diagnostics)
+  - `RATCHETS_OK` & `GATE_OK` (zero diff on forbidden/protected paths)
+- **PR #155 Scope Cleanup:** Removed the two accidentally swept Wave 2 files (`web/e2e/byok-studio-render-and-desktop-rail.spec.ts` and `docs/epics/desktop-sustainability-rail-funding-and-e2e/domains/dual-viewport-byok-and-rail-e2e/06-software.md`) via a normal follow-up revert commit so PR #155 strictly contains `web/src/main.ts` and `docs/epics/desktop-sustainability-rail-funding-and-e2e/domains/oss-funding-and-rail-policy-ui/06-software.md` (with `0701271` preserved in git history for Wave 2).
 
 ## Non-Blocking Note
 
