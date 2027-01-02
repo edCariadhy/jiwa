@@ -340,23 +340,21 @@ export class Selection2D {
     };
   }
 
-  public buildDynamicBatch(score: ScoreDTO, level: DynamicLevel): Command {
+  public buildDynamicBatch(score: ScoreDTO, level: DynamicLevel | null): Command | null {
     const items = this.resolveLocatedEvents(score);
     const firstByStaff = new Map<string, LocatedEvent>();
     for (const item of items) {
       if (!firstByStaff.has(item.staffId)) firstByStaff.set(item.staffId, item);
     }
+    if (firstByStaff.size === 0) return null;
     return {
       type: "BatchCommand",
-      label: `Dynamic ${level}`,
+      label: level === null ? "Clear Dynamic" : `Dynamic ${level}`,
       commands: Array.from(firstByStaff.values()).map((item) => ({
-        type: "AddSpan",
-        span: {
-          kind: "dynamic",
-          staffId: item.staffId,
-          startEventId: item.event.eventId,
-          level,
-        },
+        type: "SetDynamic",
+        staffId: item.staffId,
+        startEventId: item.event.eventId,
+        level,
       })),
     };
   }

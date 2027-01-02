@@ -1,6 +1,7 @@
 import type { HistoryMeta, ScoreDTO } from "../../contracts";
 import type { EditorSnapshot } from "./actions";
 import { CursorPosition } from "./cursor";
+import { DirectionNotesPolicy } from "./directionNotesPolicy";
 import type { EditorEffect } from "./effects";
 import { RehearsalState } from "./rehearsalState";
 import { BaseSpec } from "./specifications";
@@ -26,18 +27,22 @@ export class StudioHomeResetPlan {
   private constructor(
     private readonly clearHash: boolean,
     private readonly teardownGhost: boolean,
+    private readonly closeInlineEditor: boolean,
   ) { Object.freeze(this); }
 
   public static forSnapshot(snap: EditorSnapshot): StudioHomeResetPlan {
-    return new StudioHomeResetPlan(snap.rehearsal.readOnlyHashLock, snap.ghostDiff !== null);
+    const inlineOpen = snap.directionEditor !== null || snap.directorNoteEditor !== null || snap.focusScope === "InlineTokenEditor";
+    return new StudioHomeResetPlan(snap.rehearsal.readOnlyHashLock, snap.ghostDiff !== null, inlineOpen);
   }
   public requiresHashClear(): boolean { return this.clearHash; }
   public requiresGhostTeardown(): boolean { return this.teardownGhost; }
+  public requiresFocusCanvas(): boolean { return this.closeInlineEditor; }
 
   public toTransition(snap: EditorSnapshot): StudioHomeTransition {
     const rehearsal = RehearsalState.createDefault(EMPTY_SCORE_SEED, false);
     const state: EditorSnapshot = {
-      ...snap, posture: "arrange", substate: "EmptyPresetPicker", transport: "Stopped", focusScope: "Canvas",
+      ...snap, ...DirectionNotesPolicy.clearedEditors(), directorNotesVisibleInRehearse: true,
+      posture: "arrange", substate: "EmptyPresetPicker", transport: "Stopped", focusScope: "Canvas",
       shortcutModalOpen: false, score: null, history: CLEAN_HISTORY, diagnostics: [],
       cursor: CursorPosition.ghostEnd(), selection: null, shadowManualOverrideOffset: null,
       chordStack: null, chordInputMode: false, rehearsal, loopRepCount: 1,
@@ -53,6 +58,7 @@ export class StudioHomeResetPlan {
     ];
     if (this.teardownGhost) effects.push({ type: "TeardownGhostDiffAudio" });
     if (this.clearHash) effects.push({ type: "ClearLocationHash" });
+    if (this.closeInlineEditor) effects.push({ type: "FocusCanvas" });
     return { state, effects };
   }
 }

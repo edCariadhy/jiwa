@@ -10,6 +10,8 @@ import type {
   ClefKind,
   Command,
   CustomTimbrePreset,
+  DirectionCategory,
+  DirectionPlacement,
   DomainError,
   DslSyntaxError,
   DynamicLevel,
@@ -62,6 +64,26 @@ export interface RecordedShareLink {
   readonly label: string;
 }
 
+export interface DirectionEditorState {
+  readonly openKey: number;
+  readonly spanId: string | null;
+  readonly staffId: string;
+  readonly startEventId: string;
+  readonly category: DirectionCategory;
+  readonly text: string;
+  readonly placement: DirectionPlacement;
+  readonly error: string | null;
+}
+
+export interface DirectorNoteEditorState {
+  readonly openKey: number;
+  readonly noteId: string | null;
+  readonly measureId: string;
+  readonly measureNumber: number;
+  readonly text: string;
+  readonly error: string | null;
+}
+
 export interface EditorSnapshot {
   readonly posture: EditorPosture;
   readonly substate: ArrangeSubstate;
@@ -112,6 +134,10 @@ export interface EditorSnapshot {
   readonly ghostFullScoreRollback: FullScoreRollbackState | null;
   readonly barReviews: BarReviewMap;
   readonly activeBarReviewMeasureId: string | null;
+  readonly directionEditor: DirectionEditorState | null;
+  readonly directorNoteEditor: DirectorNoteEditorState | null;
+  readonly directorNotesVisibleInRehearse: boolean;
+  readonly inlineEditorSeq: number;
 }
 
 export type EditorAction =
@@ -172,6 +198,28 @@ export type EditorAction =
     }
   | { readonly type: "ClearVolta"; readonly wholeGroup?: boolean }
   | { readonly type: "AddDynamic"; readonly level: DynamicLevel }
+  | { readonly type: "SetDynamic"; readonly level: DynamicLevel | null }
+  | { readonly type: "QuickTechniqueDirection"; readonly text: "pizz." | "arco" }
+  | { readonly type: "OpenDirectionEditor"; readonly forceNew?: boolean }
+  | { readonly type: "OpenDirectionEditorById"; readonly spanId: string }
+  | {
+      readonly type: "SaveDirectionEditor";
+      readonly category: DirectionCategory;
+      readonly text: string;
+      readonly placement?: DirectionPlacement;
+    }
+  | { readonly type: "DeleteDirectionEditor" }
+  | { readonly type: "CloseDirectionEditor" }
+  | {
+      readonly type: "OpenDirectorNoteEditor";
+      readonly measureId?: string;
+      readonly noteId?: string;
+      readonly forceNew?: boolean;
+    }
+  | { readonly type: "SaveDirectorNoteEditor"; readonly text: string }
+  | { readonly type: "DeleteDirectorNoteEditor" }
+  | { readonly type: "CloseDirectorNoteEditor" }
+  | { readonly type: "ToggleDirectorNotesInRehearse"; readonly visible?: boolean }
   | { readonly type: "AddHairpin"; readonly direction: "cresc" | "dim" }
   | { readonly type: "ApplyVoicing"; readonly kind: VoicingTransformKind }
   | { readonly type: "TogglePedalLock" }

@@ -22,6 +22,8 @@ import type {
 } from "../../contracts";
 import type { FocusScope } from "./actions";
 
+export type InlineFocusTarget = "direction-editor" | "director-note-editor";
+
 export type EditorEffect =
   | { readonly type: "HydrateRehearsalLink"; readonly hash: string }
   | { readonly type: "CreateEnsemblePreset"; readonly preset: EnsemblePreset }
@@ -55,7 +57,12 @@ export type EditorEffect =
   | { readonly type: "ClearLocationHash" }
   | { readonly type: "ConfirmReturnToStudioHome" }
   | { readonly type: "FocusCanvas" }
-  | { readonly type: "FocusScopeElement"; readonly scope: Exclude<FocusScope, "Canvas">; readonly stripMode?: "note" | "lyric" }
+  | {
+      readonly type: "FocusScopeElement";
+      readonly scope: Exclude<FocusScope, "Canvas">;
+      readonly stripMode?: "note" | "lyric";
+      readonly target?: InlineFocusTarget;
+    }
   | { readonly type: "ScrollEventIntoView"; readonly eventId: string }
   | { readonly type: "TriggerOverflowFlash"; readonly durationMs: number }
   | { readonly type: "ApplyRulePack"; readonly request: SetRulePackRequest }

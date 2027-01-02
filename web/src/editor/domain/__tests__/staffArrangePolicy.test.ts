@@ -400,20 +400,90 @@ describe("StaffArrangePolicy focus, part-edit reconciliation & dynamic fallback 
     expect(inactiveRec.lastEnteredEventId).toBe("ev_p_b_1_2");
   });
 
-  it("resolveDynamicFallbackEvent checks cursor first, then lastEnteredEventId, and returns null safely", () => {
+  it("reconcileAfterPartEdit ignores non-event createdEventId prefixes (dyn_*, dir_*, dn_*, p_*) and adopts live event IDs (AC2-03, AC2-B2)", () => {
+    const satb = makeSatbScore();
+    const prevCursor = CursorPosition.slot("p_a", "st_p_a_1", 0, "v_p_a_1_2", "m2", Rational.ZERO);
+    for (const nonEventId of ["dyn_1", "dir_7", "dn_2", "p_ghost"]) {
+      const res = StaffArrangePolicy.reconcileAfterPartEdit({
+        prevScore: satb,
+        nextScore: satb,
+        prevCursor,
+        nextCursor: prevCursor,
+        prevSelection: null,
+        prevLastEnteredEventId: "ev_p_a_1_1",
+        createdEventId: nonEventId,
+      });
+      expect(res.lastEnteredEventId, nonEventId).toBe("ev_p_a_1_1");
+    }
+
+    const adopted = StaffArrangePolicy.reconcileAfterPartEdit({
+      prevScore: satb,
+      nextScore: satb,
+      prevCursor,
+      nextCursor: prevCursor,
+      prevSelection: null,
+      prevLastEnteredEventId: "ev_p_a_1_1",
+      createdEventId: "ev_p_s_1_2",
+    });
+    expect(adopted.lastEnteredEventId).toBe("ev_p_s_1_2");
+  });
+
+  it("resolveDynamicFallbackEvent follows the 4-step priority chain and emits SetDynamic (never AddSpan) (AC1-01..03, AC1-B1..B3)", () => {
     const score = makeSatbScore();
+    // 1. Event at cursor wins over lastEnteredEventId
     const atEvent = CursorPosition.slot("p_s", "st_p_s_1", 0, "v_p_s_1_1", "m1", Rational.ZERO);
     expect(StaffArrangePolicy.resolveDynamicFallbackEvent(score, atEvent, "ev_p_a_1_1")?.event.eventId).toBe("ev_p_s_1_1");
 
-    const ghost = CursorPosition.ghostEnd("p_s", "st_p_s_1", 0);
-    expect(StaffArrangePolicy.resolveDynamicFallbackEvent(score, ghost, "ev_p_a_1_1")?.event.eventId).toBe("ev_p_a_1_1");
-    expect(StaffArrangePolicy.resolveDynamicFallbackEvent(score, ghost, null)).toBeNull();
+    // 2. Live lastEnteredEventId on the active staff wins over previousEventBeforeSlot
+    const ghostAlto = CursorPosition.ghostEnd("p_a", "st_p_a_1", 0);
+    expect(StaffArrangePolicy.resolveDynamicFallbackEvent(score, ghostAlto, "ev_p_a_1_1")?.event.eventId).toBe("ev_p_a_1_1");
 
-    const cmd = StaffArrangePolicy.buildFallbackDynamicCommand(score, ghost, "ev_p_a_1_1", "mf");
-    expect(cmd).toEqual({
-      type: "AddSpan",
-      span: { kind: "dynamic", staffId: "st_p_a_1", startEventId: "ev_p_a_1_1", level: "mf" },
+    // 3. Previous event before cursor slot wins over cross-staff lastEnteredEventId
+    const ghostSoprano = CursorPosition.ghostEnd("p_s", "st_p_s_1", 0);
+    expect(StaffArrangePolicy.resolveDynamicFallbackEvent(score, ghostSoprano, "ev_p_a_1_1")?.event.eventId).toBe("ev_p_s_1_2");
+
+    // 4. First event on active staff / score when no event is at cursor, on active staff, or before slot
+    const beforeM1Alto = CursorPosition.slot("p_a", "st_p_a_1", 0, "v_p_a_1_1", "m1", Rational.ZERO);
+    const emptyEventsScore: ScoreDTO = {
+      ...score,
+      parts: score.parts.map((p) =>
+        p.partId === "p_a"
+          ? { ...p, staves: p.staves.map((st) => ({ ...st, measures: [{ measureId: "m1", voices: [{ voiceId: "v_empty", events: [] }] }] })) }
+          : p,
+      ),
+    };
+    // Active staff empty -> falls back to first event in score (ev_p_s_1_1)
+    expect(StaffArrangePolicy.resolveDynamicFallbackEvent(emptyEventsScore, beforeM1Alto, null)?.event.eventId).toBe("ev_p_s_1_1");
+
+    // Completely empty score -> null (never empty BatchCommand)
+    const emptyScore = makeScore([]);
+    expect(StaffArrangePolicy.resolveDynamicFallbackEvent(emptyScore, CursorPosition.ghostEnd(), null)).toBeNull();
+    expect(StaffArrangePolicy.buildFallbackDynamicCommand(emptyScore, CursorPosition.ghostEnd(), null, "mf")).toBeNull();
+
+    // Command synthesis emits SetDynamic (never AddSpan)
+    const setSfz = StaffArrangePolicy.buildFallbackDynamicCommand(score, ghostAlto, "ev_p_a_1_1", "sfz");
+    expect(setSfz).toEqual({
+      type: "SetDynamic",
+      staffId: "st_p_a_1",
+      startEventId: "ev_p_a_1_1",
+      level: "sfz",
     });
-    expect(StaffArrangePolicy.buildFallbackDynamicCommand(score, ghost, null, "mf")).toBeNull();
+    expect(setSfz?.type).not.toBe("AddSpan");
+
+    const setMf = StaffArrangePolicy.buildFallbackDynamicCommand(score, ghostAlto, "ev_p_a_1_1", "mf");
+    expect(setMf).toEqual({
+      type: "SetDynamic",
+      staffId: "st_p_a_1",
+      startEventId: "ev_p_a_1_1",
+      level: "mf",
+    });
+
+    const clearCmd = StaffArrangePolicy.buildFallbackDynamicCommand(score, ghostAlto, "ev_p_a_1_1", null);
+    expect(clearCmd).toEqual({
+      type: "SetDynamic",
+      staffId: "st_p_a_1",
+      startEventId: "ev_p_a_1_1",
+      level: null,
+    });
   });
 });
