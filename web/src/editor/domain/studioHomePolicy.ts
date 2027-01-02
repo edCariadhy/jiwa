@@ -48,7 +48,7 @@ export class StudioHomeResetPlan {
       chordStack: null, chordInputMode: false, rehearsal, loopRepCount: 1,
       activePopover: "none", lastShareLink: null, hoveredEventId: null, lastEnteredEventId: null,
       activePlayheadFrame: null, pausedSec: 0, overflowActive: false, errorBanner: null,
-      dslError: null, warnings: [], timbrePanelOpen: false, timbreTargetPartId: null,
+      dslError: null, warnings: [], timbrePanelOpen: false, timbreTargetPartId: null, timbreTargetPartIds: [],
       agentModalOpen: false, agentModalTab: "byok", agentBusy: false, agentValidationError: null,
       ghostDiff: null, ghostFullScoreRollback: null, activeBarReviewMeasureId: null,
     };
