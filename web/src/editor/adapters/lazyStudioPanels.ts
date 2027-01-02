@@ -2,8 +2,9 @@ import type { PlaybackPlan, StemExportRequest, StemExportResult } from "../../co
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
 import type { PlaybackAuditionPort, PlaybackControlPort, StudioRenderPort } from "../domain/ports";
 import type { RehearsalState } from "../domain/rehearsalState";
+import type { SustainabilityRailSponsorConfig } from "../domain/sustainabilityRailPolicy";
 import type { HeroAuditionController, HeroAuditionRuntime } from "./heroAuditionController";
-import type { DockableStudioRenderPanel } from "./arrangeRightInspectorView";
+import type { DockableStudioRenderPanel, DockableSustainabilityRail } from "./arrangeRightInspectorView";
 
 import type {
   EditorLocalSoundFontMetadata, EditorPlaybackQualityMode,
@@ -44,6 +45,7 @@ export interface ArrangePanelBundle {
   readonly ghostDiffBar: RenderableView;
   readonly directionEditor?: FocusableView;
   readonly studioRenderPanel?: DockableStudioRenderPanel;
+  readonly sustainabilityRail?: DockableSustainabilityRail;
 }
 export interface ShareSheetBundle {
   readonly view: RenderableView;
@@ -151,6 +153,8 @@ export interface LazyStudioPanelsDeps {
   readonly startScorePlayback?: () => void;
   readonly downloadAudioFile?: (filename: string, bytes: Uint8Array, mimeType: string) => void;
   readonly getViewportWidth?: () => number;
+  readonly isSharedRehearsalLink?: () => boolean;
+  readonly runtimeSponsorConfig?: SustainabilityRailSponsorConfig | null;
   readonly loaders?: Partial<LazyPanelLoaderMap>;
   readonly onLoadError?: (slot: LazyPanelSlotName, error: unknown) => void;
 }
@@ -275,6 +279,7 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
   public dispose(): void {
     this.disposed = true; this.pendingFocus = null;
     this.arrangeSlot.get()?.studioRenderPanel?.dispose();
+    this.arrangeSlot.get()?.sustainabilityRail?.dispose();
     this.heroAudition?.dispose(); this.heroAudition = null;
     this.pbQualityUnsub?.(); this.pbQualityUnsub = null;
     this.pbSoundEngineUnsub?.(); this.pbSoundEngineUnsub = null;
@@ -376,15 +381,17 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
 
   private async loadArrangeBundle(): Promise<ArrangePanelBundle> {
     const canWireStudio = Boolean(this.deps.exportStudioRenderWav && this.deps.stopScorePlayback && this.deps.downloadAudioFile);
-    const [leftMod, rightMod, lintMod, tokMod, hudMod, dslMod, ghostMod, dirMod, studioMod, adapterMod] = await Promise.all([
+    const [leftMod, rightMod, lintMod, tokMod, hudMod, dslMod, ghostMod, dirMod, railMod, studioMod, adapterMod] = await Promise.all([
       import("./arrangeLeftDockView"), import("./arrangeRightInspectorView"),
       import("./choralLinterRailView"), import("./onCanvasTokenView"),
       import("./cursorMicroHudView"), import("./miniDslStripView"),
       import("./ghostDiffBarView"), import("./directionEditorPopoverView"),
+      import("./desktopSustainabilityRailView"),
       canWireStudio ? import("./studioRenderPanelView") : Promise.resolve(null),
       canWireStudio && !this.deps.studioRenderPort ? import("./byokStudioRenderAdapter") : Promise.resolve(null),
     ]);
-    const { dispatch, focusCanvas, getViewportWidth } = this.deps;
+    const { dispatch, focusCanvas, getViewportWidth, isSharedRehearsalLink, runtimeSponsorConfig } = this.deps;
+    const sustainabilityRail = new railMod.DesktopSustainabilityRailView({ getViewportWidth, isSharedRehearsalLink, runtimeSponsorConfig });
     const studioRenderPanel = studioMod && this.deps.exportStudioRenderWav && this.deps.stopScorePlayback && this.deps.downloadAudioFile
       ? new studioMod.StudioRenderPanelView({
         renderPort: this.deps.studioRenderPort ?? new adapterMod!.ByokStudioRenderAdapter(),
@@ -399,7 +406,7 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
       leftDock: new leftMod.ArrangeLeftDockView({ dispatch, focusCanvas }),
       rightInspector: new rightMod.ArrangeRightInspectorView({
         dispatch, focusCanvas, linterRail: new lintMod.ChoralLinterRailView({ dispatch }),
-        timbrePanel: this.timbreSlot.get(), studioRenderPanel: studioRenderPanel ?? null,
+        timbrePanel: this.timbreSlot.get(), studioRenderPanel: studioRenderPanel ?? null, sustainabilityRail,
         getViewportWidth, floatingHost: this.deps.floatingHost, floatingAnchor: this.deps.anchors.timbrePanel,
       }),
       tokenView: new tokMod.OnCanvasTokenView({ dispatch, focusCanvas }),
@@ -407,6 +414,7 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
       dslStrip: new dslMod.MiniDslStripView({ dispatch }),
       ghostDiffBar: new ghostMod.GhostDiffBarView({ dispatch }),
       directionEditor: new dirMod.DirectionEditorPopoverView({ dispatch }),
+      sustainabilityRail,
       ...(studioRenderPanel ? { studioRenderPanel } : {}),
     };
   }

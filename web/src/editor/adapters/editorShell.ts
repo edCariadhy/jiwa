@@ -308,6 +308,7 @@ export class EditorShell {
   private enginesReady = false;
   private engineWarmupPromise: Promise<void> | null = null;
   private readonly studioMood: StudioMoodController;
+  private openedFromSharedLink = false;
   private unsubs: (() => void)[] = [];
   private disposed = false;
 
@@ -338,7 +339,8 @@ export class EditorShell {
 
   public async mount(container: HTMLElement): Promise<void> {
     const hash = this.config.initialHash ?? (typeof window !== "undefined" ? window.location.hash : "");
-    const isBareBoot = !(hash && hash.startsWith("#s=")) && !this.config.initialPreset;
+    this.openedFromSharedLink = Boolean(hash && hash.startsWith("#s="));
+    const isBareBoot = !this.openedFromSharedLink && !this.config.initialPreset;
     const demoPromise = isBareBoot ? this.demoLoader.load().catch(() => null) : null;
 
     const dispatch = (action: EditorAction) => this.dispatch(action);
@@ -448,6 +450,10 @@ export class EditorShell {
       },
       downloadAudioFile: (filename, bytes, mimeType) => this.deps.files.downloadTextFile(filename, bytes, mimeType),
       getViewportWidth: () => this.config.viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 1200),
+      isSharedRehearsalLink: () =>
+        this.openedFromSharedLink ||
+        (typeof window !== "undefined" && window.location.hash.startsWith("#s=")) ||
+        this.session.snapshot().rehearsal.readOnlyHashLock,
       loaders: this.deps.panelLoaders,
       onLoadError: this.deps.onPanelLoadError,
     });
@@ -465,10 +471,15 @@ export class EditorShell {
       const onVisibility = () => {
         if (document.visibilityState === "hidden") this.dispatch({ type: "VisibilityHidden" });
       };
+      const onResize = () => {
+        if (!this.disposed) this.lazyPanels.render(this.session.snapshot());
+      };
       window.addEventListener("keydown", onKeyDown);
+      window.addEventListener("resize", onResize);
       document.addEventListener("visibilitychange", onVisibility);
       this.unsubs.push(
         () => window.removeEventListener("keydown", onKeyDown),
+        () => window.removeEventListener("resize", onResize),
         () => document.removeEventListener("visibilitychange", onVisibility),
       );
     }
@@ -668,6 +679,7 @@ export class EditorShell {
     for (const eff of effects) {
       switch (eff.type) {
         case "HydrateRehearsalLink": {
+          if (eff.hash.startsWith("#s=")) this.openedFromSharedLink = true;
           this.loadEpoch.invalidate();
           this.lazyPanels?.pauseStudioRenderAudio();
           this.teardownGhostDiffAudio();

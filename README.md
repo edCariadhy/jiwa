@@ -72,6 +72,10 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture guardrails, local veri
    - Keep Western staff engraving delegated behind the `Engraver` port (`Score -> RenderedSVG + Map<eventId, BBox>`).
 2. **Branch & PR workflow:** Fork or branch from `main`, keep changes focused, and ensure `go test -race -count=1 ./...`, `npm run typecheck`, `npm test`, and `npm run test:e2e` all pass before opening a Pull Request.
 
+## Support jiwa
+
+`jiwa` is free, open-source choral software built for choirs and independent arrangers. If it helps your rehearsals or arrangements, you can support ongoing development through [GitHub Sponsors](https://github.com/sponsors/edCariadhy) or Indonesian QRIS/GoPay tip-jar platforms ([Saweria](https://saweria.co/edCariadhy) · [Trakteer](https://trakteer.id/edCariadhy)).
+
 ## License
 
 `jiwa` is licensed under **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)** — see [LICENSE](./LICENSE).

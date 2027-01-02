@@ -15,12 +15,19 @@ export interface DockableStudioRenderPanel {
   dispose(): void;
 }
 
+export interface DockableSustainabilityRail {
+  attachAnchor(anchor: Comment): void;
+  render(snap: EditorSnapshot): void;
+  dispose(): void;
+}
+
 export interface ArrangeRightInspectorDeps {
   readonly dispatch: (action: EditorAction) => void;
   readonly focusCanvas: () => void;
   readonly linterRail: ChoralLinterRailView;
   readonly timbrePanel?: DockableTimbrePanel | null;
   readonly studioRenderPanel?: DockableStudioRenderPanel | null;
+  readonly sustainabilityRail?: DockableSustainabilityRail | null;
   readonly getViewportWidth?: () => number;
   readonly floatingHost: HTMLElement;
   readonly floatingAnchor?: Comment | null;
@@ -90,8 +97,10 @@ export class ArrangeRightInspectorView {
   private readonly rulesSlot: HTMLDivElement;
   private readonly soundSlot: HTMLDivElement;
   private readonly studioSlot: HTMLDivElement;
+  private readonly sustainabilityAnchor: Comment;
   private timbrePanel: DockableTimbrePanel | null;
   private studioRenderPanel: DockableStudioRenderPanel | null;
+  private sustainabilityRail: DockableSustainabilityRail | null;
   private currentVm: ArrangeRightInspectorViewModel | null = null;
   private lastSnap: EditorSnapshot | null = null;
   private studioTabActive = false;
@@ -101,6 +110,7 @@ export class ArrangeRightInspectorView {
     this.deps = deps;
     this.timbrePanel = deps.timbrePanel ?? null;
     this.studioRenderPanel = deps.studioRenderPanel ?? null;
+    this.sustainabilityRail = deps.sustainabilityRail ?? null;
 
     this.root = document.createElement("aside");
     this.root.className = "jiwa-right-inspector";
@@ -159,7 +169,9 @@ export class ArrangeRightInspectorView {
     }
 
     body.append(this.rulesSlot, this.soundSlot, this.studioSlot);
-    this.root.append(this.tabBar, body);
+    this.sustainabilityAnchor = document.createComment("jiwa-anchor:sustainability-rail");
+    this.root.append(this.tabBar, body, this.sustainabilityAnchor);
+    this.sustainabilityRail?.attachAnchor(this.sustainabilityAnchor);
   }
 
   public attachTimbrePanel(panel: DockableTimbrePanel | null): void {
@@ -176,6 +188,14 @@ export class ArrangeRightInspectorView {
     }
     if (this.lastSnap !== null) {
       this.render(this.lastSnap);
+    }
+  }
+
+  public attachSustainabilityRail(rail: DockableSustainabilityRail | null): void {
+    this.sustainabilityRail = rail;
+    rail?.attachAnchor(this.sustainabilityAnchor);
+    if (this.lastSnap !== null) {
+      rail?.render(this.lastSnap);
     }
   }
 
@@ -209,6 +229,7 @@ export class ArrangeRightInspectorView {
       }
       this.studioRenderPanel.render(snap);
     }
+    this.sustainabilityRail?.render(snap);
   }
 
   private resolveViewportWidth(): number {
