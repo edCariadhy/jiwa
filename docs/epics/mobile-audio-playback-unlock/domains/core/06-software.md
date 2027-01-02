@@ -26,11 +26,14 @@ Implemented all four mobile audio playback unlock fixes across `MAPU-01` and `MA
   - `npm --prefix web run build` — passed (`1.13s`).
   - `bizwf ontology check` — `OK ontology check passed (250 files checked)`.
   - File LOC ceilings: `web/src/playback/adapters/webAudioSession.ts` = `172` LOC (`<= 500`), `web/src/playback/config.ts` = `137` LOC (`<= 500`).
-- **Isolated branch worktree (`/home/edcariadhy/.herdr/worktrees/jiwa/mobile-audio-playback-unlock` on `fix/mobile-audio-playback-unlock`):**
-  - Targeted playback suites (`sessionAndClocks.test.ts`, `webAudioPlayer.contract.test.ts`) — `2/2` files passed (`17/17` tests).
-  - Full `vitest run` — `78/79` files passed (`724/726` tests); the `2` failures are both in the unrelated pre-existing `src/editor/adapters/__tests__/byokStudioRender.test.ts` file (see warning below).
+- **Isolated branch worktree (`/home/edcariadhy/.herdr/worktrees/jiwa/mobile-audio-playback-unlock` on `fix/mobile-audio-playback-unlock`, after removing unrelated swept-up files):**
+  - `npm --prefix web run typecheck` — `0` errors.
+  - `npm --prefix web run test` — `77/78` files passed (`718/719` tests) during parallel run (`gate2Parity.test.ts` test #6 hit transient Go `runtime: f...` under contention); immediate standalone rerun `npm --prefix web run test -- --run src/core-client/__tests__/gate2Parity.test.ts` passed **`6/6` tests** (total **`78/78` files, `719/719` tests**).
+  - `npm --prefix web run build` — passed (`880ms`), zero `byokStudioRender` chunks emitted.
+  - `bizwf ontology check` — `OK ontology check passed (248 files checked)`.
+  - Scope diff vs `origin/main`: strictly `docs/epics/mobile-audio-playback-unlock/**` + the `6` `web/src/playback/**` files above (`ORIGIN_MAIN_SCOPE_CLEAN`).
 
-## Pre-Existing Branch Hygiene Warning (Non-Blocking for `core` Patch)
+## CI Self-Heal Resolution (PR #150, Attempt 1/3)
 
-> [!WARNING]
-> During this session, a parallel `byok-studio-audio-render-port-and-ui` agent shared `/home/edcariadhy/projects/jiwa`, switched that checkout to `main`, and prior auto-commits `f4eac14` and `57256ca` on `fix/mobile-audio-playback-unlock` swept up unrelated WIP files under `web/src/editor/adapters/*byok*`, `arrangeRightInspectorView.ts`, `editorShell.ts`, `lazyStudioPanels.ts`, and `web/src/styles/editor.css`. This task kept its own commit strictly scoped to the 6 `web/src/playback/**` files + this artifact inside an isolated worktree (`/home/edcariadhy/.herdr/worktrees/jiwa/mobile-audio-playback-unlock`) and restored those 6 playback files from `/home/edcariadhy/projects/jiwa` so the sibling agent is undisturbed. Please strip/rebase those unrelated `byokStudioRender` commits off `fix/mobile-audio-playback-unlock` before opening or merging the PR for `mobile-audio-playback-unlock`.
+- **Root Cause:** GitHub Actions `build` on PR #150 (`57256ca`) failed exclusively in `src/editor/adapters/__tests__/byokStudioRender.test.ts` (lines 316 and 511), which was accidentally swept into prior auto-commits `f4eac14` and `57256ca` from a concurrent `byok-studio-audio-render-port-and-ui` agent sharing `/home/edcariadhy/projects/jiwa`.
+- **Fix:** Reverted those `7` unrelated files on `fix/mobile-audio-playback-unlock` back to `origin/main` in a clean forward commit (`web/src/editor/adapters/__tests__/byokStudioRender.test.ts`, `byokStudioRenderAdapter.ts`, `studioRenderPanelView.ts` removed; `arrangeRightInspectorView.ts`, `editorShell.ts`, `lazyStudioPanels.ts`, and `web/src/styles/editor.css` restored to `origin/main`), leaving zero out-of-scope files in PR #150's diff against `origin/main`.

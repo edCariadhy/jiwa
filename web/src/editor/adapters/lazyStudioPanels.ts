@@ -1,9 +1,8 @@
-import type { PlaybackPlan, StemExportRequest, StemExportResult } from "../../contracts";
+import type { PlaybackPlan, StemExportRequest } from "../../contracts";
 import type { EditorAction, EditorSnapshot } from "../domain/actions";
-import type { PlaybackAuditionPort, PlaybackControlPort, StudioRenderPort } from "../domain/ports";
+import type { PlaybackAuditionPort, PlaybackControlPort } from "../domain/ports";
 import type { RehearsalState } from "../domain/rehearsalState";
 import type { HeroAuditionController, HeroAuditionRuntime } from "./heroAuditionController";
-import type { DockableStudioRenderPanel } from "./arrangeRightInspectorView";
 
 import type {
   EditorLocalSoundFontMetadata, EditorPlaybackQualityMode,
@@ -43,7 +42,6 @@ export interface ArrangePanelBundle {
   readonly dslStrip: MiniDslFocusableView;
   readonly ghostDiffBar: RenderableView;
   readonly directionEditor?: FocusableView;
-  readonly studioRenderPanel?: DockableStudioRenderPanel;
 }
 export interface ShareSheetBundle {
   readonly view: RenderableView;
@@ -55,40 +53,89 @@ export type DeferredFocusScope = "CommandPalette" | "AgentModal" | "MiniDslStrip
 
 /** Immutable Value Object guarding deferred focus requests against post-Escape focus theft. */
 export class DeferredFocusIntent {
-  public readonly scope: DeferredFocusScope; public readonly stripMode: "note" | "lyric";
+  public readonly scope: DeferredFocusScope;
+  public readonly stripMode: "note" | "lyric";
+
   private constructor(scope: DeferredFocusScope, stripMode: "note" | "lyric") {
-    this.scope = scope; this.stripMode = stripMode; Object.freeze(this);
+    this.scope = scope;
+    this.stripMode = stripMode;
+    Object.freeze(this);
   }
+
   public static create(scope: DeferredFocusScope, stripMode: "note" | "lyric" = "note"): DeferredFocusIntent {
     return new DeferredFocusIntent(scope, stripMode);
   }
+
   public ownerSlot(): LazyPanelSlotName {
-    return this.scope === "CommandPalette" ? "commandPalette" : this.scope === "AgentModal" ? "agentModal" : "arrange";
+    if (this.scope === "CommandPalette") return "commandPalette";
+    if (this.scope === "AgentModal") return "agentModal";
+    return "arrange";
   }
-  public matchesSnapshot(snap: EditorSnapshot): boolean { return snap.focusScope === this.scope; }
+
+  public matchesSnapshot(snap: EditorSnapshot): boolean {
+    return snap.focusScope === this.scope;
+  }
 }
-/** Pure single-flight state coordinator with rising-edge anti-retry-storm gating & post-dispose cancellation. */
+
+/**
+ * Pure single-flight state coordinator with rising-edge anti-retry-storm gating
+ * and post-dispose cancellation for one lazy panel slot.
+ */
 export class SingleFlightSlot<T> {
-  private value: T | null = null; private inFlight: Promise<void> | null = null;
-  private wasNeeded = false; private failedOnCurrentDemand = false; private disposed = false;
+  private value: T | null = null;
+  private inFlight: Promise<void> | null = null;
+  private wasNeeded = false;
+  private failedOnCurrentDemand = false;
+  private disposed = false;
+
   public constructor(public readonly name: LazyPanelSlotName) {}
+
   public isLoaded(): boolean { return this.value !== null; }
   public get(): T | null { return this.value; }
   public pending(): Promise<void> | null { return this.inFlight; }
-  public markDisposed(): void { this.disposed = true; this.inFlight = null; }
+
+  public markDisposed(): void {
+    this.disposed = true;
+    this.inFlight = null;
+  }
+
   public evaluateDemand(needed: boolean): boolean {
     if (this.disposed) return false;
-    if (!needed) { this.wasNeeded = false; this.failedOnCurrentDemand = false; return false; }
-    if (this.value !== null || this.inFlight !== null) { this.wasNeeded = true; return false; }
+    if (!needed) {
+      this.wasNeeded = false;
+      this.failedOnCurrentDemand = false;
+      return false;
+    }
+    if (this.value !== null || this.inFlight !== null) {
+      this.wasNeeded = true;
+      return false;
+    }
     if (this.failedOnCurrentDemand && this.wasNeeded) return false;
-    this.wasNeeded = true; return true;
+    this.wasNeeded = true;
+    return true;
   }
-  public startLoad(load: () => Promise<T>, onResolved: (loaded: T) => void, onRejected: (slot: LazyPanelSlotName, error: unknown) => void): Promise<void> {
+
+  public startLoad(
+    load: () => Promise<T>,
+    onResolved: (loaded: T) => void,
+    onRejected: (slot: LazyPanelSlotName, error: unknown) => void
+  ): Promise<void> {
     if (this.inFlight !== null) return this.inFlight;
     const run = load()
-      .then((loaded) => { if (!this.disposed) { this.value = loaded; this.failedOnCurrentDemand = false; onResolved(loaded); } })
-      .catch((error: unknown) => { if (!this.disposed) { this.failedOnCurrentDemand = true; onRejected(this.name, error); } })
-      .finally(() => { if (this.inFlight === run) this.inFlight = null; });
+      .then((loaded) => {
+        if (this.disposed) return;
+        this.value = loaded;
+        this.failedOnCurrentDemand = false;
+        onResolved(loaded);
+      })
+      .catch((error: unknown) => {
+        if (this.disposed) return;
+        this.failedOnCurrentDemand = true;
+        onRejected(this.name, error);
+      })
+      .finally(() => {
+        if (this.inFlight === run) this.inFlight = null;
+      });
     this.inFlight = run;
     return run;
   }
@@ -145,12 +192,6 @@ export interface LazyStudioPanelsDeps {
   readonly pbSoundEngine?: EditorSoundEnginePort;
   readonly heroAuditionRuntime?: HeroAuditionRuntime;
   readonly ensureMcpReady?: () => Promise<void>;
-  readonly studioRenderPort?: StudioRenderPort;
-  readonly exportStudioRenderWav?: () => Promise<StemExportResult>;
-  readonly stopScorePlayback?: () => void;
-  readonly startScorePlayback?: () => void;
-  readonly downloadAudioFile?: (filename: string, bytes: Uint8Array, mimeType: string) => void;
-  readonly getViewportWidth?: () => number;
   readonly loaders?: Partial<LazyPanelLoaderMap>;
   readonly onLoadError?: (slot: LazyPanelSlotName, error: unknown) => void;
 }
@@ -268,16 +309,23 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
     }
   }
 
-  public stopHeroAudition(): void { this.heroAudition?.stop(); }
-  public notifyHeroPlaybackEnded(): void { this.heroAudition?.onPlaybackEnded(); }
-  public pauseStudioRenderAudio(): void { this.arrangeSlot.get()?.studioRenderPanel?.pauseAudio(); }
+  public stopHeroAudition(): void {
+    this.heroAudition?.stop();
+  }
+
+  public notifyHeroPlaybackEnded(): void {
+    this.heroAudition?.onPlaybackEnded();
+  }
 
   public dispose(): void {
-    this.disposed = true; this.pendingFocus = null;
-    this.arrangeSlot.get()?.studioRenderPanel?.dispose();
-    this.heroAudition?.dispose(); this.heroAudition = null;
-    this.pbQualityUnsub?.(); this.pbQualityUnsub = null;
-    this.pbSoundEngineUnsub?.(); this.pbSoundEngineUnsub = null;
+    this.disposed = true;
+    this.pendingFocus = null;
+    this.heroAudition?.dispose();
+    this.heroAudition = null;
+    this.pbQualityUnsub?.();
+    this.pbQualityUnsub = null;
+    this.pbSoundEngineUnsub?.();
+    this.pbSoundEngineUnsub = null;
     for (const slot of this.allSlots()) slot.markDisposed();
   }
 
@@ -375,39 +423,27 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
   }
 
   private async loadArrangeBundle(): Promise<ArrangePanelBundle> {
-    const canWireStudio = Boolean(this.deps.exportStudioRenderWav && this.deps.stopScorePlayback && this.deps.downloadAudioFile);
-    const [leftMod, rightMod, lintMod, tokMod, hudMod, dslMod, ghostMod, dirMod, studioMod, adapterMod] = await Promise.all([
+    const [leftMod, rightMod, lintMod, tokMod, hudMod, dslMod, ghostMod, dirMod] = await Promise.all([
       import("./arrangeLeftDockView"), import("./arrangeRightInspectorView"),
       import("./choralLinterRailView"), import("./onCanvasTokenView"),
       import("./cursorMicroHudView"), import("./miniDslStripView"),
       import("./ghostDiffBarView"), import("./directionEditorPopoverView"),
-      canWireStudio ? import("./studioRenderPanelView") : Promise.resolve(null),
-      canWireStudio && !this.deps.studioRenderPort ? import("./byokStudioRenderAdapter") : Promise.resolve(null),
     ]);
-    const { dispatch, focusCanvas, getViewportWidth } = this.deps;
-    const studioRenderPanel = studioMod && this.deps.exportStudioRenderWav && this.deps.stopScorePlayback && this.deps.downloadAudioFile
-      ? new studioMod.StudioRenderPanelView({
-        renderPort: this.deps.studioRenderPort ?? new adapterMod!.ByokStudioRenderAdapter(),
-        exportFullScoreWav: this.deps.exportStudioRenderWav,
-        stopScorePlayback: this.deps.stopScorePlayback,
-        startScorePlayback: this.deps.startScorePlayback,
-        downloadAudioFile: this.deps.downloadAudioFile,
-        getViewportWidth,
-      })
-      : undefined;
+    const { dispatch, focusCanvas } = this.deps;
     return {
       leftDock: new leftMod.ArrangeLeftDockView({ dispatch, focusCanvas }),
       rightInspector: new rightMod.ArrangeRightInspectorView({
-        dispatch, focusCanvas, linterRail: new lintMod.ChoralLinterRailView({ dispatch }),
-        timbrePanel: this.timbreSlot.get(), studioRenderPanel: studioRenderPanel ?? null,
-        getViewportWidth, floatingHost: this.deps.floatingHost, floatingAnchor: this.deps.anchors.timbrePanel,
+        dispatch, focusCanvas,
+        linterRail: new lintMod.ChoralLinterRailView({ dispatch }),
+        timbrePanel: this.timbreSlot.get(),
+        floatingHost: this.deps.floatingHost,
+        floatingAnchor: this.deps.anchors.timbrePanel,
       }),
       tokenView: new tokMod.OnCanvasTokenView({ dispatch, focusCanvas }),
       microHud: new hudMod.CursorMicroHudView(),
       dslStrip: new dslMod.MiniDslStripView({ dispatch }),
       ghostDiffBar: new ghostMod.GhostDiffBarView({ dispatch }),
       directionEditor: new dirMod.DirectionEditorPopoverView({ dispatch }),
-      ...(studioRenderPanel ? { studioRenderPanel } : {}),
     };
   }
 
