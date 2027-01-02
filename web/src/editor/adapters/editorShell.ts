@@ -37,6 +37,7 @@ import type {
 } from "../domain/ports";
 import { RequiresDirtyDiscardConfirmSpec } from "../domain/specifications";
 import { BarReviewOverlayView } from "./barReviewOverlayView";
+import { DirectorNoteOverlayView } from "./directorNoteOverlayView";
 import { ChromeHeaderView } from "./chromeHeaderView";
 import { createDemoLoader, type DemoLoaderPort } from "./demoLoader";
 import { DomFocusAdapter, NativeControlKeyGuard } from "./domFocusAdapter";
@@ -278,6 +279,7 @@ export class EditorShell {
   private viewport!: SheetViewport;
   private rehearseDock!: RehearseDockView;
   private barReviewView!: BarReviewOverlayView;
+  private directorNoteView!: DirectorNoteOverlayView;
   private lazyPanels!: LazyStudioPanels;
   private ui!: UiInteractionPort;
   private workspaceEl: HTMLDivElement | null = null;
@@ -336,10 +338,12 @@ export class EditorShell {
       onSelectMeasure: (measureId) => dispatch({ type: "SelectBarReviewMeasure", measureId }),
       onClosePopover: () => dispatch({ type: "CloseBarReviewPopover" }),
     });
+    this.directorNoteView = new DirectorNoteOverlayView({ dispatch });
     this.viewport = new SheetViewport({
       dispatch,
       focusCanvas: () => this.ui.focusCanvas(),
       barReviewView: this.barReviewView,
+      directorNoteView: this.directorNoteView,
     });
     this.ui = this.deps.ui ?? new DomFocusAdapter(this.viewport.root);
 
@@ -383,6 +387,8 @@ export class EditorShell {
       anchors.shortcutModal,
       anchors.ghostDiffBar,
       this.barReviewView.popoverRoot,
+      this.directorNoteView.editorHost,
+      ...(anchors.directionEditor ? [anchors.directionEditor] : []),
       anchors.agentModal,
     );
 
@@ -873,6 +879,12 @@ export class EditorShell {
         case "FocusScopeElement":
           if (eff.scope === "MiniDslStrip" || eff.scope === "CommandPalette" || eff.scope === "AgentModal") {
             this.lazyPanels.requestFocus(eff.scope, eff.stripMode ?? "note");
+          } else if (eff.scope === "InlineTokenEditor") {
+            if (eff.target === "director-note-editor" || (eff.target === undefined && snap.directorNoteEditor !== null)) {
+              this.directorNoteView.focusEditor();
+            } else {
+              this.lazyPanels.requestFocus("InlineTokenEditor");
+            }
           }
           break;
         case "CopyAgentPrompt":
@@ -1362,6 +1374,7 @@ export class EditorShell {
       OverlayProjector.project(snap, rendered, this.audition.resolveActivePlan(snap, this.cachedPlan)),
     );
     this.viewport.renderBarReviews(snap);
+    this.viewport.renderDirectorNotes(snap);
   }
 
   private renderViews(snap: EditorSnapshot): void {
@@ -1371,6 +1384,7 @@ export class EditorShell {
     this.viewport.renderVisibility(snap);
     this.viewport.renderScoreHeader(snap);
     this.viewport.renderBarReviews(snap);
+    this.viewport.renderDirectorNotes(snap);
     this.rehearseDock.render(snap);
     if (snap.agentModalOpen && isWarmableAgentBridge(this.deps.agentBridge) && !this.deps.agentBridge.isLoaded()) {
       void this.deps.agentBridge.ensureLoaded().catch(() => undefined);

@@ -315,6 +315,46 @@ describe("Wave 2 Arrange Studio Ergonomics Views", () => {
     (palette.root.querySelector('[data-tool-id="mini-dsl"]') as HTMLButtonElement).click();
     expect(dispatch).toHaveBeenCalledWith({ type: "OpenFocusScope", scope: "MiniDslStrip", stripMode: "note" });
     expect(focusCanvas).not.toHaveBeenCalled();
+
+    // Expanded 11 contiguous dynamics (SetDynamic) inside .jiwa-notation-grid--dynamics-6
+    const dynBtns = Array.from(palette.root.querySelectorAll(".jiwa-notation-grid--dynamics-6 button[data-tool-id]"));
+    expect(dynBtns.map((b) => b.getAttribute("data-tool-id"))).toEqual([
+      "dyn-ppp", "dyn-pp", "dyn-p", "dyn-mp", "dyn-mf", "dyn-f",
+      "dyn-ff", "dyn-fff", "dyn-sfz", "dyn-fp", "dyn-clear",
+    ]);
+    const dynClear = palette.root.querySelector('[data-tool-id="dyn-clear"]') as HTMLButtonElement;
+    expect(dynClear.classList.contains("jiwa-notation-btn--dynamic-clear")).toBe(true);
+
+    focusCanvas.mockClear();
+    (palette.root.querySelector('[data-tool-id="dyn-sfz"]') as HTMLButtonElement).click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "SetDynamic", level: "sfz" });
+    expect(focusCanvas).toHaveBeenCalledTimes(1);
+
+    focusCanvas.mockClear();
+    dynClear.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "SetDynamic", level: null });
+    expect(focusCanvas).toHaveBeenCalledTimes(1);
+
+    // Quick techniques return focus to canvas
+    focusCanvas.mockClear();
+    (palette.root.querySelector('[data-tool-id="tech-pizz"]') as HTMLButtonElement).click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "QuickTechniqueDirection", text: "pizz." });
+    expect(focusCanvas).toHaveBeenCalledTimes(1);
+
+    focusCanvas.mockClear();
+    (palette.root.querySelector('[data-tool-id="tech-arco"]') as HTMLButtonElement).click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "QuickTechniqueDirection", text: "arco" });
+    expect(focusCanvas).toHaveBeenCalledTimes(1);
+
+    // Inline popover triggers MUST NOT call focusCanvas() (preserveFocus: true)
+    focusCanvas.mockClear();
+    (palette.root.querySelector('[data-tool-id="add-direction"]') as HTMLButtonElement).click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "OpenDirectionEditor" });
+    expect(focusCanvas).not.toHaveBeenCalled();
+
+    (palette.root.querySelector('[data-tool-id="add-director-note"]') as HTMLButtonElement).click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "OpenDirectorNoteEditor" });
+    expect(focusCanvas).not.toHaveBeenCalled();
   });
 
   it("ArrangeRightInspectorView: syncs tabs to timbrePanelOpen (M-8.1/M-8.2), avoids reparenting thrash (M-8.3), and preserves ac12/ac27 in Rehearse (M-9.2/M-9.3)", () => {

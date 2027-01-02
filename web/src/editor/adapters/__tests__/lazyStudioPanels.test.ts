@@ -905,4 +905,64 @@ describe("LazyStudioPanels T1–T8", () => {
     await panels2.whenSettled();
     panels2.dispose();
   });
+
+  it("T11: loads directionEditor lazily in Arrange bundle and defers InlineTokenEditor focus (with post-Escape cancel)", async () => {
+    const host = makeCoordinatorHost();
+    const arrangeDeferred = createDeferred<ArrangePanelBundle>();
+    let snap = makeSnapshot({ posture: "arrange", focusScope: "InlineTokenEditor" });
+    const focusDir = vi.fn();
+    const renderDir = vi.fn();
+    const panels = new LazyStudioPanels({
+      dispatch: () => undefined,
+      focusCanvas: () => undefined,
+      getLatestSnapshot: () => snap,
+      getStemExportSlot: () => null,
+      copyTextSafely: () => undefined,
+      floatingHost: host.app,
+      anchors: host.anchors,
+      pbCtrl: makeNoopPbCtrl(),
+      pbAudition: { auditionChord: () => undefined },
+      loaders: { arrange: () => arrangeDeferred.promise },
+    });
+
+    panels.render(snap);
+    panels.requestFocus("InlineTokenEditor");
+    const baseBundle = makeArrangeBundle(host.app, host.anchors.timbrePanel, []);
+    const dirRoot = document.createElement("div");
+    dirRoot.className = "jiwa-direction-editor-host";
+    arrangeDeferred.resolve({ ...baseBundle, directionEditor: { root: dirRoot, render: renderDir, focus: focusDir } });
+    await panels.whenSettled();
+    expect(renderDir).toHaveBeenCalled();
+    expect(focusDir).toHaveBeenCalledTimes(1);
+    expect(host.app.contains(dirRoot)).toBe(true);
+    panels.dispose();
+
+    // Post-Escape cancel before resolve must NOT call focus()
+    const host2 = makeCoordinatorHost();
+    const deferred2 = createDeferred<ArrangePanelBundle>();
+    let snap2 = makeSnapshot({ posture: "arrange", focusScope: "InlineTokenEditor" });
+    const focusDir2 = vi.fn();
+    const panels2 = new LazyStudioPanels({
+      dispatch: () => undefined,
+      focusCanvas: () => undefined,
+      getLatestSnapshot: () => snap2,
+      getStemExportSlot: () => null,
+      copyTextSafely: () => undefined,
+      floatingHost: host2.app,
+      anchors: host2.anchors,
+      pbCtrl: makeNoopPbCtrl(),
+      pbAudition: { auditionChord: () => undefined },
+      loaders: { arrange: () => deferred2.promise },
+    });
+    panels2.render(snap2);
+    panels2.requestFocus("InlineTokenEditor");
+    snap2 = makeSnapshot({ posture: "arrange", focusScope: "Canvas" });
+    deferred2.resolve({
+      ...makeArrangeBundle(host2.app, host2.anchors.timbrePanel, []),
+      directionEditor: { root: document.createElement("div"), render: () => undefined, focus: focusDir2 },
+    });
+    await panels2.whenSettled();
+    expect(focusDir2).not.toHaveBeenCalled();
+    panels2.dispose();
+  });
 });
