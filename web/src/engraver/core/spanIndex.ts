@@ -1,4 +1,5 @@
 import type { EventDTO, Pitch, PitchStep, ScoreDTO, SpanDTO, TieSpanDTO, VoiceSlot } from "../../contracts/score";
+import { DirectionSpanSpec, DynamicSpanSpec, SpanHygieneSpec, escapeMeiXml } from "./directions";
 import { EngraverError } from "./errors";
 
 export interface EventLocation {
@@ -7,6 +8,7 @@ export interface EventLocation {
   readonly voiceId: string;
   readonly voiceSlot: VoiceSlot;
   readonly event?: EventDTO;
+  readonly tstamp?: string;
 }
 
 interface ResolvedTieEndpoints {
@@ -28,6 +30,7 @@ const STEP_SEMITONE: Readonly<Record<PitchStep, number>> = {
 const MIN_MIDI_PITCH = 21; // A0
 const MAX_MIDI_PITCH = 108; // C8
 const EMPTY_SPANS: readonly SpanDTO[] = [];
+const SPAN_HYGIENE_SPEC = new SpanHygieneSpec();
 
 /** Computes exact sounding MIDI pitch number from a spelled Pitch DTO. */
 export function computeMidiPitch(pitch: Pitch): number {
@@ -173,30 +176,30 @@ function resolveTieTarget(
   return { tieMidi, startXmlId, endXmlId };
 }
 
-function escapeXmlAttr(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
 /** Immutable value object indexing score spans, resolving child-note chord tie anchors, and guarding lyrics. */
 export class SpanIndex {
   private readonly spansByOriginMeasureId: ReadonlyMap<string, readonly SpanDTO[]>;
   private readonly tieEndpointsBySpanId: ReadonlyMap<string, ResolvedTieEndpoints>;
+  private readonly dynamicSpecsBySpanId: ReadonlyMap<string, DynamicSpanSpec>;
+  private readonly directionSpecsBySpanId: ReadonlyMap<string, DirectionSpanSpec>;
+  private readonly startTstampBySpanId: ReadonlyMap<string, string>;
   private readonly tiedContinuationIds: ReadonlySet<string>;
   readonly count: number;
 
   private constructor(
     spansByOriginMeasureId: ReadonlyMap<string, readonly SpanDTO[]>,
     tieEndpointsBySpanId: ReadonlyMap<string, ResolvedTieEndpoints>,
+    dynamicSpecsBySpanId: ReadonlyMap<string, DynamicSpanSpec>,
+    directionSpecsBySpanId: ReadonlyMap<string, DirectionSpanSpec>,
+    startTstampBySpanId: ReadonlyMap<string, string>,
     tiedContinuationIds: ReadonlySet<string>,
     count: number
   ) {
     this.spansByOriginMeasureId = spansByOriginMeasureId;
     this.tieEndpointsBySpanId = tieEndpointsBySpanId;
+    this.dynamicSpecsBySpanId = dynamicSpecsBySpanId;
+    this.directionSpecsBySpanId = directionSpecsBySpanId;
+    this.startTstampBySpanId = startTstampBySpanId;
     this.tiedContinuationIds = tiedContinuationIds;
     this.count = count;
   }
@@ -208,6 +211,10 @@ export class SpanIndex {
   ): SpanIndex {
     const byMeasure = new Map<string, SpanDTO[]>();
     const tieEndpoints = new Map<string, ResolvedTieEndpoints>();
+    const dynamicSpecs = new Map<string, DynamicSpanSpec>();
+    const directionSpecs = new Map<string, DirectionSpanSpec>();
+    const startTstamps = new Map<string, string>();
+    const seenDynamicAnchors = new Set<string>();
     const incomingTiedMidis = new Map<string, Set<number | null>>();
     const tieOut = new Set<string>();
     const tieIn = new Set<string>();
@@ -222,12 +229,9 @@ export class SpanIndex {
       }
       seenSpanIds.add(span.spanId);
 
-      if (span.kind !== "tie" && (span as { tiePitch?: unknown }).tiePitch !== undefined) {
-        throw new EngraverError(
-          "ErrInvalidScoreInput",
-          `Non-tie span ${span.spanId} (${span.kind}) must not carry tiePitch`,
-          { span }
-        );
+      const hygieneReasons = SPAN_HYGIENE_SPEC.failureReasons(span);
+      if (hygieneReasons.length > 0) {
+        throw new EngraverError("ErrInvalidScoreInput", hygieneReasons.join("; "), { span });
       }
 
       if (!staffNByStaffId.has(span.staffId)) {
@@ -255,7 +259,22 @@ export class SpanIndex {
         );
       }
 
-      if (span.kind === "tie" || span.kind === "slur" || span.kind === "hairpin") {
+      if (span.kind === "dynamic") {
+        const dynSpec = DynamicSpanSpec.fromSpan(span);
+        const anchor = dynSpec.anchorKey();
+        if (seenDynamicAnchors.has(anchor)) {
+          throw new EngraverError(
+            "ErrInvalidScoreInput",
+            `Duplicate dynamic on (${span.staffId}, ${span.startEventId})`,
+            { span }
+          );
+        }
+        seenDynamicAnchors.add(anchor);
+        dynamicSpecs.set(span.spanId, dynSpec);
+      } else if (span.kind === "direction") {
+        directionSpecs.set(span.spanId, DirectionSpanSpec.fromSpan(span));
+        startTstamps.set(span.spanId, startLoc.tstamp ?? "1");
+      } else if (span.kind === "tie" || span.kind === "slur" || span.kind === "hairpin") {
         const endLoc = eventLocationById.get(span.endEventId);
         if (!endLoc || endLoc.staffId !== span.staffId) {
           throw new EngraverError(
@@ -326,7 +345,15 @@ export class SpanIndex {
       }
     }
 
-    return new SpanIndex(byMeasure, tieEndpoints, tiedContinuations, spans.length);
+    return new SpanIndex(
+      byMeasure,
+      tieEndpoints,
+      dynamicSpecs,
+      directionSpecs,
+      startTstamps,
+      tiedContinuations,
+      spans.length
+    );
   }
 
   isTiedContinuation(eventId: string): boolean {
@@ -353,14 +380,14 @@ export class SpanIndex {
       if (staffN === undefined) {
         throw new EngraverError("ErrInvalidScoreInput", `Missing staffN for span ${span.spanId}`);
       }
-      const id = escapeXmlAttr(span.spanId);
-      const start = escapeXmlAttr(span.startEventId);
+      const id = escapeMeiXml(span.spanId);
+      const start = escapeMeiXml(span.startEventId);
 
       switch (span.kind) {
         case "tie": {
           const endpoints = this.tieEndpointsBySpanId.get(span.spanId);
-          const startXml = escapeXmlAttr(endpoints?.startXmlId ?? span.startEventId);
-          const endXml = escapeXmlAttr(endpoints?.endXmlId ?? span.endEventId);
+          const startXml = escapeMeiXml(endpoints?.startXmlId ?? span.startEventId);
+          const endXml = escapeMeiXml(endpoints?.endXmlId ?? span.endEventId);
           lines.push(
             `${indent}<tie xml:id="${id}" staff="${staffN}" startid="#${startXml}" endid="#${endXml}"/>`
           );
@@ -368,18 +395,23 @@ export class SpanIndex {
         }
         case "slur":
           lines.push(
-            `${indent}<slur xml:id="${id}" staff="${staffN}" startid="#${start}" endid="#${escapeXmlAttr(span.endEventId)}"/>`
+            `${indent}<slur xml:id="${id}" staff="${staffN}" startid="#${start}" endid="#${escapeMeiXml(span.endEventId)}"/>`
           );
           break;
         case "dynamic":
+          lines.push(this.dynamicSpecsBySpanId.get(span.spanId)!.toMeiXml(staffN, indent));
+          break;
+        case "direction":
           lines.push(
-            `${indent}<dynam xml:id="${id}" staff="${staffN}" startid="#${start}">${escapeXmlAttr(span.level)}</dynam>`
+            this.directionSpecsBySpanId
+              .get(span.spanId)!
+              .toMeiXml(staffN, this.startTstampBySpanId.get(span.spanId) ?? "1", indent)
           );
           break;
         case "hairpin": {
           const form = span.direction === "cresc" ? "cres" : "dim";
           lines.push(
-            `${indent}<hairpin xml:id="${id}" staff="${staffN}" form="${form}" startid="#${start}" endid="#${escapeXmlAttr(span.endEventId)}"/>`
+            `${indent}<hairpin xml:id="${id}" staff="${staffN}" form="${form}" startid="#${start}" endid="#${escapeMeiXml(span.endEventId)}"/>`
           );
           break;
         }
