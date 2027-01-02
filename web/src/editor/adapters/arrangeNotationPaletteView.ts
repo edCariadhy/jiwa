@@ -15,6 +15,7 @@ export interface NotationToolItem {
   readonly label: string;
   readonly shortcut?: string;
   readonly layout?: NotationToolLayout;
+  readonly extraClass?: string;
   readonly action: EditorAction;
   readonly toggleable?: boolean;
   readonly preserveFocus?: boolean;
@@ -79,12 +80,17 @@ export const NOTATION_ACCORDION_GROUPS: readonly NotationAccordionGroup[] = Obje
     id: "expression-lyrics",
     title: "Expression & Lyrics",
     items: Object.freeze<NotationToolItem[]>([
-      { id: "dyn-pp", label: "pp", layout: "dynamic", action: { type: "AddDynamic", level: "pp" } },
-      { id: "dyn-p", label: "p", layout: "dynamic", action: { type: "AddDynamic", level: "p" } },
-      { id: "dyn-mp", label: "mp", layout: "dynamic", action: { type: "AddDynamic", level: "mp" } },
-      { id: "dyn-mf", label: "mf", layout: "dynamic", action: { type: "AddDynamic", level: "mf" } },
-      { id: "dyn-f", label: "f", layout: "dynamic", action: { type: "AddDynamic", level: "f" } },
-      { id: "dyn-ff", label: "ff", layout: "dynamic", action: { type: "AddDynamic", level: "ff" } },
+      { id: "dyn-ppp", label: "ppp", layout: "dynamic", action: { type: "SetDynamic", level: "ppp" } },
+      { id: "dyn-pp", label: "pp", layout: "dynamic", action: { type: "SetDynamic", level: "pp" } },
+      { id: "dyn-p", label: "p", layout: "dynamic", action: { type: "SetDynamic", level: "p" } },
+      { id: "dyn-mp", label: "mp", layout: "dynamic", action: { type: "SetDynamic", level: "mp" } },
+      { id: "dyn-mf", label: "mf", layout: "dynamic", action: { type: "SetDynamic", level: "mf" } },
+      { id: "dyn-f", label: "f", layout: "dynamic", action: { type: "SetDynamic", level: "f" } },
+      { id: "dyn-ff", label: "ff", layout: "dynamic", action: { type: "SetDynamic", level: "ff" } },
+      { id: "dyn-fff", label: "fff", layout: "dynamic", action: { type: "SetDynamic", level: "fff" } },
+      { id: "dyn-sfz", label: "sfz", layout: "dynamic", action: { type: "SetDynamic", level: "sfz" } },
+      { id: "dyn-fp", label: "fp", layout: "dynamic", action: { type: "SetDynamic", level: "fp" } },
+      { id: "dyn-clear", label: "Clear", layout: "dynamic", extraClass: "jiwa-notation-btn--dynamic-clear", action: { type: "SetDynamic", level: null } },
       { id: "art-staccato", label: "Staccato", shortcut: "Shift+S", toggleable: true, action: { type: "ToggleArticulation", articulation: "staccato" } },
       { id: "art-accent", label: "Accent", shortcut: "U", toggleable: true, action: { type: "ToggleArticulation", articulation: "accent" } },
       { id: "art-marcato", label: "Marcato", shortcut: "Shift+U", toggleable: true, action: { type: "ToggleArticulation", articulation: "marcato" } },
@@ -99,6 +105,10 @@ export const NOTATION_ACCORDION_GROUPS: readonly NotationAccordionGroup[] = Obje
       { id: "dim", label: "Dim.", shortcut: ">", action: { type: "AddHairpin", direction: "dim" } },
       { id: "lyrics", label: "Lyrics", shortcut: "L", preserveFocus: true, action: { type: "OpenFocusScope", scope: "MiniDslStrip", stripMode: "lyric" } },
       { id: "mini-dsl", label: "Mini-DSL", shortcut: "`", preserveFocus: true, action: { type: "OpenFocusScope", scope: "MiniDslStrip", stripMode: "note" } },
+      { id: "tech-pizz", label: "pizz.", action: { type: "QuickTechniqueDirection", text: "pizz." } },
+      { id: "tech-arco", label: "arco", action: { type: "QuickTechniqueDirection", text: "arco" } },
+      { id: "add-direction", label: "Direction…", preserveFocus: true, action: { type: "OpenDirectionEditor" } },
+      { id: "add-director-note", label: "Director Note…", preserveFocus: true, action: { type: "OpenDirectorNoteEditor" } },
     ]),
   }),
   Object.freeze({
@@ -319,6 +329,7 @@ export class ArrangeNotationPaletteView {
     btn.type = "button";
     const variant = item.layout ?? "tile";
     btn.className = `jiwa-notation-btn jiwa-notation-btn--${variant}`;
+    if (item.extraClass) btn.classList.add(item.extraClass);
     btn.dataset.toolId = item.id;
     btn.title = item.shortcut ? `${item.label} (${item.shortcut})` : item.label;
     if (item.toggleable) btn.setAttribute("aria-pressed", "false");

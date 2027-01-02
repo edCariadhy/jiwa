@@ -52,6 +52,8 @@ export class RehearseDockViewModel {
   public readonly repBadgeText: string;
   public readonly loopPopoverOpen: boolean;
   public readonly mobileStageOpen: boolean;
+  public readonly directorNotesCount: number;
+  public readonly directorNotesVisible: boolean;
 
   private constructor(params: {
     readonly visible: boolean;
@@ -65,6 +67,8 @@ export class RehearseDockViewModel {
     readonly repBadgeText: string;
     readonly loopPopoverOpen: boolean;
     readonly mobileStageOpen: boolean;
+    readonly directorNotesCount: number;
+    readonly directorNotesVisible: boolean;
   }) {
     this.visible = params.visible;
     this.activeVoice = params.activeVoice;
@@ -77,6 +81,8 @@ export class RehearseDockViewModel {
     this.repBadgeText = params.repBadgeText;
     this.loopPopoverOpen = params.loopPopoverOpen;
     this.mobileStageOpen = params.mobileStageOpen;
+    this.directorNotesCount = params.directorNotesCount;
+    this.directorNotesVisible = params.directorNotesVisible;
   }
 
   public static fromSnapshot(snap: EditorSnapshot): RehearseDockViewModel {
@@ -111,7 +117,17 @@ export class RehearseDockViewModel {
       repBadgeText: `×${Math.max(1, snap.loopRepCount)}`,
       loopPopoverOpen: snap.activePopover === "loop-stepper",
       mobileStageOpen: snap.activePopover === "mobile-stage",
+      directorNotesCount: score?.directorNotes?.length ?? 0,
+      directorNotesVisible: snap.directorNotesVisibleInRehearse,
     });
+  }
+
+  public directorNotesLabel(): string {
+    return this.directorNotesCount > 0 ? `Notes (${this.directorNotesCount})` : "Notes";
+  }
+
+  public directorNotesAriaLabel(): string {
+    return this.directorNotesVisible ? "Hide director notes" : "Show director notes";
   }
 
   public partSignature(): string {
@@ -181,6 +197,7 @@ export class RehearseDockView {
   private readonly tempoButtons: HTMLButtonElement[] = [];
   private readonly rampBtn: HTMLButtonElement;
   private readonly rateBadge: HTMLSpanElement;
+  private readonly directorNotesToggleBtn: HTMLButtonElement;
   private readonly mobileStageToggle: HTMLButtonElement;
   private readonly stageEl: HTMLDivElement;
   private readonly loopPopover: HTMLDivElement;
@@ -258,6 +275,14 @@ export class RehearseDockView {
     this.rateBadge.textContent = "100%";
     this.tempoRow.append(this.rampBtn, this.rateBadge);
 
+    this.directorNotesToggleBtn = this.makeDockButton("Notes", () => {
+      this.cb.onUnlockAudio?.();
+      this.cb.dispatch({ type: "ToggleDirectorNotesInRehearse" });
+    });
+    this.directorNotesToggleBtn.dataset.testid = "director-notes-toggle-btn";
+    this.directorNotesToggleBtn.setAttribute("aria-pressed", "true");
+    this.directorNotesToggleBtn.setAttribute("aria-label", "Hide director notes");
+
     this.mobileStageToggle = this.makeDockButton("Stage", () => {
       this.cb.onUnlockAudio?.();
       this.cb.dispatch({ type: "ToggleActivePopover", popover: "mobile-stage" });
@@ -312,6 +337,7 @@ export class RehearseDockView {
       this.pillsRow,
       this.loopGroup,
       this.tempoRow,
+      this.directorNotesToggleBtn,
       this.mobileStageToggle,
       this.stageEl,
       this.loopPopover,
@@ -382,6 +408,11 @@ export class RehearseDockView {
     this.mobileStageToggle.setAttribute("aria-expanded", String(vm.mobileStageOpen));
     this.mobileStageToggle.setAttribute("aria-pressed", String(vm.mobileStageOpen));
     this.mobileStagePopover.hidden = !vm.mobileStageOpen;
+
+    this.directorNotesToggleBtn.textContent = vm.directorNotesLabel();
+    this.directorNotesToggleBtn.setAttribute("aria-pressed", String(vm.directorNotesVisible));
+    this.directorNotesToggleBtn.setAttribute("aria-label", vm.directorNotesAriaLabel());
+    this.directorNotesToggleBtn.classList.toggle("is-active", vm.directorNotesVisible);
 
     const tt = snap.rehearsal.tempoTrainer;
     this.rateBadge.textContent = `${Math.round(tt.rateBps / 100)}%`;

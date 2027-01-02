@@ -257,4 +257,44 @@ describe("RehearseDockView (EUI-6)", () => {
     loopPop.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(parentSpy).not.toHaveBeenCalled();
   });
+
+  it("renders always-visible director-notes-toggle-btn before mobileStageToggle and stageEl, syncing label and aria-pressed", () => {
+    const dispatch = vi.fn();
+    const dock = new RehearseDockView({ dispatch });
+    const session = EditorSessionFactory.createBooting();
+    session.applyAction({ type: "BootSucceeded", score: makeSatbScore(), history: HIST, diagnostics: [] });
+    session.applyAction({ type: "TogglePosture" });
+    dock.render(session.snapshot());
+
+    const toggle = dock.root.querySelector('[data-testid="director-notes-toggle-btn"]') as HTMLButtonElement;
+    const mobileToggle = dock.root.querySelector('[data-testid="mobile-stage-toggle"]') as HTMLButtonElement;
+    const desktopStage = dock.root.querySelector(".jiwa-rehearse-dock > .jiwa-stage-2d") as HTMLDivElement;
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.classList.contains("jiwa-mobile-tap")).toBe(true);
+    expect(toggle.textContent).toBe("Notes");
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.compareDocumentPosition(mobileToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle.compareDocumentPosition(desktopStage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    toggle.click();
+    expect(dispatch).toHaveBeenCalledWith({ type: "ToggleDirectorNotesInRehearse" });
+
+    session.applyAction({
+      type: "BootSucceeded",
+      score: {
+        ...makeSatbScore(),
+        directorNotes: [
+          { noteId: "dn_1", measureId: "m1", text: "One" },
+          { noteId: "dn_2", measureId: "m1", text: "Two" },
+        ],
+      },
+      history: HIST,
+      diagnostics: [],
+    });
+    session.applyAction({ type: "SetPosture", posture: "rehearse" });
+    session.applyAction({ type: "ToggleDirectorNotesInRehearse", visible: false });
+    dock.render(session.snapshot());
+    expect(toggle.textContent).toBe("Notes (2)");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  });
 });

@@ -209,4 +209,41 @@ describe("SheetViewport, SvgOverlayRenderer & BrowserFileAdapter (EUI-7)", () =>
     expect(playhead0.classList.contains(otherPulse)).toBe(true);
     expect(playhead0.classList.contains(firstPulse)).toBe(false);
   });
+
+  it("dispatches OpenDirectionEditorById for g.dir/g.tempo/g.reh in Arrange, ignores in Rehearse, and ignores director note layer", () => {
+    const dispatch = vi.fn();
+    const viewport = new SheetViewport({ dispatch });
+    const base = makeRendered();
+    const rendered: RenderedScore = {
+      ...base,
+      pages: [{
+        ...base.pages[0]!,
+        svgMarkup: '<svg><g class="dir" id="dir_1"><text>pizz.</text></g><g class="tempo" id="dir_2"><text>rit.</text></g><g class="reh" id="dir_3"><text>A</text></g></svg>',
+      }],
+    };
+    viewport.mountPages(rendered);
+    const pageEl = viewport.root.querySelector(".jiwa-page") as HTMLDivElement;
+
+    pageEl.querySelector("g.dir text")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    pageEl.querySelector("g.tempo text")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    pageEl.querySelector("g.reh text")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    expect(dispatch).toHaveBeenNthCalledWith(1, { type: "OpenDirectionEditorById", spanId: "dir_1" });
+    expect(dispatch).toHaveBeenNthCalledWith(2, { type: "OpenDirectionEditorById", spanId: "dir_2" });
+    expect(dispatch).toHaveBeenNthCalledWith(3, { type: "OpenDirectionEditorById", spanId: "dir_3" });
+
+    // Rehearse posture ignores direction clicks
+    dispatch.mockClear();
+    viewport.renderVisibility({ posture: "rehearse", score: null } as unknown as Parameters<typeof viewport.renderVisibility>[0]);
+    expect(viewport.root.dataset.posture).toBe("rehearse");
+    pageEl.querySelector("g.dir text")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    expect(dispatch).not.toHaveBeenCalled();
+
+    // Director note layer click never starts canvas selection drag
+    viewport.renderVisibility({ posture: "arrange", score: null } as unknown as Parameters<typeof viewport.renderVisibility>[0]);
+    const layer = document.createElement("div");
+    layer.className = "jiwa-director-note-layer";
+    pageEl.appendChild(layer);
+    layer.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 });

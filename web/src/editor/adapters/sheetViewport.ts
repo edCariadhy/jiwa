@@ -1,9 +1,10 @@
 import type { LoopBracket, RenderedScore } from "../../contracts";
-import type { EditorAction, EditorSnapshot } from "../domain/actions";
+import type { EditorAction, EditorPosture, EditorSnapshot } from "../domain/actions";
 import { SpatialHitTestIndex } from "../domain/hitTestIndex";
 import type { PageOverlayModel, PlayheadGeometry } from "../domain/overlayProjector";
 import type { SheetOverlayViewPort, ViewportScrollPort } from "../domain/ports";
 import type { BarReviewOverlayView } from "./barReviewOverlayView";
+import type { DirectorNoteOverlayView } from "./directorNoteOverlayView";
 import { EngravedScoreHeaderView } from "./engravedScoreHeaderView";
 import { SvgOverlayRenderer } from "./svgOverlayRenderer";
 
@@ -12,6 +13,7 @@ export interface SheetViewportCallbacks {
   readonly focusCanvas?: () => void;
   readonly onHoverMetric?: () => void;
   readonly barReviewView?: BarReviewOverlayView;
+  readonly directorNoteView?: DirectorNoteOverlayView;
 }
 
 /**
@@ -27,6 +29,8 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
   private rendered: RenderedScore | null = null;
   private lastOverlayModels: readonly PageOverlayModel[] = [];
   private lastBarReviewState: { readonly snap: EditorSnapshot; readonly rendered: RenderedScore } | null = null;
+  private lastDirectorNoteState: { readonly snap: EditorSnapshot; readonly rendered: RenderedScore } | null = null;
+  private posture: EditorPosture = "arrange";
   private observer: IntersectionObserver | null = null;
   private dragStart: {
     readonly kind: "event" | "loop";
@@ -55,6 +59,8 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
   }
 
   public renderVisibility(snap: EditorSnapshot): void {
+    this.posture = snap.posture;
+    this.root.dataset.posture = snap.posture;
     this.root.hidden = snap.score === null;
   }
 
@@ -65,9 +71,11 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
     this.hitIndex = null;
     this.lastOverlayModels = [];
     this.lastBarReviewState = null;
+    this.lastDirectorNoteState = null;
     this.dragStart = null;
     this.overlayRenderer.clearAll();
     this.cb.barReviewView?.clearAll();
+    this.cb.directorNoteView?.clearAll();
     this.setSpotlightStaff(null);
     this.root.replaceChildren();
     this.root.hidden = true;
@@ -80,6 +88,7 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
     this.hitIndex = SpatialHitTestIndex.fromRendered(rendered);
     this.overlayRenderer.clearAll();
     this.cb.barReviewView?.clearAll();
+    this.cb.directorNoteView?.clearAll();
     this.root.replaceChildren();
     this.scoreHeader.setWidth(rendered.pages[0]?.width ?? null);
     this.root.appendChild(this.scoreHeader.root);
@@ -127,6 +136,7 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
     pageEl.innerHTML = page.svgMarkup;
     this.overlayRenderer.attachPage(page.pageIndex, pageEl, page.viewBox);
     this.cb.barReviewView?.attachPage(page.pageIndex, pageEl);
+    this.cb.directorNoteView?.attachPage(page.pageIndex, pageEl);
 
     const cachedOverlay = this.lastOverlayModels.find((m) => m.pageIndex === page.pageIndex);
     if (cachedOverlay) {
@@ -137,6 +147,13 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
         page.pageIndex,
         this.lastBarReviewState.snap,
         this.lastBarReviewState.rendered,
+      );
+    }
+    if (this.lastDirectorNoteState && this.cb.directorNoteView) {
+      this.cb.directorNoteView.renderPage(
+        page.pageIndex,
+        this.lastDirectorNoteState.snap,
+        this.lastDirectorNoteState.rendered,
       );
     }
   }
@@ -150,6 +167,12 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
     if (!this.cb.barReviewView) return;
     this.lastBarReviewState = this.rendered ? { snap, rendered: this.rendered } : null;
     this.cb.barReviewView.render(snap, this.rendered);
+  }
+
+  public renderDirectorNotes(snap: EditorSnapshot): void {
+    if (!this.cb.directorNoteView) return;
+    this.lastDirectorNoteState = this.rendered ? { snap, rendered: this.rendered } : null;
+    this.cb.directorNoteView.render(snap, this.rendered);
   }
 
   public updatePlayhead(geometry: PlayheadGeometry | null): void {
@@ -205,8 +228,18 @@ export class SheetViewport implements SheetOverlayViewPort, ViewportScrollPort {
   }
 
   private handlePointerDown(pageIndex: number, pageEl: HTMLElement, viewBox: string, ev: PointerEvent | MouseEvent): void {
-    if (ev.target instanceof Element && ev.target.closest(".jiwa-bar-review-layer, .jiwa-bar-review-popover")) {
-      return;
+    if (ev.target instanceof Element) {
+      if (ev.target.closest(".jiwa-bar-review-layer, .jiwa-bar-review-popover, .jiwa-director-note-layer, .jiwa-director-note-editor")) {
+        return;
+      }
+      if (this.posture === "arrange") {
+        const dirEl = ev.target.closest("g.dir[id], g.tempo[id], g.reh[id]");
+        if (dirEl && dirEl.id) {
+          ev.stopPropagation();
+          this.cb.dispatch({ type: "OpenDirectionEditorById", spanId: dirEl.id });
+          return;
+        }
+      }
     }
     if (!this.hitIndex || !this.rendered) return;
     const pt = this.toViewBoxCoords(pageEl, viewBox, ev.clientX, ev.clientY);

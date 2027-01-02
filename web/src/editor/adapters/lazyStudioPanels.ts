@@ -41,6 +41,7 @@ export interface ArrangePanelBundle {
   readonly microHud: RenderableView;
   readonly dslStrip: MiniDslFocusableView;
   readonly ghostDiffBar: RenderableView;
+  readonly directionEditor?: FocusableView;
 }
 export interface ShareSheetBundle {
   readonly view: RenderableView;
@@ -48,7 +49,7 @@ export interface ShareSheetBundle {
 }
 export type LazyPanelSlotName =
   | "arrange" | "agentModal" | "timbrePanel" | "shareSheet" | "commandPalette" | "shortcutModal" | "emptyPreset";
-export type DeferredFocusScope = "CommandPalette" | "AgentModal" | "MiniDslStrip";
+export type DeferredFocusScope = "CommandPalette" | "AgentModal" | "MiniDslStrip" | "InlineTokenEditor";
 
 /** Immutable Value Object guarding deferred focus requests against post-Escape focus theft. */
 export class DeferredFocusIntent {
@@ -153,6 +154,7 @@ export interface LazyPanelAnchors {
   readonly shortcutModal: Comment;
   readonly ghostDiffBar: Comment;
   readonly agentModal: Comment;
+  readonly directionEditor?: Comment;
 }
 
 export function createLazyPanelAnchors(): LazyPanelAnchors {
@@ -162,6 +164,7 @@ export function createLazyPanelAnchors(): LazyPanelAnchors {
     emptyPreset: c("empty-preset"), microHud: c("micro-hud"), dslStrip: c("dsl-strip"),
     timbrePanel: c("timbre-panel"), shareSheet: c("share-sheet"), commandPalette: c("command-palette"),
     shortcutModal: c("shortcut-modal"), ghostDiffBar: c("ghost-diff-bar"), agentModal: c("agent-modal"),
+    directionEditor: c("direction-editor"),
   };
 }
 
@@ -201,7 +204,7 @@ export interface LazyStudioPanelsCoordinator {
 }
 
 const SLOT_DEMAND: Readonly<Record<LazyPanelSlotName, (snap: EditorSnapshot) => boolean>> = {
-  arrange: (s) => (s.posture === "arrange" && s.score !== null) || s.focusScope === "MiniDslStrip",
+  arrange: (s) => (s.posture === "arrange" && s.score !== null) || s.focusScope === "MiniDslStrip" || s.directionEditor !== null,
   agentModal: (s) => s.agentModalOpen || s.focusScope === "AgentModal",
   timbrePanel: (s) => s.timbrePanelOpen,
   shareSheet: (s) => s.activePopover === "share-sheet" && s.score !== null,
@@ -338,16 +341,18 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
   private renderArrangeBundle(b: ArrangePanelBundle, snap: EditorSnapshot): void {
     b.tokenView.render(snap); b.leftDock.render(snap); b.rightInspector.render(snap);
     b.microHud.render(snap); b.dslStrip.render(snap); b.ghostDiffBar.render(snap);
+    b.directionEditor?.render(snap);
   }
 
   private mountArrange(bundle: ArrangePanelBundle): void {
     const a = this.deps.anchors;
-    insertBeforeAnchor(bundle.leftDock.root, a.leftDock);
-    insertBeforeAnchor(bundle.rightInspector.root, a.rightInspector);
-    insertBeforeAnchor(bundle.tokenView.root, a.tokenView);
-    insertBeforeAnchor(bundle.microHud.root, a.microHud);
-    insertBeforeAnchor(bundle.dslStrip.root, a.dslStrip);
-    insertBeforeAnchor(bundle.ghostDiffBar.root, a.ghostDiffBar);
+    insertBeforeAnchor(bundle.leftDock.root, a.leftDock); insertBeforeAnchor(bundle.rightInspector.root, a.rightInspector);
+    insertBeforeAnchor(bundle.tokenView.root, a.tokenView); insertBeforeAnchor(bundle.microHud.root, a.microHud);
+    insertBeforeAnchor(bundle.dslStrip.root, a.dslStrip); insertBeforeAnchor(bundle.ghostDiffBar.root, a.ghostDiffBar);
+    if (bundle.directionEditor) {
+      if (a.directionEditor?.parentNode) insertBeforeAnchor(bundle.directionEditor.root, a.directionEditor);
+      else this.deps.floatingHost.appendChild(bundle.directionEditor.root);
+    }
     const loadedTimbre = this.timbreSlot.get();
     if (loadedTimbre) bundle.rightInspector.attachTimbrePanel(loadedTimbre);
     const latest = this.deps.getLatestSnapshot();
@@ -408,19 +413,21 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
     }
     const arrange = this.arrangeSlot.get();
     if (!arrange) return false;
+    if (intent.scope === "InlineTokenEditor") {
+      if (!arrange.directionEditor) return false;
+      arrange.directionEditor.focus();
+      return true;
+    }
     arrange.dslStrip.focus(intent.stripMode);
     return true;
   }
 
   private async loadArrangeBundle(): Promise<ArrangePanelBundle> {
-    const [leftMod, rightMod, lintMod, tokMod, hudMod, dslMod, ghostMod] = await Promise.all([
-      Promise.resolve().then(() => import("./arrangeLeftDockView")),
-      Promise.resolve().then(() => import("./arrangeRightInspectorView")),
-      Promise.resolve().then(() => import("./choralLinterRailView")),
-      Promise.resolve().then(() => import("./onCanvasTokenView")),
-      Promise.resolve().then(() => import("./cursorMicroHudView")),
-      Promise.resolve().then(() => import("./miniDslStripView")),
-      Promise.resolve().then(() => import("./ghostDiffBarView")),
+    const [leftMod, rightMod, lintMod, tokMod, hudMod, dslMod, ghostMod, dirMod] = await Promise.all([
+      import("./arrangeLeftDockView"), import("./arrangeRightInspectorView"),
+      import("./choralLinterRailView"), import("./onCanvasTokenView"),
+      import("./cursorMicroHudView"), import("./miniDslStripView"),
+      import("./ghostDiffBarView"), import("./directionEditorPopoverView"),
     ]);
     const { dispatch, focusCanvas } = this.deps;
     return {
@@ -436,6 +443,7 @@ export class LazyStudioPanels implements LazyStudioPanelsCoordinator {
       microHud: new hudMod.CursorMicroHudView(),
       dslStrip: new dslMod.MiniDslStripView({ dispatch }),
       ghostDiffBar: new ghostMod.GhostDiffBarView({ dispatch }),
+      directionEditor: new dirMod.DirectionEditorPopoverView({ dispatch }),
     };
   }
 
